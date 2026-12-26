@@ -24,7 +24,7 @@ text 是原话。若有 replies，依次结合追问 questions 和用户补充 a
 以 current 为当前计划，history 为最近几轮已核验目标，choices 为上轮可选方案。按原话相对修改，删除武器时只删 weapon，先练时调整顺序，别刷时移除对应角色。改角色须给出完整新 goals，其余不变字段可省略。选第几个时基于该方案继续修改。
 mode 为 grow（养成）、theater（剧诗备战）或 stygian（幽境困难，goals 必须为空）。
 goals 按优先级排列，最多12人，不重复。示例 [{"name":"雷电将军","from":70,"to":90,"currentTalents":[1,6,6],"talents":[1,9,9],"weapon":{"name":"渔获","from":1,"to":90}}]。
-只填涉及的项目，角色名用名录全名，from 为当前等级，to 必须是 50/60/70/80/90。可选天赋按普攻、战技、爆发排列，各为1至10的整数，不降级。只在明确要求时加适配武器。
+只填涉及的项目，角色名用名录全名，from 为当前等级，to 必须是 20/40/50/60/70/80/90。可选天赋按普攻、战技、爆发排列，各为1至10的整数，不降级。只在明确要求时加适配武器。
 优先考虑原话、当前等级、有效排期和库存。剧诗选人排除开幕角色，考虑元素与特邀，优先接近门槛者。缺排期不声称已核对。不得编造已有角色、当前等级或材料，尤其剧诗未知等级必须省略 from。
 summary 用一句简短中文解释选择或顺序。开放或模糊需求（不知道练谁、准备剧诗、随便刷点）给出 options 数组，2～3 个不同方案，每个为 {"title":"方案名","reason":"简短理由","patch":{"mode":"grow","goals":[{"name":"行秋","to":80}]}}。patch 可含任意规划参数，不含对话字段。缺信息用 questions 追问一两句并给 2～4 个字符串 quickReplies。
 theaterTarget 为 10/14/18/22。teamStrategy 仅为策略名。resinPlan 示例 {"rounds":3,"condensed":false,"includeCollect":true}，原粹每次40、最多4次，浓缩仅1次等值60，幽境仅1次不采集，剧诗只规划。默认1次原粹、不采集。禁止操作、授权、脆弱、须臾、圣遗物或稀缺材料设置。"""
@@ -285,7 +285,7 @@ class Planner:
                    schedules=schedules, roster=workspace.data['roster'], owned=workspace.data['owned'],
                    goals=workspace.data['goals'],
                    characters={n:[c['element'], c['weapon']] for n,c in workspace.chars.items()},
-                   weapons={n:w['type'] for n,w in workspace.weapons.items() if len(w['items'])==3})
+                   weapons={n:w['type'] for n,w in workspace.weapons.items()})
         request['context'] = ctx
         selected = re.search(r'选(?:择)?第?([一二三123])(?:个|张|项|种|套|方案)?', evidence[-1])
         if choices and selected:
@@ -313,9 +313,9 @@ def _line(v, limit):
 
 
 def _levels(g):
-    check(type(g.get('to')) is int and g['to'] in (50,60,70,80,90) and
+    check(type(g.get('to')) is int and g['to'] in (20,40,50,60,70,80,90) and
           ('from' not in g or type(g['from']) is int and 1 <= g['from'] <= g['to']),
-          '等级不符，目标支持 50、60、70、80、90 级。')
+          '等级不符，目标支持 20、40、50、60、70、80、90 级。')
 
 
 FIELDS = {'mode', 'goals', 'theaterTarget', 'resinPlan', 'teamStrategy'}

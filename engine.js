@@ -1,6 +1,7 @@
 ﻿'use strict';
 const fs=require('node:fs'), path=require('node:path'), vm=require('node:vm');
 const net=require('node:net'), {randomUUID}=require('node:crypto');
+const {isDeepStrictEqual}=require('node:util');
 const read=p=>fs.readFileSync(path.join(__dirname,'Pro',p),'utf8');
 const code=read('manager.js');
 const library=code.slice(0,code.indexOf('async function managedRun()'));
@@ -36,9 +37,14 @@ async function preview(req) {
     const db=JSON.parse(read('catalog.json'));
     const filePath=path.join(__dirname,'game_data','public.json');
     if(fs.existsSync(filePath)) {
-        if(fs.realpathSync(filePath)!==filePath || fs.statSync(filePath).size>8000000) throw Error('公共数据路径异常');
+        const stat=fs.statSync(filePath);
+        if(fs.realpathSync(filePath)!==filePath || stat.nlink!==1 || stat.size>8000000) throw Error('公共数据路径异常');
         const patch=JSON.parse(fs.readFileSync(filePath,'utf8'));
         if(patch.schema!==1) throw Error('公共数据版本无效');
+        const valid=n=>Number.isSafeInteger(n) && n>0 && n<=2147483647;
+        if(patch.exp?.avatar?.length!==89 || !patch.exp.avatar.every(valid) ||
+            patch.exp.weapon?.length!==89 || !patch.exp.weapon.every(row=>Array.isArray(row) &&
+                row.length===5 && row.every(valid))) throw Error('公共等级经验表不完整');
         for(const key of ['chars','weapons']) db[key]={...db[key],...patch[key]};
         for(const key of ['domains','costItems','exp']) db[key]=patch[key];
         for(const key of ['theater','hard','windows'])
@@ -51,7 +57,11 @@ async function preview(req) {
     const m=box.Manager;
     if(req.op==='theaterBudget')
         return m.theaterBudget(req.roster,req.inventory,req.period,req.target,db,box.SAFE_DEFAULTS,Date.now());
-    const input=req.input || {...parseDesktop(req.text,m,db),condensed:req.condensed??false,owned:req.owned??{}};
+    const input=req.input?{...req.input}:{...parseDesktop(req.text,m,db),condensed:req.condensed??false,owned:req.owned===undefined?{}:req.owned};
+    // Normalize only identical requests before approval. Conflicting targets still
+    // reach convert's duplicate check, and host readback never rewrites the request.
+    if(Array.isArray(input.goals) && input.goals.length<=32)
+        input.goals=input.goals.filter((goal,i,all)=>all.findIndex(other=>isDeepStrictEqual(other,goal))===i);
     if(!req.input && input.mode==='theater' && req.roster) input.roster=req.roster;
     const cfg=m.convert(input,db,box.SAFE_DEFAULTS);
     // A saved inventory may include materials from goals since removed.

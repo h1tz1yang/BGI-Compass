@@ -4,6 +4,9 @@ const assert=require('node:assert/strict');
 const vm=require('node:vm');
 const {preview,code,ipc}=require('./engine');
 const catalog=require('./Pro/catalog.json');
+const patch=require('node:fs').existsSync(__dirname+'/game_data/public.json')?require('./game_data/public.json'):null;
+const merged=patch?{...catalog,chars:{...catalog.chars,...patch.chars},weapons:{...catalog.weapons,...patch.weapons},
+    exp:patch.exp,costItems:patch.costItems,domains:patch.domains}:catalog;
 const sample='帮我把雷神从70级升到90级，天赋166到199，武器渔获90级';
 const now=Date.parse('2026-12-27T12:00:00+08:00'); // Sunday
 const clone=x=>JSON.parse(JSON.stringify(x));
@@ -43,7 +46,7 @@ test('multi-character inventory is subtracted once',async()=>{
     assert.equal(m[0].gap,m[0].need-30000);
 });
 test('malformed/unsafe requests rejected',async()=>{
-    for(const text of ['雷神91级','雷神90级天赋1199','雷神90级用脆弱','未知角色80级','雷神90级；雷电将军90级',
+    for(const text of ['雷神91级','雷神90级天赋1199','雷神90级用脆弱','未知角色80级','雷神80级；雷电将军90级',
         '雷神从90级升到80级','雷神90级武器天空之翼90级','幽境困难耗尽']) await assert.rejects(preview({text}));
     const {input}=await preview({text:sample});
     for(const key of ['exhaust','plannerArtifactAutoUpgrade','plannerArtifactAutoRecycle','plannerExtraResinEnabled','rare','fragile','transient'])
@@ -104,10 +107,10 @@ test('expired stygian schedules never dispatch',async()=>{
     assert.equal(a.cfg.plannerStygianFragileResinUseCount,'0');
     assert.equal(a.report.plan.tasks.length,0);
 });
-function sunday(input,cfg) {
+function sunday(input,cfg,db=catalog) {
     const box={log:{info(){},warn(){}}};
     vm.runInNewContext(code.slice(0,code.indexOf('async function managedRun()')),box);
-    return clone(box.Manager.plan(input,cfg,catalog,box.SAFE_DEFAULTS,now));
+    return clone(box.Manager.plan(input,cfg,db,box.SAFE_DEFAULTS,now));
 }
 test('ascending exactly at a threshold counts the phase once, including weapons',async()=>{
     for(const [from,count] of [[40,2],[50,4],[60,8],[70,12],[80,20]]) {
@@ -155,12 +158,15 @@ test('stable role order, family ranking, reallocation and manual alternatives',a
 });
 test('budget uses Pro grouped yields and only outstanding quantities',async()=>{
     const a=await preview({text:sample});
-    const p=sunday(a.input,a.cfg);
+    const p=sunday(a.input,a.cfg,merged);
     assert.deepEqual(p.budget.round,{resin:40,days:0.22});
     assert.equal(p.budget.items.find(x=>x.category==='talent-book').runs,26);
     assert.equal(p.budget.items.find(x=>x.category==='weapon-material').runs,18);
     assert.equal(p.budget.items.find(x=>x.category==='boss').runs,15);
-    assert.equal(p.budget.items.find(x=>x.category==='mora').runs,Math.ceil(3679260/60000));
+    // Character books + ascension, two 6→9 talents, four-star ascension and actual XP.
+    const mora=1007000+220000+2*830000+150000+(patch?604265:0);
+    assert.equal(p.gaps.find(x=>x.category==='mora').need,mora);
+    assert.equal(p.budget.items.find(x=>x.category==='mora').runs,Math.ceil(mora/60000));
     assert.equal(p.budget.items.find(x=>x.category==='character-exp').runs,Math.ceil((251*20000+3*5000)/122500));
     assert.ok(p.budget.excluded.includes('熔毁之刻'));
     const paid=Object.fromEntries(p.gaps.map(x=>[x.name,x.need]));
@@ -168,7 +174,7 @@ test('budget uses Pro grouped yields and only outstanding quantities',async()=>{
     assert.deepEqual(b.report.plan.budget.total,{resin:0,days:0});
     assert.equal(b.report.plan.budget.round,null);
     const c=await preview({text:sample,condensed:true});
-    const q=sunday(c.input,c.cfg);
+    const q=sunday(c.input,c.cfg,merged);
     assert.deepEqual(q.budget.round,{resin:60,days:0.33});
     for(const [plan,cost,books,weapon] of [[p,40,26,18],[q,60,18,12]]) {
         for(const [group,runs] of [['天光',books],['今昔剧画',weapon]]) {
@@ -204,6 +210,112 @@ test('experience stock offsets all qualities once, with Pro XP and ley line yiel
         assert.equal(row.gap,row.allocations.reduce((sum,a)=>sum+a.gap,0));
     const saved=await preview({text:'雷神从70级到90级',inventory:{流浪者的经验:5035}});
     assert.ok(books(saved.report.plan).every(x=>!x.gap));
+});
+const need=(plan,name)=>plan.gaps.find(x=>x.name===name)?.need??0;
+const single=async goal=>(await preview({input:{mode:'grow',goals:[goal]}})).report.plan;
+test('all caps stop before ascension, crossing a cap counts it once',async()=>{
+    const caps=[20,40,50,60,70,80,90];
+    for(const name of patch?['雷电将军','安娜丝塔夏']:['雷电将军']) {
+        const [gem,boss,local]=merged.chars[name].items;
+        for(const [i,to] of caps.entries()) {
+            const p=await single({name,from:1,to});
+            assert.equal(need(p,boss),[0,0,2,6,14,26,46][i]);
+            assert.equal(need(p,local),[0,3,13,33,63,108,168][i]);
+            assert.equal(need(p,gem),i===6?6:0);
+            assert.deepEqual((await single({name,from:to,to})).gaps,[]);
+            if(i===6) continue;
+            const next=caps[i+1];
+            assert.equal(need(await single({name,from:to,to:next}),local),[3,10,20,30,45,60][i]);
+            assert.equal(need(await single({name,from:to+1,to:next}),local),0);
+        }
+    }
+    assert.equal((await preview({text:'雷神20级突破'})).input.goals[0].to,40);
+});
+test('talents 1→10, including 9→10 and a completed crown',async()=>{
+    for(const name of patch?['香菱','达妮卡']:['香菱']) {
+        const goal={name,from:90,to:90,talents:[10,10,10]};
+        const p=await single(goal), items=merged.chars[name].items, book=items[4].split('」')[0].slice(1);
+        assert.deepEqual(['绿色','蓝色','紫色'].map(t=>need(p,book+'·'+t)),[9,63,114]);
+        assert.deepEqual([items[5],'智识之冕','摩拉'].map(n=>need(p,n)),[18,3,4957500]);
+        const q=await single({...goal,currentTalents:[10,9,10]});
+        assert.deepEqual([items[5],'智识之冕','摩拉'].map(n=>need(q,n)),[2,1,700000]);
+        assert.deepEqual((await single({...goal,currentTalents:goal.talents})).gaps,[]);
+    }
+});
+test('weapon tiers, exact ascension and XP even inside the last phase',{skip:!patch},async()=>{
+    for(const [name,materials,elite,common,mora,xp] of [
+        ['黑缨枪',[2,6,6,3],24,16,105000,3988200],
+        ['渔获',[3,9,9,4],35,25,150000,6042650],
+        ['薙草之稻光',[5,14,14,6],53,37,225000,9064450]]) {
+        const weapon=merged.weapons[name], [base,a,b]=weapon.items;
+        const calc=from=>single({name:'香菱',from:90,to:90,weapon:{name,from,to:90}});
+        const p=await calc(1);
+        assert.deepEqual(['绿色','蓝色','紫色','金色'].map(t=>need(p,base.slice(0,4)+'·'+t)),materials);
+        assert.deepEqual([a,b,'摩拉','精锻用魔矿'].map(n=>need(p,n)),[elite,common,mora+Math.ceil(xp/10),Math.ceil(xp/10000)]);
+        const last=await calc(89);
+        assert.equal(need(last,'摩拉'),Math.ceil(patch.exp.weapon[88][weapon.star-1]/10));
+        assert.deepEqual(last.gaps.map(x=>x.name),['精锻用魔矿','摩拉']);
+    }
+});
+test('shared resources, safe stock and conflicting goals',async()=>{
+    const text='香菱90级；钟离90级；瑶瑶90级';
+    const p=(await preview({text,owned:{史莱姆原浆:70,绝云椒椒:210}})).report.plan;
+    assert.equal(p.gaps.find(x=>x.name==='绝云椒椒').gap,126);
+    assert.equal(p.gaps.find(x=>x.name==='史莱姆原浆').gap,3*48-70);
+    const owned=Object.fromEntries(p.gaps.map(x=>[x.name,Number.MAX_SAFE_INTEGER]));
+    const full=(await preview({text,owned})).report.plan;
+    assert.ok(full.gaps.every(x=>Number.isSafeInteger(x.need)&&x.gap===0));
+    assert.equal(full.budget.total.resin,0);
+    for(const n of [-1,NaN,Infinity,null,0.5,Number.MAX_SAFE_INTEGER+1])
+        await assert.rejects(preview({text,owned:{摩拉:n}}),/库存/);
+    await assert.rejects(preview({text:'香菱90武器渔获从20→90；雷神90武器渔获从40→90'}),/当前等级不一致/);
+    await assert.rejects(preview({text:'雷神80；雷电将军90'}),/重复/);
+    assert.deepEqual((await preview({text:'雷神90；雷电将军90'})).report.plan,
+        (await preview({text:'雷神90'})).report.plan);
+    const a='香菱90→90武器西风长枪从20→80', b='钟离90→90武器西风长枪从20→90';
+    const totals=async text=>Object.fromEntries((await preview({text})).report.plan.gaps.map(x=>[x.name,x.need]));
+    assert.deepEqual(await totals(a+'；'+b),await totals(b));
+    assert.deepEqual(await totals(b+'；'+a),await totals(b));
+});
+test('all public characters and weapons resolve to safe, complete Sunday plans',{skip:!patch},()=>{
+    const box={log:{info(){},warn(){}}};
+    vm.runInNewContext(code.slice(0,code.indexOf('async function managedRun()')),box);
+    const m=box.Manager;
+    const run=goal=>{
+        const input={mode:'grow',goals:[goal]};
+        const plan=m.plan(input,m.convert(input,merged,box.SAFE_DEFAULTS),merged,box.SAFE_DEFAULTS,now);
+        assert.ok(plan.gaps.every(x=>Number.isSafeInteger(x.need)&&x.need>=0&&x.need===x.gap));
+        assert.ok(plan.budget.items.every(x=>Number.isSafeInteger(x.runs)&&x.runs>0));
+        assert.ok(!plan.notes.some(n=>n.includes('缺少秘境')),goal.name);
+        return plan;
+    };
+    for(const [key,name] of Object.entries({...require('./good_keys.json').characters,...patch.good.characters})) {
+        assert.equal(m.parse(key+'90',merged).goals[0].name,name);
+        const p=run({name,from:1,to:90,talents:[10,10,10]});
+        assert.equal(need(p,'智识之冕'),3,name);
+        assert.equal(need(p,'摩拉'),7050100,name);
+    }
+    for(const [name,w] of Object.entries(merged.weapons)) {
+        const user=Object.keys(merged.chars).find(n=>merged.chars[n].weapon===w.type);
+        const p=run({name:user,from:90,to:90,weapon:{name,from:1,to:90}});
+        if(!w.items.length) assert.ok(p.budget.unavailable.length,name);
+        else {
+            assert.equal(need(p,'摩拉'),[503820,754265,1131445][w.star-3],name);
+            assert.equal(p.tasks.length,1,name);
+        }
+    }
+});
+test('7.3 aliases, travelers and explicit partial budgets',{skip:!patch},async()=>{
+    for(const [alias,name] of [['冰神','安娜丝塔夏'],['冰之女皇','安娜丝塔夏'],['达尼卡','达妮卡'],['Nicole','尼可'],['Raiden Shogun','雷电将军']])
+        assert.equal((await preview({text:alias+'90'})).input.goals[0].name,name);
+    for(const name of ['旅行者','空','荧','TravelerM','TravelerF'])
+        await assert.rejects(preview({text:name+'90'}),/旅行者/);
+    const p=(await preview({text:'行秋90→90武器星锋剑90'})).report.plan;
+    assert.deepEqual(p.budget.unavailable,['星锋剑暂无公开消耗数据']);
+    assert.ok(p.notes.includes(p.budget.unavailable[0]) && p.budget.excluded.includes(p.budget.unavailable[0]));
+    assert.ok(p.goals[0].weapon.unavailable);
+    assert.deepEqual(p.tasks,[]);
+    assert.equal(need((await preview({text:'行秋90武器星锋剑90'})).report.plan,'霓裳花'),168);
 });
 async function fixture({condensed=false,hard=false,behavior='',before=100,stock=2,charge=hard?20:40,group='天光'}={}) {
     const db=clone(catalog);

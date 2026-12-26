@@ -14,6 +14,7 @@ MAX_BYTES = 2 * 1024 * 1024
 DIRECT = {
     202: 'Mora',
     104001: 'WanderersAdvice AdventurersExperience HerosWit',
+    104013: 'MysticEnhancementOre',
     104319: 'CrownOfInsight',
     100021: 'Wolfhook Valberry Cecilia WindwheelAster PhilanemoMushroom - JueyunChili NoctilucousJade SilkFlower GlazeLily Qingxin - Starconch Violetgrass',
     100055: 'SmallLampGrass CallaLily DandelionSeed CorLapis',
@@ -25,7 +26,7 @@ DIRECT = {
     101252: 'GlowingHornshroom WitheringPurpurbloom SkysplitGembloom Dracolite',
     101257: 'PortableBearing',
     101261: 'FrostlampFlower',
-    101263: 'LunarShine',
+    101263: 'MoonfallSilver',
     101268: 'WinterIcelea PineAmber',
     113001: 'HurricaneSeed LightningPrism DvalinsPlume DvalinsClaw DvalinsSigh TailOfBoreas RingOfBoreas SpiritLocketOfBoreas BasaltPillar HoarfrostCore EverflameSeed CleansingHeart',
     113013: 'TuskOfMonocerosCaeli ShardOfAFoulLegacy ShadowOfTheWarrior JuvenileJade DragonLordsCrown BloodjadeBranch GildedScale CrystallineBloom',
@@ -34,9 +35,14 @@ DIRECT = {
     113041: 'PuppetStrings MirrorOfMushin DakasBell PseudoStamens EvergloomRing WorldspanFern PrimordialGreenbloom Everamber',
     113049: 'ArtificedSpareClockworkComponentCoppelia ArtificedSpareClockworkComponentCoppelius EmperorsResolution TourbillonDevice FontemerUnihorn LightlessSilkString LightlessEyeOfTheMaelstrom LightlessMass',
     113057: 'WaterThatFailedToTranscend CloudseamScale FragmentOfAGoldenMelody FadingCandle SilkenFeather DenialAndJudgment',
-    113064: 'MarkOfTheBindingBlessing OverripeFlamegranate GoldInscribedSecretSourceCore EnsnaringGaze ErodedHorns ErodedSunfire ErodedScale TalismanOfTheEnigmaticLand SparklessStatueCore',
+    113064: 'MarkOfTheBindingBlessing OverripeFlamegranate GoldInscribedSecretSourceCore EnsnaringGaze ErodedHorn ErodedSunfire ErodedScaleFeather TalismanOfTheEnigmaticLand SparklessStatueCore',
     113073: 'AscendedSampleKnight AscendedSampleRook AscendedSampleQueen SecretSourceAirflowAccumulator PrecisionKuuvahkiStampingDie',
+    113078: 'LightbearingScaleFeather RadiantAntler CyclicMilitaryKuuvahkiCore',
+    113086: 'PlumeOfTheFallenWatcher',
 }
+LEGACY_KEYS = dict(LunarShine='MoonfallSilver', SecretSourceTrueCore='HeartOfTheSecretSource',
+                   HeartOfTheGoldenFog='IllusoryLeafcoil', RefinedDriveShaft='PrecisionDriveShaft',
+                   FrostnightGlory='FrostnightsGlory', ErodedHorns='ErodedHorn', ErodedScale='ErodedScaleFeather')
 # The planner counts enemy drops in highest-tier units. Never substitute lower grades.
 ENEMY = """
 SlimeConcentrate OminousMask ForbiddenCurseScroll WeatheredArrowhead BlackCrystalHorn DeathlyStatuette
@@ -46,8 +52,9 @@ SpectralNucleus ConcealedTalon CrystallineCystDust RobustFungalNucleus RichRedBr
 ChaosBolt RadiantPrism MarkedShell WanderersBloomingFlower XenochromaticCrystal
 ArtificedDynamicGear NewbornTaintedHydroPhantasm AlienLifeCore OperativesConstancy
 ChasmlightFin StillSmolderingHilt TyrantsFang SaurianCrownedWarriorsGoldenWhistle
-SigilOfAStridingWill IgnitedSeeingEye SecretSourceTrueCore HeartOfTheGoldenFog
-BlazingPrismshell RefinedDriveShaft FrostEtchedWarrant FrostnightGlory
+SigilOfAStridingWill IgnitedSeeingEye HeartOfTheSecretSource IllusoryLeafcoil
+BlazingPrismshell PrecisionDriveShaft FrostEtchedWarrant FrostnightsGlory
+RadiantExoskeleton MistshroudHelmet HookedBeakOfTheDeepShadow JeweledFlamingHilt UnblemishedLunarIron
 """.split()
 BOOKS = """
 Freedom Resistance Ballad Prosperity Diligence Gold Transience Elegance Light
@@ -73,6 +80,9 @@ BrokenGobletOfThePristineSea WineGobletOfThePristineSea SilverGobletOfThePristin
 BlazingSacrificialHeartsTerror BlazingSacrificialHeartsHesitance BlazingSacrificialHeartsResolve BlazingSacrificialHeartsSplendor
 DeliriousDecadenceOfTheSacredLord DeliriousDesolationOfTheSacredLord DeliriousDemeanorOfTheSacredLord DeliriousDivinityOfTheSacredLord
 NightWindsMysticConsideration NightWindsMysticPremonition NightWindsMysticAugury NightWindsMysticRevelation
+ArtfulDeviceFragment ArtfulDeviceReplica ArtfulDeviceInheritance ArtfulDeviceWish
+EmberOfLongNightFlint AfterglowOfLongNightFlint FlareOfLongNightFlint BlazeOfLongNightFlint
+SunderedGloryOfTheFarNorthScions UnyieldingDelusionOfTheFarNorthScions OblationOfTheFarNorthScions AureateRadianceOfTheFarNorthScions
 """.split()
 
 
@@ -87,6 +97,11 @@ def _tables():
                 result[key] = chs[ident]
     for i, key in enumerate(ENEMY):
         result[key] = chs[112004 + 3*i]
+    gems = ('AgnidusAgate','VarunadaLazurite','NagadusEmerald','VajradaAmethyst',
+            'VayudaTurquoise','ShivadaJade','PrithivaTopaz')
+    for i, gem in enumerate(gems):
+        for j, suffix in enumerate(('Sliver','Fragment','Chunk','Gemstone')):
+            result[gem+suffix] = chs[104111+10*i+j]
     ranks = ('绿色','蓝色','紫色','金色')
     for i, family in enumerate(BOOKS):
         first = 104301 + 3*i + (i >= 6)  # skip Crown of Insight
@@ -105,7 +120,7 @@ def _tables():
     for key, name in result.items():
         if not name.endswith(grade_suffixes):
             names[name] = key
-    return result, names
+    return result, names, frozenset(filter(None, chs.values()))
 
 
 def mapping():
@@ -115,6 +130,11 @@ def mapping():
 def display_keys():
     """In-game titles, including exact grades, to GOOD keys."""
     return _tables()[1]
+
+
+def material_titles():
+    """Include unsupported grades so the scanner can rule out false positives."""
+    return _tables()[2]
 
 
 def decode(raw):
@@ -188,7 +208,8 @@ def materials(data, allowed):
     for key, quantity in data['materials'].items():
         if type(quantity) is not int or not 0 <= quantity <= 2**53-1:
             raise ValueError('材料数量应为非负安全整数。')
-        name = mapping().get(key[:1].upper()+key[1:])
+        key = key[:1].upper()+key[1:]
+        name = mapping().get(LEGACY_KEYS.get(key,key))
         if name in allowed:
             if name in items:
                 raise ValueError('同一材料出现多次，请检查背包。')

@@ -424,7 +424,12 @@ main:has(#wizard:not([hidden]))>.wrap{display:grid;place-items:center;min-height
 #scanGuide,#scanStatus{margin:14px 0 6px;line-height:1.6}
 #scanStatus{font-weight:550}
 #scanRows section{border-top:1px solid var(--line);padding-top:12px;margin-top:16px}
-#scanRows .heading{justify-content:space-between}
+.scanHeading{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;min-height:32px}
+.scanHeading .link{margin-left:auto}
+.scanFields+.scanHeading{margin-top:12px}
+#scanRows .scanCheck{color:var(--orange);font-size:12px}
+.scanHeading .scanCheck{padding:3px 8px;background:var(--soft);border-radius:6px}
+.scanCheck input,.scanCheck select{outline:1px solid var(--orange)}
 .scanFields{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px}
 .scanFields label{display:grid;gap:5px;color:var(--muted);font-size:12px}
 .scanFields input,.scanFields select{background:var(--canvas);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:7px;width:76px;font-size:14px}

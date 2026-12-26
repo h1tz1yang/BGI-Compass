@@ -20,10 +20,20 @@ def number(n, low=1, high=90):
     return n
 
 
+CAPS = (20, 40, 50, 60, 70, 80, 90)
+
+
+def check_stage(level, stage):
+    number(stage, 0, len(CAPS)-1)
+    number(level, CAPS[stage-1] if stage else 1, CAPS[stage])
+    return stage
+
+
 def parse(raw, workspace):
     data = good.decode(raw)
     items = good.materials(data, workspace.materials) if 'materials' in data else {}
-    chars, ascensions = {}, {}
+    chars, ascensions, reviewed = {}, {}, {}
+    partial = data.get('source') == 'BGI Compass'
     for key in ('characters', 'weapons'):
         require(type(data.get(key, [])) is list)
     seen = set()
@@ -34,19 +44,33 @@ def parse(raw, workspace):
         name = KEYS['characters'].get(row['key'])
         level = number(row.get('level'))
         talents = [number(row['talent'].get(k), 1, 10) for k in ('auto', 'skill', 'burst')]
+        if 'constellation' in row:
+            number(row['constellation'], 0, 6)
         if 'ascension' in row:
-            ascension = number(row['ascension'], 0, 6)
+            ascension = check_stage(level, row['ascension'])
             if name:
                 ascensions[name] = ascension
         if name:
+            require(name in workspace.chars and name not in chars)
             chars[name] = dict(level=level, talents=talents)
+            # Preserve GOOD-only fields without changing the planner's account schema.
+            if partial:
+                review = reviewed[name] = dict(name=name, level=level, talents=talents)
+                if 'ascension' in row:
+                    review['cap'] = CAPS[ascension]
+                if 'constellation' in row:
+                    review['constellation'] = row['constellation']
     equipped = set()
     for row in data.get('weapons', []):
         require(type(row) is dict and type(row.get('key')) is str and row['key'] and
                 type(row.get('location', '')) is str)
         level = number(row.get('level'))
         if 'ascension' in row:
-            number(row['ascension'], 0, 6)
+            ascension = check_stage(level, row['ascension'])
+        if 'refinement' in row:
+            number(row['refinement'], 1, 5)
+        if 'lock' in row:
+            require(type(row['lock']) is bool)
         name = KEYS['characters'].get(row.get('location'))
         weapon = KEYS['weapons'].get(row['key'])
         if name not in chars:
@@ -54,9 +78,24 @@ def parse(raw, workspace):
         require(name not in equipped)
         equipped.add(name)
         if weapon:
-            require(workspace.weapons[weapon]['type'] == workspace.chars[name]['weapon'])
+            require(weapon in workspace.weapons and workspace.weapons[weapon]['type'] == workspace.chars[name]['weapon'])
             chars[name]['weapon'] = dict(name=weapon, level=level)
+            if partial:
+                review = reviewed[name]
+                review.update(weapon=weapon, weaponLevel=level)
+                if 'ascension' in row:
+                    review['weaponCap'] = CAPS[ascension]
+                for field in ('refinement', 'lock'):
+                    if field in row:
+                        review[field] = row[field]
     if not chars and not items:
         raise ValueError('未找到可匹配的角色或材料，请核对 GOOD 文件。')
-    return dict(items=items, accountChars=chars, ascensions=ascensions, skipped=len(seen)-len(chars),
-                partial=data.get('source') == 'BGI Compass')
+    result = dict(items=items, accountChars=chars, ascensions=ascensions,
+                  skipped=len(seen)-len(chars), partial=partial)
+    if partial:
+        titles = {key:name for name,key in good.display_keys().items()}
+        result['reviewRows'] = list(reviewed.values()) + [
+            dict(name=titles[key], quantity=count)
+            for key,count in data.get('materials', {}).items()
+            if key in titles and good.mapping()[key] in items]
+    return result

@@ -24,7 +24,7 @@ async function run() {
   const ready = ()=>page.waitForSelector('main:not([inert])');
   const click = async selector=>{ await $(selector).click(); await ready(); };
   const shot = async name=>{
-    if (!shots) return;
+    if (!shots || (process.env.REVIEW_ONLY && name!=='good_review_dark')) return;
     await page.mouse.move(0,0);
     await page.evaluate(()=>Promise.all([...document.images].map(i=>i.decode().catch(()=>{}))));
     await page.screenshot({path:'_preview/'+name+'.png',animations:'disabled'});
@@ -77,8 +77,8 @@ async function run() {
     const frames = [
       {kind:'level',name:'芙宁娜',level:80,cap:90},
       {kind:'talent',name:'芙宁娜',talents:[6,8,9]},
-      {kind:'weapon',name:'芙宁娜',weapon:'西风剑',level:70,cap:80,refinement:3},
-      {kind:'material',name:'摩拉',quantity:42}
+      {kind:'weapon',name:'芙宁娜',weapon:'西风剑',level:70,cap:80,refinement:3,review:['weapon','weaponLevel']},
+      {kind:'material',name:'大英雄的经验',quantity:105,review:['name','quantity']}
     ];
     await page.route('**/api/good_scan',r=>r.fulfill({json:{observation:frames.shift()}}),{times:frames.length});
     await click('#generateGood');
@@ -86,12 +86,33 @@ async function run() {
     await click('#scanReview');
     await $('#scanRows label:has-text("命座") input').fill('0');
     await $('#scanRows label:has-text("锁定") select').selectOption('false');
+    const headings = await $('#scanRows .scanHeading').allTextContents();
+    assert.match(headings[1],/西风剑需核对 · 名称、等级/);
+    assert.match(headings[2],/大英雄的经验需核对 · 名称、持有数量/);
+    const player = await $('#scanRows label:has-text("角色等级") input').boundingBox();
+    const weapon = await $('#scanRows label:has-text("武器等级") input').boundingBox();
+    const title = await $('#scanRows .scanHeading:has-text("西风剑") b').boundingBox();
+    assert.equal(player.x,weapon.x);
+    assert.equal(player.x,title.x);
+    assert(title.y+title.height < weapon.y);
+    assert.equal(await $('#scanRows label.scanCheck').count(),2);
+    assert.equal(await $('#scanRows label:has-text("武器等级") input').getAttribute('min'),'70');
+    assert.equal(await $('#scanRows label:has-text("角色等级") input').getAttribute('max'),'90');
     await shot('good_review_dark');
+    const material = $('#scanRows label:has-text("持有数量") input');
+    await material.fill('106');
+    await page.route('**/api/good_scan',r=>r.fulfill({json:{duplicate:true,
+      observation:{kind:'material',name:'大英雄的经验',quantity:105,review:['name','quantity']}}}),{times:1});
+    await click('#scanRetry');
+    await $('#scanStatus:has-text("已跳过重复识别")').waitFor();
+    await click('#scanReview');
+    assert.equal(await material.inputValue(),'106');
     const download = page.waitForEvent('download');
     await click('#scanImport');
     const file = await download;
     const snapshot = JSON.parse(require('node:fs').readFileSync(await file.path(),'utf8'));
-    assert.equal(snapshot.materials.Mora,42);
+    assert.equal(snapshot.materials.HerosWit,106);
+    assert(!JSON.stringify(snapshot).includes('review'));
     assert.deepEqual(snapshot.characters[0].talent,{auto:6,skill:8,burst:9});
     assert.deepEqual(snapshot.weapons[0],{key:'FavoniusSword',location:'Furina',level:70,ascension:5,refinement:3,lock:false});
     await click('#toast button:has-text("撤回")');

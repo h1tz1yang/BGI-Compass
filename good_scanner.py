@@ -1,5 +1,7 @@
 """Read one game frame at a time. No input injection, screenshots on disk or remote OCR."""
 import base64
+import hashlib
+from functools import lru_cache
 import json
 import os
 from pathlib import Path
@@ -9,6 +11,7 @@ import unicodedata
 
 import good
 import good_import
+from good_import import CAPS
 import service
 
 
@@ -35,16 +38,23 @@ function Wait-WinRT($operation, [Type]$type) {
 }
 $bytes = [Convert]::FromBase64String([Console]::In.ReadToEnd())
 $src = [Drawing.Image]::FromStream([IO.MemoryStream]::new($bytes))
-if ([Math]::Abs($src.Width*9-$src.Height*16) -gt 16) { exit 4 }
-$bitmap = [Drawing.Bitmap]::new(1920,1080)
+if ($src.Width*9 -ne $src.Height*16) { exit 4 }
+# Crop in source pixels before scaling. Keep y in 1080p units and leave a gutter
+# so WinRT cannot concatenate the character header with the details panel.
+$scale = $src.Height / 1080.0
+$bitmap = [Drawing.Bitmap]::new(1400,1020)
 $g = [Drawing.Graphics]::FromImage($bitmap)
-$g.DrawImage($src,0,0,1920,1080)
-# Ignore the middle grid and the UID strip before recognition.
-$g.FillRectangle([Drawing.Brushes]::Black,580,0,585,1080)
-$g.FillRectangle([Drawing.Brushes]::Black,0,1020,1920,60)
+$g.Clear([Drawing.Color]::Black)
+$g.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+$g.DrawImage($src,[Drawing.RectangleF]::new(0,0,580,170),
+  [Drawing.RectangleF]::new(0,0,(580*$scale),(170*$scale)),[Drawing.GraphicsUnit]::Pixel)
+$g.DrawImage($src,[Drawing.RectangleF]::new(645,0,755,1020),
+  [Drawing.RectangleF]::new((1165*$scale),0,(755*$scale),(1020*$scale)),[Drawing.GraphicsUnit]::Pixel)
 $g.Dispose()
+$src.Dispose()
 $png = [IO.MemoryStream]::new()
 $bitmap.Save($png,[Drawing.Imaging.ImageFormat]::Png)
+$bitmap.Dispose()
 $stream = [Windows.Storage.Streams.InMemoryRandomAccessStream,Windows.Storage.Streams,ContentType=WindowsRuntime]::new()
 $writer = [Windows.Storage.Streams.DataWriter,Windows.Storage.Streams,ContentType=WindowsRuntime]::new($stream)
 $writer.WriteBytes($png.ToArray())
@@ -87,16 +97,73 @@ def recognize(image):
     raise ValueError('无法启动 Windows 文字识别，请检查系统 OCR 和 PowerShell 是否可用。')
 
 
-CAPS = (20, 40, 50, 60, 70, 80, 90)
+CONFUSIONS = ('雄难', '娜那', '芙夫', '剑剣', '风凤', '绫凌')
+DIGITS = str.maketrans({'O':'0', 'o':'0', 'l':'1', 'I':'1', 'S':'5'})
+TOKEN = r'[0-9OolIS]'
+LV = r'(?i:lv)[.,:·。]*'
 
 
 def clean(text):
     return re.sub(r'\s+', '', unicodedata.normalize('NFKC', text))
 
 
+def title_key(text):
+    return re.sub(r'[「」『』【】《》“”‘’·•.,:;!?。、…]+', '', clean(text))
+
+
+def near_title(text, key):
+    # Only one substitution. Never complete truncated titles or infer a grade.
+    if len(text) != len(key) or len(key) < 3 or not re.fullmatch(r'[\u3400-\u9fff]+', text):
+        return False
+    diff = [(a,b) for a,b in zip(text,key) if a != b]
+    if len(diff) != 1:
+        return False
+    a,b = diff[0]
+    if a+b in CONFUSIONS or b+a in CONFUSIONS:
+        return True
+    return len(key) >= 5 and text[0] == key[0] and text[-1] == key[-1]
+
+
+@lru_cache(maxsize=1)
+def material_keys():
+    return frozenset(map(title_key, good.material_titles()))
+
+
+def candidates(lines, names):
+    catalog = [(name,title_key(name)) for name in names]
+    exact = {name for name,key in catalog if key in lines}
+    if exact:
+        return exact, False
+    return {name for name,key in catalog if any(near_title(t,key) for t in lines)}, True
+
+
+def match_title(lines, names, *, material=False):
+    lines = {title_key(line) for line in lines}
+    matches, corrected = candidates(lines, names)
+    if len(matches) != 1:
+        return None, False
+    name = matches.pop()
+    if material and corrected:
+        key = title_key(name)
+        for t in lines:
+            if t in material_keys() or (near_title(t,key) and any(
+                    other != key and near_title(t,other) for other in material_keys())):
+                return None, False
+    return name, corrected
+
+
 def title(lines, names):
-    matches = {name for name in names if clean(name) in lines}
-    return matches.pop() if len(matches) == 1 else None
+    return match_title(lines, names)[0]
+
+
+def numeric(token, field, review, low, high):
+    digits = token.translate(DIGITS)
+    value = int(digits)
+    if not low <= value <= high:
+        return None
+    if token != digits:
+        review.append(field)
+    return value
 
 
 def extract(rows):
@@ -105,39 +172,84 @@ def extract(rows):
     left = [clean(r['text']).split('/')[-1] for r in rows if r['side']=='left' and r['y'] < 150]
     right = [(r['y'], clean(r['text'])) for r in rows if r['side']=='right']
     top = [t for y,t in right if y < 300]
-    text = '\n'.join(t for _,t in right)
+    text = '\n'.join(t.strip('。;!') for _,t in right)
     chars = good_import.KEYS['characters'].values()
-    name = title(left, chars)
-    weapon = title(top, good_import.KEYS['weapons'].values())
-    level = re.search(r'(?:Lv\.?|等级)(\d{1,2})/(\d{2})(?!\d)', text, re.I)
-    if level and int(level[2]) in CAPS:
-        fields = dict(level=int(level[1]), cap=int(level[2]))
+    owners, corrected = candidates({title_key(t) for t in left}, chars)
+    if len(owners) > 1:
+        return None
+    name = next(iter(owners), None)
+    corrected = bool(name and corrected)
+    review = ['name'] if corrected else []
+
+    def observed(**fields):
+        if review:
+            fields['review'] = review
+        return fields
+
+    levels = re.findall(rf'^(?:{LV}|等级[.,:·。]*)({TOKEN}{{1,2}})/({TOKEN}{{2}})$', text, re.M)
+    if levels:
+        if len(levels) != 1:
+            return None
+        person, fixed = match_title(top, chars)
+        weapon, fixed_weapon = match_title(top, good_import.KEYS['weapons'].values())
+        if person and weapon:
+            return None
+        level = numeric(levels[0][0], 'weaponLevel' if weapon else 'level', review, 1, 90)
+        cap = numeric(levels[0][1], 'weaponCap' if weapon else 'cap', review, 20, 90)
+        if cap not in CAPS or level is None:
+            return None
+        try:
+            good_import.check_stage(level, CAPS.index(cap))
+        except ValueError:
+            return None
         if weapon and name:
-            rank = re.search(r'精炼(?:等级|等阶)?([1-5])阶?',text)
-            if rank:
-                fields['refinement'] = int(rank[1])
-            return dict(kind='weapon', name=name, weapon=weapon, **fields)
-        if not weapon and (not name or name in top) and (person:=title(top, chars)):
-            return dict(kind='level', name=person, **fields)
+            if fixed_weapon:
+                review.append('weapon')
+            fields = dict(level=level, cap=cap)
+            ranks = re.findall(rf'^精炼(?:等级|等阶)?:?({TOKEN})阶?$', text, re.M)
+            if len(ranks) == 1 and (rank := numeric(ranks[0], 'refinement', review, 1, 5)):
+                fields['refinement'] = rank
+            return observed(kind='weapon', name=name, weapon=weapon, **fields)
+        if person and (not name or name == person):
+            if fixed and not corrected:
+                review.append('name')
+            return observed(kind='level', name=person, level=level, cap=cap)
+        return None
     if name and '普通攻击' in text:
-        levels = re.findall(r'Lv\.?(\d{1,2})(?![\d/])', text, re.I)
+        levels = re.findall(LV + r'(.*)$', text, re.M)
         if len(levels) >= 3:
-            return dict(kind='talent', name=name, talents=list(map(int,levels[:3])))
-    material = title(top, good.display_keys())
+            # Keep invalid/boosted slots blank instead of shifting a passive into slot 3.
+            talents = [numeric(t, f'talent{i}', review, 1, 10)
+                       if re.fullmatch(TOKEN+'{1,2}', t) else None for i,t in enumerate(levels[:3])]
+            return observed(kind='talent', name=name, talents=talents)
+    material, fixed = match_title(top, good.display_keys(), material=True)
     if material and not name:
-        counts = re.findall(r'(?:持有(?:数量)?|拥有(?:数量)?|数量)[:×x]?(\d{1,9})(?![\d,.])', text)
-        return dict(kind='material', name=material, quantity=int(counts[0]) if len(counts)==1 else None)
+        if fixed:
+            review.append('name')
+        counts = re.findall(r'^(?:(?:持有|拥有)(?:数量)?|数量)[:×x]*(.*)$', text, re.M)
+        count = None
+        if len(counts) == 1 and re.fullmatch(rf'{TOKEN}{{1,9}}|{TOKEN}{{1,3}}(?:,{TOKEN}{{3}}){{1,2}}', counts[0]):
+            count = numeric(counts[0].replace(',', ''), 'quantity', review, 0, 999999999)
+        return observed(kind='material', name=material, quantity=count)
     return None
 
 
-def capture():
+def capture(cache=None):
     try:
         frame = service.read_frame(scan=True)
     except service.Failure as exc:
         if exc.code in ('PIPE_PROTOCOL','PIPE_REJECTED'):
             raise ValueError('当前 BetterGI-MCP 未提供可用的只读截图，请检查截图器和版本。') from None
         raise
-    return dict(observation=extract(recognize(frame['image'])))
+    image = frame['image']
+    digest = hashlib.sha256(image.encode('ascii')).digest()
+    if cache is not None and cache.get('digest') == digest:
+        return dict(observation=cache['observation'], duplicate=True)
+    observation = extract(recognize(image))
+    if cache is not None:
+        # Store only the digest and catalog-backed fields. Never cache OCR text or pixels.
+        cache.update(digest=digest, observation=observation)
+    return dict(observation=observation)
 
 
 def generate(rows, workspace):
@@ -148,9 +260,7 @@ def generate(rows, workspace):
 
     def ascension(level, cap):
         check(type(cap) is int and cap in CAPS and type(level) is int)
-        stage = CAPS.index(cap)
-        check((CAPS[stage-1] if stage else 1) <= level <= cap)
-        return stage
+        return good_import.check_stage(level, CAPS.index(cap))
 
     check(type(rows) is list and 0 < len(rows) <= 600)
     keys = {group:{v:k for k,v in table.items()} for group,table in good_import.KEYS.items()}
@@ -179,5 +289,7 @@ def generate(rows, workspace):
                                 refinement=good_import.number(row.get('refinement'),1,5)))
     data = dict(format='GOOD', version=1, source='BGI Compass', characters=chars,
                 weapons=weapons, materials=materials)
-    parsed = good_import.parse(json.dumps(data).encode(), workspace)
+    parsed = good_import.parse(json.dumps(data, ensure_ascii=False, indent=2).encode(), workspace)
+    expected = [r for r in rows if 'quantity' not in r] + [r for r in rows if 'quantity' in r]
+    check(not parsed['skipped'] and parsed['reviewRows'] == expected)
     return data, parsed

@@ -31,15 +31,15 @@ class Workspace:
         self.path = folder/'workspace.json'
         db = catalog()
         self.chars, self.weapons = db['chars'], db['weapons']
-        self.materials = {'摩拉','智识之冕','大英雄的经验','冒险家的经验','流浪者的经验'}
+        self.materials = {'摩拉','智识之冕','大英雄的经验','冒险家的经验','流浪者的经验','精锻用魔矿'}
         if db['costItems']:
-            self.materials.add('精锻用魔矿')
             self.materials.update(m['name'] for m in db['costItems'].values())
         tiers = ('绿色','蓝色','紫色','金色')
         for char in self.chars.values():
             items = char['items']
             if len(items) < 6:
                 continue
+            self.materials.update(items[0]+suffix for suffix in ('碎屑','断片','块',''))
             self.materials.update(items[1:4]+[items[5]])
             book = re.search('「(.+?)」', items[4])
             if book:
@@ -76,7 +76,7 @@ class Workspace:
             if not ok:
                 raise ValueError('草稿含未知字段、角色、材料或无效数值。')
         def levels(row):
-            require(type(row.get('to')) is int and row['to'] in (50,60,70,80,90)
+            require(type(row.get('to')) is int and row['to'] in (20,40,50,60,70,80,90)
                     and type(row.get('from')) is int and 1 <= row['from'] <= row['to'])
         require(type(data) is dict and data.keys() == self.data.keys()
                 and type(data['version']) is int and data['version'] == 1
@@ -113,7 +113,7 @@ class Workspace:
                 require(type(w) is dict and w.keys() == {'name','from','to'} and type(w['name']) is str
                         and w['name'] in self.weapons
                         and self.weapons[w['name']]['type'] == self.chars[g['name']]['weapon']
-                        and len(self.weapons[w['name']]['items']) == 3)
+                        and len(self.weapons[w['name']]['items']) in (0,3))
                 levels(w)
         for field, allowed, low, high in [('owned',self.materials,0,2**53-1),('roster',self.chars,1,90)]:
             values = data[field]

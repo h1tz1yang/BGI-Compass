@@ -1,5 +1,6 @@
 """Offline checks for the public overlay. Never contact the game or an API."""
 from datetime import datetime, timezone
+from copy import deepcopy
 from pathlib import Path
 import tempfile
 import unittest
@@ -8,6 +9,7 @@ from unittest.mock import patch
 import fetch_icons
 import game_data
 import good
+import good_import
 import offline
 import service
 import update_data
@@ -36,6 +38,46 @@ class Safety(unittest.TestCase):
 
 @unittest.skipUnless(game_data.PUBLIC.exists(), '本机未运行公共数据更新')
 class PublicData(unittest.TestCase):
+    def test_good_catalog_and_workspace(self):
+        db, data = game_data.catalog(), game_data.overlay()
+        if data['version'] == '73F0':
+            self.assertEqual((len(db['chars']), len(db['weapons'])), (124,246))
+            self.assertEqual([n for n,w in db['weapons'].items() if not w['items']], ['星锋剑'])
+        for kind, key in [('chars','characters'),('weapons','weapons')]:
+            names = list(good_import.KEYS[key].values())
+            self.assertCountEqual(names, db[kind].keys())
+        self.assertFalse(game_data.TRAVELERS & {c['id'] for c in db['chars'].values()})
+        self.assertTrue({'Traveler','TravelerM','TravelerF'}.isdisjoint(good_import.KEYS['characters']))
+        for alias,name in good_import.KEYS['characters'].items():
+            self.assertIn(alias,db['chars'][name]['aliases'])
+        with tempfile.TemporaryDirectory() as folder:
+            ws = offline.Workspace(Path(folder).resolve())
+            self.assertEqual(set(good.mapping().values()), ws.materials)
+            self.assertEqual(good.mapping()['ArtfulDeviceFragment'],'奇巧秘器·绿色')
+            self.assertEqual(good.mapping()['HookedBeakOfTheDeepShadow'],'深黯的钩喙')
+            for old,new in good.LEGACY_KEYS.items():
+                self.assertEqual(good.materials({'materials':{old:3}},ws.materials),{good.mapping()[new]:3})
+                with self.assertRaises(ValueError):
+                    good.materials({'materials':{new:2,old:3}},ws.materials)
+            goals = [{'name':'行秋','from':20,'to':40,'weapon':{'name':'星锋剑','from':1,'to':20}}]
+            ws.update(goals=goals)
+            self.assertEqual(offline.Workspace(Path(folder).resolve()).data['goals'],goals)
+
+    def test_damaged_references_are_rejected(self):
+        for damage in (
+            lambda p:p['exp']['weapon'][0].pop(),
+            lambda p:p['chars']['尼可']['talent'].pop(),
+            lambda p:p['weapons']['银昼']['promote'][0]['items'].update(unknown=1),
+            lambda p:p['good']['characters'].update(Nicole='达妮卡'),
+            lambda p:p['chars']['尼可'].update(id=10000005),
+            lambda p:p['weapons']['星锋剑']['promote'][0].update(mora=1),
+            lambda p:p['costItems'].pop(next(iter(p['materials']))),
+        ):
+            data = deepcopy(game_data.overlay())
+            damage(data)
+            with self.assertRaises(ValueError):
+                game_data.validate_overlay(data)
+
     def test_catalog(self):
         db = game_data.catalog()
         patch_data = game_data.overlay()

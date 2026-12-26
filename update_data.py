@@ -11,7 +11,7 @@ from urllib.request import Request, build_opener
 
 from build import ROOT, load
 import fetch_icons
-from game_data import PUBLIC, overlay
+from game_data import PUBLIC, TRAVELERS, overlay, validate_overlay
 import offline
 
 API = 'https://gi.yatta.moe/api/v2/'
@@ -113,7 +113,7 @@ def detail(job):
     check(props and all(p['type'] in curves[kind] for p in props), '缺少等级曲线')
     result = dict(promote=phases, props=props)
     if unavailable:
-        print(row['name'], '无公开常规突破消耗，仅展示资料')
+        print(row['name'], '暂无公开消耗数据')
         return kind, ident, dict(**result,items=[])
     if kind == 'avatar':
         talents = [x['promote'] for x in data['talent'].values() if x.get('promote') and
@@ -289,7 +289,8 @@ def collect():
         mapping = good_keys('character' if kind=='avatar' else kind)
         for ident,row in api('chs/'+kind)['items'].items():
             is_char = kind=='avatar'
-            if not ident.isdigit() or row.get('isWeaponSkin') or row['rank']<3 or (is_char and not row['element']):
+            if not ident.isdigit() or row.get('isWeaponSkin') or row['rank']<3 or (
+                    is_char and (row['id'] in TRAVELERS or not row['element'])):
                 continue
             name = row['name'].strip('「」')
             existing = base['chars' if is_char else 'weapons'].get(name)
@@ -346,6 +347,7 @@ def collect():
     patch = dict(schema=1, version=version, chars=chars, weapons=weapons, materials=materials,
                  curves=curves, exp=exp, good=good, costItems=costs_by_id, domains=domains(mats),
                  schedules=schedules(base['chars']|chars,previous.get('schedules',{})))
+    validate_overlay(patch)
     check(api('static/version')['vh']==version, '更新期间版本变更，请重试')
     return patch
 

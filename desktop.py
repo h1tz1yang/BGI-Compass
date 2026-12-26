@@ -223,6 +223,7 @@ class Desk:
         self.next_refresh = 0
         self.refresh_lock = threading.Lock()
         self.scan_lock = threading.Lock()
+        self.scan_cache = {}
         self.mhy_selected = False
         self.refresh_result = None
         self.step_worker = None
@@ -636,7 +637,7 @@ class Desk:
         if name == 'mcp_frame' and not body:
             return service.read_frame()
         if name == 'good_scan' and not body:
-            return good_scanner.capture()
+            return good_scanner.capture(self.scan_cache)
         if name == 'good_generate' and body.keys() == {'rows'}:
             snapshot, parsed = good_scanner.generate(body['rows'], self.workspace)
             return dict(self.apply_sync(parsed['accountChars'], parsed['items'], partial=True), snapshot=snapshot)

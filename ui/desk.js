@@ -25,7 +25,7 @@ const domains = ['忘却之峡','塞西莉亚苗圃','太山府','震雷连山�
 const countries = ['蒙德','璃月','稻妻','须弥','枫丹','纳塔','挪德卡莱','至冬'];
 const categories = {'talent-book':'天赋书',boss:'首领','local-specialty':'特产',enemy:'魔物','weekly-boss':'周本首领','talent-crown':'天赋素材','weapon-material':'武器突破','character-exp':'角色经验',gem:'突破宝石','weapon-exp':'武器经验',mora:'通用货币'};
 const topPicks = ['哥伦比娅','兹白','玛薇卡','丝柯克','芙宁娜','雷电将军'];
-const levels = [50,60,70,80,90];
+const levels = [20,40,50,60,70,80,90];
 const media = matchMedia('(prefers-color-scheme: dark)');
 const themes = ['system','light','dark'];
 let mode = 'system', session, heartbeat, ended = false, busy = false, focusAfterWork;
@@ -380,13 +380,17 @@ function progress() {
     for (const x of rows) {
       sum += x.used/x.need;
     }
-    setRing(r,sum===rows.length ? 100 : Math.min(99,Math.round(100*sum/rows.length)));
+    if (plan.goals[i].weapon?.unavailable) {
+      setRing(r,0);
+      r.querySelector('b').textContent='—';
+      r.title='武器暂无公开消耗数据';
+    } else setRing(r,sum===rows.length ? 100 : Math.min(99,Math.round(100*sum/rows.length)));
   });
   const items = new Map(plan.gaps.map(x=>[x.name,x]));
   let count = 0;
   for (const row of all('#rows .line')) {
     const item = items.get(row.dataset.name);
-    if (item.category==='character-exp' && row.children[1].textContent!==number(item.need))
+    if (row.children[1].textContent!==number(item.need))
       row.children[1].textContent = number(item.need);
     const gap = Math.max(0,item.need-(owned[item.name] || 0));
     const tag = row.querySelector('.amount');
@@ -398,7 +402,7 @@ function progress() {
     row.querySelector('.bar').style.width = (gap ? 1-gap/item.need : 1)*100+'%';
     if (!gap) count++;
   }
-  $('total').textContent = '已齐 '+count+' / '+plan.gaps.length+' 项';
+  $('total').textContent = (plan.budget?.unavailable?.length ? '已知材料已齐 ' : '已齐 ')+count+' / '+plan.gaps.length+' 项';
   $('clearStock').disabled = !Object.values(owned).some(Boolean);
   filterRows();
 }
@@ -748,7 +752,15 @@ function loginOpen(show) {
 let scanSession;
 function recordFrame(state, item) {
   const key = (item.kind==='material'?'material:':'character:')+item.name;
-  const row = state.rows.get(key) || {name:item.name};
+  const row = state.rows.get(key) || {name:item.name, review:new Set()};
+  const replaced = {
+    level:['level','cap'], talent:['talent0','talent1','talent2'],
+    weapon:['weapon','weaponLevel','weaponCap'], material:[]
+  }[item.kind];
+  if (item.quantity != null) replaced.push('quantity');
+  if (item.refinement || (item.weapon && item.weapon!==row.weapon)) replaced.push('refinement');
+  for (const field of replaced) row.review.delete(field);
+  for (const field of item.review || []) row.review.add(field);
   if (item.kind==='material') row.quantity = item.quantity ?? row.quantity ?? null;
   if (item.kind==='level') Object.assign(row,{level:item.level,cap:item.cap});
   if (item.kind==='talent') row.talents = item.talents;
@@ -770,12 +782,18 @@ async function readScan(state) {
   if (scanSession!==state || !state.running || ended) return;
   if (Date.now()>state.deadline) return pauseScan(state,'已扫描 5 分钟，自动暂停。');
   try {
-    const {observation:item} = await api('good_scan');
+    const {observation:item,duplicate} = await api('good_scan');
     if (scanSession!==state || !state.running) return;
     state.frames++;
-    if (item) recordFrame(state,item);
+    // A request may finish after review opens. Accept its cached result on resume
+    // only if this client has not already applied that observation.
+    const signature = JSON.stringify(item);
+    const repeated = duplicate && signature===state.lastItem;
+    state.lastItem = signature;
+    if (item && !repeated) recordFrame(state,item);
     const labels = {level:'属性',talent:'天赋',weapon:'武器',material:'材料'};
-    $('scanStatus').textContent = item ? '已识别 '+item.name+' · '+labels[item.kind]+'，请切换页面。' :
+    $('scanStatus').textContent = repeated ? '画面未变化，已跳过重复识别。请切换页面。' :
+      item ? '已识别 '+item.name+' · '+labels[item.kind]+(item.review?.length?'（需核对）':'')+'，请切换页面。' :
       '未识别到可用条目，请停留在角色详情或材料详情页。';
     const materials = [...state.rows.values()].filter(row=>'quantity' in row).length;
     $('scanCount').textContent = '已读取 '+state.frames+' 帧 · '+(state.rows.size-materials)+' 名角色 · '+materials+' 项材料';
@@ -788,7 +806,7 @@ async function readScan(state) {
 }
 function startScan(previous) {
   const state = scanSession = {rows:previous?.rows || new Map(),frames:previous?.frames || 0,
-    running:true,deadline:Date.now()+300000};
+    lastItem:previous?.lastItem,running:true,deadline:Date.now()+300000};
   $('scanRows').replaceChildren();
   $('scanStatus').textContent = '正在连接 BetterGI-MCP 并识别画面…';
   $('scanCount').textContent = '';
@@ -804,7 +822,7 @@ function reviewScan(state) {
   $('scanImport').hidden = false;
   $('scanRows').replaceChildren();
   for (const [key,row] of state.rows) {
-    const fields = el('div','scanFields');
+    let fields = el('div','scanFields');
     const remove = button('移除',()=>{
       state.rows.delete(key);
       section.remove();
@@ -812,7 +830,16 @@ function reviewScan(state) {
       $('scanCount').textContent = '待导入 '+state.rows.size+' 项';
     },'link');
     remove.type = 'button';
-    const section = el('section','',el('div','heading',strong(row.name),remove),fields);
+    const heading = (title,labels)=>{
+      const line = el('div','scanHeading',strong(title));
+      const marked = Object.keys(labels).filter(k=>row.review.has(k)).map(k=>labels[k]);
+      if (marked.length) line.append(span('scanCheck','需核对 · '+marked.join('、')));
+      return line;
+    };
+    const title = heading(row.name,{name:'名称',level:'等级',cap:'上限',talent0:'普通攻击',
+      talent1:'元素战技',talent2:'元素爆发',quantity:'持有数量'});
+    title.append(remove);
+    const section = el('section','',title,fields);
     const field = (label,obj,k,min,max,choices)=>{
       const input = el(choices?'select':'input');
       if (choices) {
@@ -822,18 +849,31 @@ function reviewScan(state) {
       input.required = true;
       input.value = obj[k] ?? '';
       input.oninput = ()=>{ obj[k] = input.value==='' ? null : k==='lock' ? input.value==='true' : Number(input.value); };
-      fields.append(el('label','',label,input));
+      const corrected = row.review.has(obj===row.talents ? 'talent'+k : k);
+      fields.append(el('label',corrected?'scanCheck':'',label,input));
+      return input;
     };
-    const cap = k=>field('等级上限',row,k,0,0,[20,40,50,60,70,80,90].map(n=>[n,n]));
+    const levels = (label,key,capKey)=>{
+      const caps = [20,40,50,60,70,80,90];
+      const level = field(label,row,key,1,90);
+      const cap = field('等级上限',row,capKey,0,0,caps.map(n=>[n,n]));
+      const bounds = ()=>{
+        level.min = caps[caps.indexOf(Number(cap.value))-1] || 1;
+        level.max = cap.value || 90;
+      };
+      cap.onchange = bounds;
+      bounds();
+    };
     if ('quantity' in row) field('持有数量',row,'quantity',0,999999999);
     else {
-      field('角色等级',row,'level',1,90); cap('cap');
+      levels('角色等级','level','cap');
       field('命座',row,'constellation',0,6);
       row.talents ||= [];
       ['普通攻击','元素战技','元素爆发'].forEach((name,i)=>field(name,row.talents,i,1,10));
       if (row.weapon) {
-        fields.append(strong(row.weapon));
-        field('武器等级',row,'weaponLevel',1,90); cap('weaponCap');
+        fields = el('div','scanFields');
+        section.append(heading(row.weapon,{weapon:'名称',weaponLevel:'等级',weaponCap:'上限',refinement:'精炼'}),fields);
+        levels('武器等级','weaponLevel','weaponCap');
         field('精炼',row,'refinement',1,5);
         field('锁定',row,'lock',0,0,[['已锁定',true],['未锁定',false]]);
       }
@@ -861,7 +901,8 @@ function bindScanner() {
     if (!scanSession || scanSession.running || $('scanImport').hidden) return;
     work(async()=>{
       let result;
-      try { result = await api('good_generate',{rows:[...scanSession.rows.values()]}); }
+      const rows = [...scanSession.rows.values()].map(({review,...row})=>row);
+      try { result = await api('good_generate',{rows}); }
       catch (err) { $('scanStatus').textContent = err.message; return; }
       closeScan();
       const link = el('a');
@@ -959,7 +1000,8 @@ function renderPlan() {
       line.dataset.category = x.category; line.dataset.name = x.name; line.dataset.rank = mat.firstChild.dataset.rank;
       return line;
     }));
-    $('rows').append(el('div','emptyNote',rows.length?'材料已备齐':'目标已达成'));
+    $('rows').append(el('div','emptyNote',current.plan.budget?.unavailable?.join('、') ||
+      (rows.length?'材料已备齐':'目标已达成')));
     filters(rows);
     progress();
   } else if (current?.plan.mode === 'stygian') {
@@ -978,9 +1020,11 @@ function renderTasks() {
   const budget = plan?.budget;
   $('budget').removeAttribute('aria-busy');
   const total = budget?.total;
+  const unknown = budget?.unavailable?.join('、');
   $('budget').textContent = !total ? '' : !total.resin && budget.excluded.length ?
     '剩余材料暂无体力估算' : !total.resin ? '已备齐' :
     '≈ '+number(total.resin)+' 体力 · 约 '+number(Math.ceil(total.days))+' 天'+(budget.excluded.length?'（部分材料）':'');
+  if (unknown) $('budget').textContent = (total?.resin ? $('budget').textContent+' · ' : '')+unknown;
   $('budget').title = budget ? [total?.resin?'折合 '+number(total.days)+' 天':'','世界等级 '+budget.worldLevel+' · 每日恢复 '+budget.dailyResin+' 点',
     budget.round?'本轮折合 '+budget.round.resin+' 原粹':'',
     budget.excluded.length?'未计入 '+budget.excluded.join('、'):'',
