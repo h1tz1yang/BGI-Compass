@@ -28,6 +28,48 @@ async function run() {
     assert.match(await $('#wizardBody').innerText(),/启动 BetterGI-MCP/);
     await shot('wizard_step1_dark');
     if (!preview) {
+      // Drive only the connection timers, including a late response from a retired watch.
+      const lifecycle = await page.evaluate(async()=>{
+        const original = {setInterval,clearInterval,setTimeout,clearTimeout,fetch};
+        const intervals = new Map(), deadlines = new Map();
+        const probes = [];
+        const counts = ()=>[intervals.size,deadlines.size];
+        try {
+          window.setInterval = (fn,ms)=>ms===2000 ? (intervals.set(fn,fn),fn) : original.setInterval.call(window,fn,ms);
+          window.clearInterval = id=>intervals.delete(id) || original.clearInterval.call(window,id);
+          window.setTimeout = (fn,ms)=>ms===30000 ? (deadlines.set(fn,fn),fn) : original.setTimeout.call(window,fn,ms);
+          window.clearTimeout = id=>deadlines.delete(id) || original.clearTimeout.call(window,id);
+          window.fetch = (url,options)=>url==='/api/mcp_status'
+            ? new Promise(resolve=>probes.push({resolve,signal:options.signal}))
+            : original.fetch.call(window,url,options);
+          watchConnection();
+          const old = connectionWatch;
+          const pending = old.interval();
+          await old.interval();
+          watchConnection();
+          old.timeout();
+          probes[0].resolve({ok:true,json:async()=>({available:true})});
+          await pending;
+          const active = counts();
+          document.getElementById('wizardRefresh').click();
+          while (busy) await new Promise(resolve=>setTimeout(resolve,10));
+          const refreshed = counts();
+          watchConnection();
+          goToStep(2);
+          const moved = counts();
+          goToStep(1);
+          watchConnection();
+          connectionWatch.timeout();
+          const timedOut = counts();
+          watchConnection();
+          window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+          return [probes.length,probes[0].signal.aborted,active,refreshed,moved,timedOut,counts()];
+        } finally {
+          stopWatching();
+          Object.assign(window,original);
+        }
+      });
+      assert.deepEqual(lifecycle,[1,true,[1,1],[0,0],[0,0],[0,0],[0,0]]);
       await page.setViewportSize({width:375,height:720});
       assert(await page.evaluate(()=>document.querySelector('main').scrollWidth<=375));
       await page.setViewportSize({width:1280,height:900});

@@ -80,7 +80,7 @@ class Compass(unittest.TestCase):
             user.SetForegroundWindow.assert_called_once()
             user.FlashWindow.assert_not_called()
             user.SetForegroundWindow.return_value = 0
-            with self.assertRaisesRegex(ValueError, 'Windows 限制自动切换管理员窗口，请点任务栏闪烁的 BetterGI。'):
+            with self.assertRaisesRegex(ValueError, '管理员权限.*任务栏.*Alt'):
                 self.desk.action('mcp_focus',{})
             hwnd, invert = user.FlashWindow.call_args.args
             self.assertEqual(hwnd.value, self.info['bgiHwnd'])
@@ -91,6 +91,11 @@ class Compass(unittest.TestCase):
             with self.assertRaises(ValueError): self.desk.action('mcp_focus',dict(hwnd=300))
             user.SetForegroundWindow.assert_not_called()
             user.FlashWindow.assert_called_once()
+            self.info['pid']=100
+            user.SetForegroundWindow.side_effect = PermissionError
+            user.FlashWindow.side_effect = OSError
+            with self.assertRaisesRegex(ValueError, '任务栏.*Alt'):
+                self.desk.action('mcp_focus',{})
 
     def test_routes_only_missing_safe_additive(self):
         plan=self.preview()['plan']

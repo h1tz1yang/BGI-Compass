@@ -1,5 +1,6 @@
 """Isolated installer, account/DPAPI and desktop integration tests."""
 import ctypes
+import errno
 import os
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -57,6 +58,8 @@ class Local(BaseHTTPRequestHandler):
         self.server.calls.append(self.path)
         if self.path.startswith('/zip'):
             raw = self.server.raw
+            if self.path == '/zip-corrupt':
+                raw = bytes([raw[0] ^ 1]) + raw[1:]
             self.send_response(200)
             self.send_header('Content-Length', str(len(raw)))
             self.end_headers()
@@ -208,18 +211,63 @@ class Isolated(unittest.TestCase):
         job.thread.join(4)
         self.assertEqual(job.status()['stage'],'cancelled')
         self.assertFalse(self.target.exists())
+        self.assertEqual(list(self.root.glob('.bgi-*')),[])
         for size in (1,-1,0):
             job = self.job(size)
             if not size:
                 job.digest = '0'*64
             job.run(self.target)
             self.assertEqual(job.status()['stage'],'error')
+            if not size:
+                self.assertIn('SHA-256',job.status()['message'])
+            self.assertEqual(list(self.root.glob('.bgi-*')),[])
             self.assertFalse(self.target.exists())
         job = self.job(fallback=True)
         job.run(self.target)
         self.assertEqual(job.status()['stage'],'done',job.status())
         self.assertTrue((self.target/installer.MARKER).is_file())
         self.assertEqual(self.mock.calls[-2:],['/missing','/zip'])
+
+    def test_hash_fallback_cancel_extraction_and_disk_full(self):
+        job = self.job()
+        job.sources.insert(0,self.url+'zip-corrupt')
+        read = zipfile.ZipExtFile.read
+        def cancel_after_read(src, size):
+            chunk = read(src,size)
+            job.cancel()
+            return chunk
+        with patch.object(zipfile.ZipExtFile,'read',cancel_after_read):
+            job.run(self.target)
+        self.assertEqual(self.mock.calls,['/zip-corrupt','/zip'])
+        self.assertEqual(job.status()['stage'],'cancelled')
+        self.assertEqual(list(self.root.iterdir()),[])
+        job = self.job(fallback=True)
+        job.sources = [self.url+'zip']*2
+        with patch.object(Path,'open',side_effect=OSError(errno.ENOSPC,'disk full')):
+            job.run(self.target)
+        self.assertIn('磁盘空间不足',job.status()['message'])
+        self.assertEqual(len(self.mock.calls),3)
+        self.assertEqual(list(self.root.iterdir()),[])
+
+    def test_protected_destination_before_staging_and_at_publish(self):
+        job = self.job()
+        with patch.object(installer.onboarding,'PROTECTED',self.root):
+            with self.assertRaisesRegex(ValueError,'受保护'):
+                job.start(self.target)
+            job.run(self.target)
+            self.assertIn('受保护',job.status()['message'])
+            self.assertFalse(self.mock.calls)
+        unpack = job.unpack
+        def other_install(*args):
+            result = unpack(*args)
+            self.target.mkdir()
+            (self.target/'existing').write_bytes(b'original')
+            return result
+        with patch.object(job,'unpack',side_effect=other_install):
+            job.run(self.target)
+        self.assertEqual(job.status()['stage'],'error')
+        self.assertEqual((self.target/'existing').read_bytes(),b'original')
+        self.assertEqual(list(self.root.glob('.bgi-*')),[])
 
     def test_mirror_priority_and_discovery(self):
         for drives,expected in [(('E:','D:'),'E:'),(('D:',),'D:'),((),self.root.drive)]:
@@ -481,16 +529,37 @@ class Isolated(unittest.TestCase):
         def rect(hwnd, ptr):
             ptr._obj.right, ptr._obj.bottom = 3840,2160
             return True
-        with patch.object(service.winreg,'OpenKey',side_effect=OSError), patch.object(ctypes.windll,'user32') as user:
+        with patch.object(service.winreg,'OpenKey',side_effect=OSError), patch.object(ctypes.windll,'user32') as user, \
+                patch.object(ctypes.windll,'shcore') as shcore:
             user.GetClientRect.side_effect = rect
-            for error in [None,AttributeError,OSError]:
-                user.SetProcessDpiAwarenessContext.side_effect=error
+            user.SetThreadDpiAwarenessContext.side_effect = AttributeError
+            user.SetProcessDpiAwarenessContext.side_effect = [1,0,AttributeError,OSError]
+            shcore.SetProcessDpiAwareness.side_effect = [0,-1,AttributeError]
+            for _ in range(4):
                 size,_=service.game_info(1)
                 self.assertEqual(size,(3840,2160))
                 self.assertTrue(service.valid_client(1,size))
+            self.assertEqual(shcore.SetProcessDpiAwareness.call_count,3)
+            shcore.SetProcessDpiAwareness.assert_called_with(2)
             self.assertEqual(user.SetProcessDPIAware.call_count,2)
         for size in [(1600,900),(1920,1200)]:
             self.assertFalse(service.valid_client(1,size))
+
+    def test_per_monitor_context_restored_even_on_failure(self):
+        with patch.object(ctypes.windll,'user32') as user:
+            previous = 0x123456789
+            user.SetThreadDpiAwarenessContext.side_effect = [0,previous,1,previous,1]
+            def rect(hwnd,ptr):
+                ptr._obj.right,ptr._obj.bottom = 2560,1440
+                return True
+            user.GetClientRect.side_effect = rect
+            self.assertEqual(service.client_size(1),(2560,1440))
+            user.GetClientRect.side_effect = OSError
+            with self.assertRaises(OSError):
+                service.client_size(1)
+            self.assertEqual([c.args[0].value for c in user.SetThreadDpiAwarenessContext.call_args_list],
+                             [ctypes.c_void_p(v).value for v in (-4,-3,previous,-4,previous)])
+            user.SetProcessDpiAwarenessContext.assert_not_called()
 
     def fixture(self):
         installed = self.target.is_dir()

@@ -153,11 +153,18 @@ def focus_bettergi():
     if (not image or Path(image) != Path(path) or not user.GetWindowThreadProcessId(hwnd,ctypes.byref(owner))
             or owner.value != pid or not user.IsWindowVisible(hwnd)):
         raise ValueError('窗口已变化，请从托盘打开 BetterGI。')
-    if user.IsIconic(hwnd):
-        user.ShowWindowAsync(hwnd,9)
-    if not user.SetForegroundWindow(hwnd):
-        user.FlashWindow(hwnd, True)
-        raise ValueError('Windows 限制自动切换管理员窗口，请点任务栏闪烁的 BetterGI。')
+    try:
+        if user.IsIconic(hwnd):
+            user.ShowWindowAsync(hwnd,9)
+        focused = user.SetForegroundWindow(hwnd)
+    except OSError:
+        focused = False
+    if not focused:
+        try:
+            user.FlashWindow(hwnd, True)
+        except OSError:
+            pass
+        raise ValueError('Windows 限制自动切换窗口，可能与管理员权限有关。请点击任务栏中的 BetterGI，或按 Alt+Tab 切换。')
     return dict(message='已切到 BetterGI')
 
 
@@ -167,6 +174,48 @@ def pipe_available(sid):
         return False
     return bool(ctypes.windll.kernel32.WaitNamedPipeW(
         rf'\\.\pipe\BetterGI.v2.user-{sid}.control', 1))
+
+
+def enable_dpi_awareness():
+    user = ctypes.windll.user32
+    try:
+        if user.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)):  # per-monitor v2
+            return
+    except (AttributeError, OSError):
+        pass
+    try:
+        if ctypes.windll.shcore.SetProcessDpiAwareness(2) == 0:  # per-monitor v1, S_OK
+            return
+    except (AttributeError, OSError):
+        pass
+    try:
+        user.SetProcessDPIAware()
+    except (AttributeError, OSError):
+        pass
+
+
+def client_size(hwnd):
+    # An embedding host may already have locked the process to system DPI.
+    user = ctypes.windll.user32
+    previous = None
+    try:
+        switch = user.SetThreadDpiAwarenessContext
+        switch.restype = ctypes.c_void_p
+        for context in (-4, -3):
+            previous = switch(ctypes.c_void_p(context))
+            if previous:
+                break
+    except (AttributeError, OSError):
+        pass
+    if not previous:
+        enable_dpi_awareness()
+    try:
+        rect = wintypes.RECT()
+        if user.GetClientRect(wintypes.HWND(hwnd), ctypes.byref(rect)):
+            return rect.right - rect.left, rect.bottom - rect.top
+    finally:
+        if previous:
+            switch(ctypes.c_void_p(previous))
 
 
 def game_info(hwnd):
@@ -181,20 +230,7 @@ def game_info(hwnd):
                 break
         except OSError:
             continue
-    if hwnd:
-        user32 = ctypes.windll.user32
-        try:
-            user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
-        except (AttributeError, OSError):
-            try:
-                user32.SetProcessDPIAware()
-            except (AttributeError, OSError):
-                pass
-        rect=wintypes.RECT()
-        size=None
-        if ctypes.windll.user32.GetClientRect(wintypes.HWND(hwnd),ctypes.byref(rect)):
-            size=(rect.right,rect.bottom)
-    return size,lang
+    return (client_size(hwnd) if hwnd else size),lang
 
 
 def valid_client(hwnd,size):
@@ -205,12 +241,13 @@ def valid_client(hwnd,size):
 
 
 def check_resources(root,add):
-    for name in ('地方特产','敌人与魔物'):
-        folder=Path('User/AutoPathing')/name
-        count=sum(p.is_file() for p in (root/folder).rglob('*.json')) if root else 0
+    for kind in ('specialty','enemy'):
+        folder, extension = onboarding.CATEGORIES[kind]
+        name = folder.name
+        count = sum(1 for _ in onboarding.files(root,folder,extension)) if root else 0
         add(count,f'{name}路线 {count} 条（未核验具体材料覆盖）',
-            f'缺少{name}路线。请在脚本仓库订阅“{name}”，检查 {folder} 下的 JSON。仅影响对应采集。',False,
-            item=name+'路线',value=f'{count} 条',tip='请核对路线覆盖的材料。' if count else '可在脚本仓库订阅，仅影响对应采集。')
+            f'缺少{name}路线。' + onboarding.route_hint(kind),False,
+            item=name+'路线',value=f'{count} 条',tip='请核对路线覆盖的材料。' if count else onboarding.route_hint(kind))
     fights=sum(p.is_file() for p in (root/'User/AutoFight').rglob('*.txt')) if root else 0
     add(fights,f'已找到 {fights} 个战斗策略，请核对当前队伍',
         '缺少战斗策略。' + fight_config.SUBSCRIPTION_HINT,
@@ -228,7 +265,8 @@ def period(rows,now):
 
 def health():
     info=windows()
-    root=Path(info['exe']).parent if info['exe'] else None
+    setup = onboarding.options(info)
+    root = Path(setup['target']) if setup['installed'] else None
     lines,blocks,checks=[],[],[]
     def add(ok,good,bad,required=True,*,item,value=None,tip=None):
         checks.append(dict(item=item,required=required,state='ok' if ok else 'block' if required else 'warn',
@@ -243,21 +281,24 @@ def health():
     checks.append(dict(item='本机环境',required=False,state='ok',value=lines[0],tip='—'))
     add(bool(node) and int(node[1:].split('.')[0])>=22,'本地规划引擎可用','请安装 Node.js 22 或更新版本',item='规划引擎',value=node or '未安装')
     add('Microsoft.WindowsDesktop.App 8.' in dotnet,'.NET 8 桌面运行时可用','未检测到 .NET 8 桌面运行时，请检查 BetterGI 能否启动',False,item='.NET 8 桌面运行时')
-    add(root,f'BetterGI {info["version"]}  ·  {root}','未找到 BetterGI，请先安装并打开它',item='BetterGI',value=info['version'] if root else '未找到')
-    marker=root and any((root/p).is_file() for p in ['接入AI客户端.cmd','BetterGI-MCP.exe','使用说明.html'])
-    try:
-        state=engine(op='ipc',sid=info['sid'])
-        pipe_code='PIPE_DISCONNECTED'
-    except (ValueError,OSError,subprocess.TimeoutExpired) as exc:
-        state={}
-        pipe_code=getattr(exc,'code','PIPE_DISCONNECTED')
-    connected=bool(state and state.get('processId') and state['processId']==info['pid'] and
-                   info['runningPath'] and info['runningPath']==info['exe'])
-    add(connected,'BetterGI-MCP 控制管道已连接',
-        ('发现安装标记' if marker else '未确认已安装增强版')+'，BetterGI-MCP 未连接。请打开增强版并连接游戏',
-        item='BetterGI-MCP',value='已连接' if connected else '未连接',tip=None if connected else '请打开增强版并连接游戏。')
+    exe = info.get('runningPath') or info.get('exe')
+    add(exe, f'BetterGI {info["version"]}  ·  {Path(exe).parent if exe else ""}',
+        '未找到 BetterGI，请先安装并打开它',item='BetterGI',value=info['version'] if exe else '未找到')
+    state = {}
+    pipe_code = 'PIPE_DISCONNECTED'
+    if setup['runningTarget']:
+        try:
+            state = engine(op='ipc',sid=info['sid'])
+        except (ValueError,OSError,subprocess.TimeoutExpired) as exc:
+            pipe_code = getattr(exc,'code','PIPE_DISCONNECTED')
+    connected = (setup['runningTarget'] and isinstance(state, dict) and type(state.get('processId')) is int
+                 and state['processId'] > 0 and state['processId'] == info['pid'])
+    hint = ('请先从系统托盘退出当前的 BetterGI，再启动增强版。'
+            if setup['running'] and not setup['runningTarget'] else ERRORS[pipe_code])
+    add(connected,'BetterGI-MCP 控制管道已连接',hint,
+        item='BetterGI-MCP',value='已连接' if connected else '未连接')
     if not connected:
-        checks[-1].update(code=pipe_code,tip=ERRORS[pipe_code])
+        checks[-1].update(code=pipe_code,tip=hint)
     if connected:
         add(state.get('gameAttached') is True,'已连接游戏','请在 BetterGI 首页启动截图器',item='游戏连接')
         add(state.get('elevated') is True and state.get('inputBlocked') is False,
@@ -293,7 +334,7 @@ def health():
         for name,key in [('剧诗','theater'),('幽境赛季','hard'),('幽境爆发期','windows')]:
             lines.append(name+' · '+period(db[key],datetime.now(timezone.utc)))
     return dict(lines=lines,blocks=blocks,checks=checks,root=root,sid=info['sid'],pid=info['pid'],
-                setup=onboarding.options(info))
+                setup=setup)
 
 
 def read_frame(*, scan=False):

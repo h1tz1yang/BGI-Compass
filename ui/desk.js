@@ -40,11 +40,11 @@ const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const owned = Object.create(null), roster = Object.create(null);
 const tiles = new Map();
 
-async function api(name, body = {}, key = session) {
+async function api(name, body = {}, key = session, signal) {
   let response;
   try {
     response = await fetch('/api/' + name, {
-      method:'POST', credentials:'omit', mode:'same-origin', keepalive:['leave','mhy_qr_cancel'].includes(name),
+      method:'POST', credentials:'omit', mode:'same-origin', signal, keepalive:['leave','mhy_qr_cancel'].includes(name),
       headers:{'Content-Type':'application/json','X-Desk-Key':key}, body:JSON.stringify(body)
     });
   } catch {
@@ -1468,18 +1468,25 @@ function wizardChecks(box) {
     box.append(row);
   }
 }
-let observeTimer, observeVersion = 0;
-function observeSetup() {
+let observeTimer, observeRequest, observeVersion = 0;
+function stopObserving() {
   clearTimeout(observeTimer);
-  const version = ++observeVersion;
+  ++observeVersion;
+  observeRequest?.abort();
+  observeRequest = null;
+}
+function observeSetup() {
+  stopObserving();
+  const version = observeVersion;
   const visible = ()=>!ended && version===observeVersion &&
     (wizardStep===1 || wizardStep===2 || !$('setup').hidden);
-  if (!visible() || !env?.setup || !env.reason) return;
+  if (!visible() || connectionWatch || !mcpConnected() || !env.reason) return;
   observeTimer = setTimeout(async()=>{
     if (!visible()) return;
     if (!busy && !connectionWatch && !document.querySelector('dialog[open]')) {
       try {
-        const result = await api('observe');
+        observeRequest = new AbortController();
+        const result = await api('observe',{},session,observeRequest.signal);
         if (!visible() || busy || connectionWatch || document.querySelector('dialog[open]')) return;
         if (JSON.stringify(env.checks)!==JSON.stringify(result.env.checks) ||
             JSON.stringify(env.setup)!==JSON.stringify(result.env.setup)) {
@@ -1580,7 +1587,7 @@ function leaveWizardStep() {
 function goToStep(step) {
   leaveWizardStep();
   wizardStep = step;
-  if (step>2) stopWatching();
+  stopWatching();
   observeSetup(); renderWizard();
   document.querySelector('main').scrollTo(0,0);
   focusAfterWork = $('wizardTitle');
@@ -1637,11 +1644,12 @@ function bindWizard() {
   };
 }
 function mcpConnected() {
-  return env?.checks.some(r=>r.item==='BetterGI-MCP' && r.state==='ok');
+  return env?.setup?.runningTarget && env.checks.some(r=>r.item==='BetterGI-MCP' && r.state==='ok');
 }
 async function launchMcp() {
   ticket = null;
   const result = await api('mcp_launch');
+  if (ended) return;
   if (result.conflict) {
     $('switchMessage').textContent = result.message;
     $('switchDialog').showModal();
@@ -1836,6 +1844,7 @@ function stopWatching() {
   if (!connectionWatch) return;
   clearInterval(connectionWatch.interval);
   clearTimeout(connectionWatch.timeout);
+  connectionWatch.controller.abort();
   for (const launch of all('.mcpStart')) {
     launch.disabled = false;
     launch.textContent = '启动 BetterGI-MCP';
@@ -1844,40 +1853,54 @@ function stopWatching() {
 }
 function watchConnection() {
   stopWatching();
-  const watch = connectionWatch = {checking:false,deadline:Date.now()+30000};
+  stopObserving();
+  if (ended || ($('setup').hidden && wizardStep!==1)) return;
+  const watch = connectionWatch = {checking:false,controller:new AbortController(),deadline:Date.now()+30000};
   for (const launch of all('.mcpStart')) {
     launch.disabled = true;
     launch.textContent = '正在等待连接…';
   }
+  const expire = ()=>{
+    if (watch!==connectionWatch) return;
+    stopWatching();
+    toast('暂未连上，请确认增强版已打开，再重新检测。');
+  };
   watch.interval = setInterval(async()=>{
     if (watch!==connectionWatch) return;
-    if (ended || ($('setup').hidden && !wizardStep) || Date.now()>=watch.deadline) return stopWatching();
+    if (ended || ($('setup').hidden && wizardStep!==1)) return stopWatching();
+    if (Date.now()>=watch.deadline) return expire();
     if (watch.checking || busy || document.querySelector('dialog[open]')) return;
     watch.checking = true;
     try {
-      const {available} = await api('mcp_status');
+      const {available} = await api('mcp_status',{},session,watch.controller.signal);
       if (available && watch===connectionWatch && !busy && !document.querySelector('dialog[open]'))
         await work(()=>refresh(watch));
     } catch {
       // A transient probe failure is retried silently until the deadline.
     } finally { watch.checking = false; }
   },2000);
-  watch.timeout = setTimeout(()=>{
-    stopWatching();
-    toast('暂未连上，请确认增强版已打开，再重新检测。');
-  },30000);
+  watch.timeout = setTimeout(expire,30000);
 }
-async function refresh(watch = connectionWatch) {
+async function refresh(watch = null) {
+  if (!watch) stopWatching();
+  else if (watch!==connectionWatch) return;
+  stopObserving();
   ticket = null;
-  const result = await api('health');
-  if (watch && watch!==connectionWatch) return;
+  let result;
+  try {
+    result = await api('health',{},session,watch?.controller.signal);
+  } catch (err) {
+    if (ended || (watch && watch!==connectionWatch)) return;
+    throw err;
+  }
+  if (ended || (watch && watch!==connectionWatch)) return;
   env = result.env; dates = result.schedules;
-  renderChecks(); activities();
-  if (wizardStep && wizardStep!==3) renderWizard();
   if (watch && mcpConnected()) {
     stopWatching();
     toast('BetterGI-MCP 已连接');
   }
+  renderChecks(); activities();
+  if (wizardStep && wizardStep!==3) renderWizard();
 }
 function openPage(name) {
   if (name!=='setup') { stopWatching(); $('aiKey').value = ''; loginOpen(false); }
@@ -2387,10 +2410,10 @@ function bind() {
 function stopBackground() {
   ended = true;
   clearInterval(heartbeat);
-  for (const id of [timer,scanTimer,labelTimer,dateTimer,poolTimer,observeTimer,installTimer,scanSession?.timer])
+  for (const id of [timer,scanTimer,labelTimer,dateTimer,poolTimer,installTimer,scanSession?.timer])
     clearTimeout(id);
   scanSession = null;
-  ++observeVersion;
+  stopObserving();
   ++poolVersion;
   stopWatching();
   loginOpen(false);
@@ -2432,9 +2455,10 @@ async function start() {
     stopBackground(); env = null; controls();
     toast('本地服务连接中断，请重新启动 BGI Compass。');
   }),25000);
+  window.addEventListener('pageshow',e=>{ if (e.persisted) observeSetup(); });
   window.addEventListener('pagehide',e=>{
     if (ended) return;
-    if (e.persisted) { loginOpen(false); stopWatching(); return; }
+    if (e.persisted) { loginOpen(false); stopWatching(); stopObserving(); return; }
     stopBackground();
     api('leave',dirty ? draft() : {}).catch(()=>{});
   });

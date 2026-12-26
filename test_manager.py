@@ -334,6 +334,11 @@ class Offline(unittest.TestCase):
         self.assertFalse(data['report']['dispatched'])
 
     def test_health_client_and_resources(self):
+        self.root = self.root.resolve()
+        (self.root/'BetterGI.exe').touch()
+        marker = self.root/'BGI_MCP/server/control.mjs'
+        marker.parent.mkdir(parents=True)
+        marker.touch()
         info=dict(exe=str(self.root/'BetterGI.exe'),runningPath=str(self.root/'BetterGI.exe'),
                   pid=7,hwnd=1,sid='fake',version='test')
         state=dict(processId=7,gameAttached=True,elevated=True,inputBlocked=False,taskRunning=False,

@@ -515,16 +515,19 @@ class Desk:
         saved = self.workspace.data
         target = (env.get('setup') or {}).get('target')
         env['fight'] = self.fight_status(target)
-        if saved['goals'] and target:
+        categories = {'地方特产路线':'specialty','敌人与魔物路线':'enemy'}
+        route_rows = [row for row in env['checks'] if row['item'] in categories]
+        engine_blocked = any(row['item']=='规划引擎' and row['state']=='block' for row in env['checks'])
+        if saved['goals'] and route_rows and not engine_blocked:
             plan = service.engine(input=dict(mode='grow',goals=saved['goals']),inventory=saved['owned'])['report']['plan']
             wanted = onboarding.needs(plan)
-            _,missing = onboarding.select_routes(Path(target),plan)
-            for row in env['checks']:
-                kind = {'地方特产路线':'specialty','敌人与魔物路线':'enemy'}.get(row['item'])
-                if kind and kind in wanted.values():
+            _,missing = onboarding.select_routes(Path(target) if target else None,plan)
+            for row in route_rows:
+                kind = categories[row['item']]
+                if kind in wanted.values():
                     need = [name for name in missing if wanted[name]==kind]
                     row.update(state='warn' if need else 'ok',value='待补齐' if need else '已覆盖',
-                               tip='还缺 '+'、'.join(need) if need else '')
+                               tip=onboarding.route_hint(kind, need) if need else '')
         return env
 
     def theater_budget(self, body):
@@ -634,7 +637,7 @@ class Desk:
             profiles = {k:dict(element=v['element'], weapon=weapons.get(v['weapon'], '')) for k,v in chars.items()}
             info = dict(names=list(chars), profiles=profiles, bosses=BOSSES, theme=self.workspace.data['theme'],
                         ai=self.ai.config(), presets=AI_PRESETS, releaseUrl=RELEASE_URL,
-                        installPath=str(installer.default_path()), install=self.installer.status(),
+                        installPath='' if self.smoke else str(installer.default_path()), install=self.installer.status(),
                         dotnetUrl=installer.DOTNET, mhy=self.account.status(),
                         workspace=self.workspace.data, workspaceRevision=self.workspace_revision,
                         writer=secrets.token_urlsafe(), aiRevision=self.ai_revision,
@@ -705,6 +708,7 @@ class Desk:
             return onboarding.fill(service.windows(),data['report']['plan'],body['category'])
         if name == 'mcp_launch' and not body:
             self.reset()
+            self.launch_sid = None
             info = service.windows()
             setup = onboarding.options(info)
             if setup['installed'] and setup['running'] and info.get('runningPath'):
@@ -1183,6 +1187,7 @@ def smoke(server):
 
 
 if __name__ == '__main__':
+    service.enable_dpi_awareness()
     parser = argparse.ArgumentParser()
     parser.add_argument('--smoke', action='store_true')
     args = parser.parse_args()

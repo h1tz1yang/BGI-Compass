@@ -220,6 +220,19 @@ class Web(unittest.TestCase):
             self.api('good',dict(content=content+' '*(2*1024*1024)),400)
             self.assertEqual(self.api('info')['workspace']['owned'],{})
 
+    def test_setup_without_target_lists_materials_and_subscription_steps(self):
+        self.preview(inspect=False)
+        rows = [dict(item='地方特产路线',state='warn'),dict(item='敌人与魔物路线',state='warn')]
+        self.health.return_value.update(checks=rows,setup=dict(installed=False,target=''))
+        plan = dict(gaps=[dict(name='天云草实',category='local-specialty',gap=5),
+                          dict(name='名刀镡',category='enemy',gap=1)])
+        with patch.object(service,'engine',return_value=dict(report=dict(plan=plan))):
+            checks = self.api('health')['env']['checks']
+        for row,material in zip(checks,('天云草实','名刀镡')):
+            self.assertIn(material,row['tip'])
+            self.assertIn('脚本仓库 → 地图追踪 → '+row['item'][:-2],row['tip'])
+            self.assertIn('确认导入',row['tip'])
+
     def test_pipe_probe_is_local_and_does_not_reset_preview(self):
         ticket = self.preview(inspect=False)['ticket']
         self.assertEqual(self.api('mcp_status'), {'available': False})

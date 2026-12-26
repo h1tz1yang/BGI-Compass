@@ -59,7 +59,7 @@ def run():
             return False
         checks[-1]['checks'][-1].update(state='ok')
         checks[-1]['blocks']=[]
-        checks[-1]['setup']['running'] = True
+        checks[-1]['setup'].update(running=True,runningTarget=True)
         return True
 
     with tempfile.TemporaryDirectory() as tmp, \
@@ -131,6 +131,7 @@ def wizard(preview=False):
         assert sid=='S-1-0-0'
         row = next(r for r in fixture_health['checks'] if r['item']=='BetterGI-MCP')
         row.update(state='ok',value='已连接')
+        fixture_health['setup']['runningTarget'] = True
         fixture_health['blocks']=[]
         return True
     with tempfile.TemporaryDirectory() as tmp, \

@@ -135,7 +135,45 @@ class Setup(unittest.TestCase):
         self.info['runningPath'] = self.info['installs'][0]
         self.assertIn('等待连接',self.desk.action('mcp_launch',{})['message'])
         self.assertEqual(self.desk.launch_sid,'mock')
+        self.info['runningPath'] = self.info['installs'][1]
+        self.assertTrue(self.desk.action('mcp_launch',{})['conflict'])
+        self.assertIsNone(self.desk.launch_sid)
         self.launch.assert_not_called()
+
+    def test_health_requires_verified_running_target_and_matching_pid(self):
+        enhanced, standard = self.info['installs']
+        self.info.update(pid=7,hwnd=0,version='test',sid='mock',exe=standard,runningPath=standard)
+        self.write(self.src/'使用说明.html')
+        def status():
+            env = service.health()
+            return next(r for r in env['checks'] if r['item']=='BetterGI-MCP')['state']
+        with patch.object(service,'engine',return_value=dict(processId=7)) as engine, \
+                patch.object(service,'game_info',return_value=(None,2)),patch.object(service,'command',return_value=''):
+            self.assertEqual(status(),'block')
+            engine.assert_not_called()
+            self.info.update(runningPath=enhanced, installs=[standard])
+            self.assertEqual(status(),'ok')
+            engine.return_value = dict(processId=8)
+            self.assertEqual(status(),'block')
+            self.info.update(pid=None)
+            self.assertFalse(onboarding.options(self.info)['runningTarget'])
+            self.assertEqual(status(),'block')
+
+    def test_missing_materials_and_protected_route_target(self):
+        plan = dict(gaps=[dict(category='enemy',name=name,gap=1) for name in ('名刀镡','史莱姆原浆')])
+        result = onboarding.fill(self.info,plan,'enemy')
+        self.assertEqual(set(result['missing']),{'名刀镡','史莱姆原浆'})
+        for text in ['名刀镡（野伏众）','史莱姆原浆','脚本仓库 → 地图追踪 → 敌人与魔物','订阅']:
+            self.assertIn(text,result['message'])
+        with patch.object(onboarding,'PROTECTED',self.target):
+            with self.assertRaisesRegex(ValueError,'脚本仓库'):
+                onboarding.fill(self.info,plan,'enemy')
+            with self.assertRaisesRegex(ValueError,'独立'):
+                onboarding.Resources.publish((self.target,self.src,[]),{})
+        self.assertFalse((self.target/'User').exists())
+        for path in ('User/AutoPathing/地方特产/NUL.json','User/AutoPathing/地方特产/a.json:stream'):
+            with self.assertRaises(ValueError):
+                onboarding.checked(self.target,Path(path))
 
     def test_read_only(self):
         with self.assertRaisesRegex(service.Failure,'未连接'):

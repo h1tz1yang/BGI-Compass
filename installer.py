@@ -1,8 +1,9 @@
 """Pinned, cancellable BetterGI-MCP installation. No merge or update mode."""
+import errno
 import hashlib
 import http.client
 import os
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 import shutil
 import stat
 import tempfile
@@ -22,12 +23,6 @@ MARKER = Path('BGI_MCP/server/control.mjs')
 CHUNK = 256 * 1024
 
 
-def reserved(name):
-    if hasattr(os.path, 'isreserved'):
-        return os.path.isreserved(name)
-    return PureWindowsPath(name).is_reserved()
-
-
 def default_path():
     parent = next((Path(d) for d in ('E:/', 'D:/') if Path(d).is_dir()),
                   Path(os.environ.get('LOCALAPPDATA', Path.home()/'AppData/Local')))
@@ -38,10 +33,9 @@ def default_path():
 
 
 def destination(path):
-    path = onboarding.checked(path)
-    if not path.name or onboarding.protected(path) or path.exists():
+    if not path.name or onboarding.protected(path) or onboarding.checked(path).exists():
         raise ValueError('安装位置已存在或受保护，请选一个新文件夹。')
-    if not path.parent.is_dir() or path.name.casefold() == 'bettergi' or reserved(path.name):
+    if not path.parent.is_dir() or path.name.casefold() == 'bettergi':
         raise ValueError('请选择本机已有目录下的新文件夹。')
     if any((p/'BetterGI.exe').exists() for p in path.parents):
         raise ValueError('请在现有 BetterGI 文件夹之外安装。')
@@ -58,8 +52,7 @@ class InstallError(ValueError):
 
 def check_member(info):
     parts = info.orig_filename.removesuffix('/').split('/')
-    if (any(not part or part.endswith((' ', '.')) or reserved(part)
-            or any(ord(c)<32 or c in '\\:*?"<>|' for c in part) for part in parts)
+    if (any(onboarding.unsafe_component(part) for part in parts)
             or stat.S_IFMT(info.external_attr >> 16) not in (0, stat.S_IFREG, stat.S_IFDIR)
             or info.external_attr & 0x400 or info.flag_bits & 1):
         raise InstallError('安装包包含不安全的路径或链接。')
@@ -67,8 +60,9 @@ def check_member(info):
 
 
 def check_space(folder, needed):
-    if shutil.disk_usage(folder).free < needed + 64*1024**2:
-        raise InstallError('磁盘空间不足，请腾出至少 1.6 GB 后再试。')
+    required = needed + 64*1024**2
+    if shutil.disk_usage(folder).free < required:
+        raise InstallError(f'磁盘空间不足，请确保安装盘至少有 {(required+1024**2-1)//1024**2} MiB 可用空间。')
 
 
 class Installer:
@@ -116,12 +110,14 @@ class Installer:
             try:
                 digest, count = hashlib.sha256(), 0
                 with opener.open(url, timeout=12) as response, archive.open('wb') as out:
+                    self.check()
                     length = response.headers.get('Content-Length')
                     if response.status != 200 or (length and length != str(self.size)):
                         raise InstallError('下载大小不符，请稍后重试。')
                     while True:
                         self.check()
                         chunk = response.read1(CHUNK)
+                        self.check()
                         if not chunk:
                             break
                         count += len(chunk)
@@ -141,6 +137,8 @@ class Installer:
                 if hasattr(exc, 'close'):
                     exc.close()
                 self.check()
+                if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EROFS, errno.EACCES):
+                    raise
                 if index+1 == len(self.sources):
                     if isinstance(exc, InstallError):
                         raise
@@ -150,7 +148,10 @@ class Installer:
         self.progress('extract', '正在解压')
         staging.mkdir()
         with zipfile.ZipFile(archive) as z:
-            entries = [(info, check_member(info)) for info in z.infolist()]
+            entries = []
+            for info in z.infolist():
+                self.check()
+                entries.append((info, check_member(info)))
             check_space(staging, sum(info.file_size for info, _ in entries))
             for info, rel in entries:
                 self.check()
@@ -163,20 +164,23 @@ class Installer:
                     while chunk := src.read(CHUNK):
                         self.check()
                         dst.write(chunk)
-        roots = [p.parent for p in staging.rglob('BetterGI.exe') if (p.parent/MARKER).is_file()]
+        roots = [p.parent for p in staging.rglob('BetterGI.exe') if p.is_file() and (p.parent/MARKER).is_file()]
         if len(roots) != 1:
             raise InstallError('未找到完整的 BetterGI-MCP 程序。')
         return roots[0]
 
     def run(self, target):
         try:
+            self.check()
+            destination(target)
             check_space(target.parent, self.size + 1024**3)
             with tempfile.TemporaryDirectory(prefix='.bgi-', dir=target.parent) as tmp:
                 archive = Path(tmp)/'package.zip'
                 self.download(archive)
-                root = self.unpack(archive, Path(tmp)/'app')
                 self.check()
+                root = self.unpack(archive, Path(tmp)/'app')
                 destination(target)
+                self.check()
                 # Windows rename fails if another program created the destination.
                 root.rename(target)
             if self.remember:
@@ -188,6 +192,12 @@ class Installer:
             self.progress('done', '安装完成', running=False)
         except Cancelled:
             self.progress('cancelled', '已取消安装', running=False)
+        except OSError as exc:
+            if exc.errno == errno.ENOSPC:
+                message = '磁盘空间不足，请清理安装盘后重试。'
+            else:
+                message = '无法写入安装目录，请检查文件夹权限或文件占用后重试。'
+            self.progress('error', message, running=False)
         except (zipfile.BadZipFile, RuntimeError, EOFError):
             self.progress('error', '安装包损坏，请重新下载。', running=False)
         except ValueError as exc:

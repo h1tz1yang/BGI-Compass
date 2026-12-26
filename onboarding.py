@@ -3,7 +3,7 @@ import os
 import json
 import math
 import hashlib
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import secrets
 import shutil
 import stat
@@ -19,11 +19,16 @@ CATEGORIES = {
 PROTECTED = Path(r'D:\BetterGI')
 
 
+def unsafe_component(name):
+    reserved = os.path.isreserved(name) if hasattr(os.path, 'isreserved') else PureWindowsPath(name).is_reserved()
+    return (not name or reserved or name.endswith((' ', '.'))
+            or any(ord(c) < 32 or c in '\\/:*?"<>|' for c in name))
+
+
 def checked(root, relative=Path()):
     """Reject traversal, alternate streams and every reparse point, including dangling links."""
     if (not root.is_absolute() or root.drive.startswith('\\') or relative.anchor or
-            any(part in ('.', '..') or ':' in part or part.endswith((' ', '.'))
-                for part in (*root.parts[1:], *relative.parts))):
+            any(unsafe_component(part) for part in (*root.parts[1:], *relative.parts))):
         raise ValueError('目录路径无效，请重新检查。')
     path = root / relative
     for parent in (*reversed(path.parents), path):
@@ -45,7 +50,11 @@ def protected(root):
 
 def installations(info):
     roots, enhanced = [], []
-    for filename in info.get('installs') or []:
+    # An elevated process's path may only be available from process_image().
+    running = info.get('runningPath') if info.get('pid') else None
+    for filename in [running, *(info.get('installs') or [])]:
+        if not filename or Path(filename).name.casefold() != 'bettergi.exe':
+            continue
         root = Path(filename).parent
         try:
             if root in roots or not checked(root, Path('BetterGI.exe')).is_file():
@@ -67,7 +76,7 @@ def options(info):
     target, source = installations(info)
     path = info.get('runningPath')
     return dict(installed=bool(target), target=str(target or ''), running=bool(info.get('pid')),
-                runningTarget=bool(target and path and Path(path) == target/'BetterGI.exe'),
+                runningTarget=bool(info.get('pid') and target and path and Path(path) == target/'BetterGI.exe'),
                 canImport=bool(source), source=str(source or ''))
 
 
@@ -172,9 +181,13 @@ class Resources:
             raise ValueError('请选择独立的增强版安装目录。')
         copied = 0
         for relative, inode, size, mtime in entries:
+            if not any(folder in relative.parents and relative.suffix.lower() == extension
+                       for folder, extension in CATEGORIES.values()):
+                raise ValueError('导入文件不在允许的资源目录内。')
             src = checked(source, relative)
             dst = checked(target, relative)
             dst.parent.mkdir(parents=True, exist_ok=True)
+            checked(target, relative)
             with src.open('rb') as reader:
                 st = os.fstat(reader.fileno())
                 if st.st_nlink != 1 or (st.st_ino, st.st_size, st.st_mtime_ns) != (inode, size, mtime):
@@ -278,13 +291,21 @@ def select_routes(root,plan):
     return list(selected.values()), sorted(wanted.keys()-selected.keys())
 
 
+def route_hint(kind, missing=()):
+    category = CATEGORIES[kind][0].name
+    labels = [f'{name}（{ENEMIES[name]}）' if kind == 'enemy' and name in ENEMIES else name
+              for name in missing]
+    return ('还缺 ' + '、'.join(labels) + '。' if labels else '') + (
+        f'请到 BetterGI-MCP → 脚本仓库 → 地图追踪 → {category}，选择路线并点「订阅」和「确认导入」，再回到「准备」重新检查。')
+
+
 def fill(info,plan,kind):
     wanted = needs(plan,kind)
     if not wanted:
         return dict(copied=0,missing=[],message='当前计划没有这类采集缺口。')
     target,source = installations(info)
     if not target:
-        raise ValueError('请先选择独立的 BetterGI-MCP 安装目录。缺少 '+ '、'.join(wanted))
+        raise ValueError('请先选择独立的 BetterGI-MCP 安装目录。' + route_hint(kind, wanted))
     covered = {name for name,_,_ in routes(target,wanted)}
     copied = 0
     roots = [source] + [Path(x).parent for x in info.get('installs',[])]
@@ -306,4 +327,4 @@ def fill(info,plan,kind):
             covered = {name for name,_,_ in routes(target,wanted)}
     missing = sorted(wanted.keys()-covered)
     return dict(copied=copied,missing=missing,message=f'新增 {copied} 条路线' +
-                (' · 仍缺 '+'、'.join(missing)+'，请在脚本仓库订阅。' if missing else ' · 当前缺口路线已备齐'))
+                (' · ' + route_hint(kind, missing) if missing else ' · 当前缺口路线已备齐'))
