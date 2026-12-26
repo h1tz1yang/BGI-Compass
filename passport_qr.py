@@ -45,15 +45,22 @@ def _credentials(headers, user):
     fields = {}
     for header in headers:
         name, _, value = header.partition(';')[0].partition('=')
+        name, value = name.strip(), value.strip()
         if name in ('ltoken_v2', 'ltuid_v2', 'ltmid_v2'):
-            if not re.fullmatch(r'[a-zA-Z0-9_+./%~=-]{1,4096}', value) or name in fields:
-                raise ValueError
+            if not value:
+                continue
+            if not re.fullmatch(r'[a-zA-Z0-9_+./%~=-]{1,4096}', value):
+                raise ValueError('bad_cookie_chars')
+            if name in fields and fields[name] != value:
+                raise ValueError('conflicting_cookie')
             fields[name] = value
+    if 'ltoken_v2' not in fields:
+        raise ValueError('missing_ltoken_v2')
     aid = str(user.get('aid') or fields.get('ltuid_v2', ''))
-    mid = user.get('mid') or fields.get('ltmid_v2', '')
+    mid = str(user.get('mid') or fields.get('ltmid_v2', ''))
     if (not re.fullmatch('[0-9]{1,20}', aid) or not re.fullmatch('[a-zA-Z0-9_-]{1,128}', mid)
             or fields.get('ltuid_v2', aid) != aid or fields.get('ltmid_v2', mid) != mid):
-        raise ValueError
+        raise ValueError('bad_account_id')
     return f"ltuid_v2={aid}; ltmid_v2={mid}; ltoken_v2={fields['ltoken_v2']}"
 
 
@@ -131,26 +138,35 @@ class Login:
                 self.cancel(qr_id)
                 return dict(status='expired')
             ticket, device = self.current['ticket'], self.current['device']
+        stage = 'status'
         try:
             reply, cookies = _post('queryQRLoginStatus', device, dict(ticket=ticket))
             with self.lock:
+                code = reply.get('retcode')
                 if (self.phase(qr_id) == 'expired' or time.monotonic() >= self.current['deadline']
-                        or reply['retcode'] == -3501):
+                        or code == -3501):
                     self.cancel(qr_id)
                     return dict(status='expired')
-                if reply['retcode'] == -3505:
+                if code == -3505:
                     self.cancel(qr_id)
                     return dict(status='error', message='已在手机上取消登录。')
-                if reply['retcode'] != 0:
-                    raise ValueError
+                if code != 0:
+                    self.cancel(qr_id)
+                    suffix = f'（错误码 {code}）' if type(code) is int else ''
+                    return dict(status='error', message=f'米游社扫码状态异常{suffix}，请刷新二维码重试。')
                 data = reply['data']
                 if data.get('app_id', APP_ID) != APP_ID:
-                    raise ValueError
+                    self.cancel(qr_id)
+                    return dict(status='error', message='米游社返回的应用标识不匹配，请刷新二维码重试。')
                 if data['status'] in ('Created', 'Scanned'):
                     self.current['phase'] = 'waiting' if data['status']=='Created' else 'scanned'
                     return dict(status=self.current['phase'])
-                if data['status'] != 'Confirmed' or data.get('need_realperson'):
-                    raise ValueError
+                if data.get('need_realperson'):
+                    self.cancel(qr_id)
+                    return dict(status='error', message='账号需要实人核验，请先在米游社 App 完成后再试。')
+                if data['status'] != 'Confirmed':
+                    raise ValueError('unexpected_status')
+                stage = 'credential'
                 cookie = _credentials(cookies, data.get('user_info') or {})
                 self.timer.cancel()
                 self.current = dict(id=qr_id, phase='syncing')
@@ -160,10 +176,12 @@ class Login:
             def on_bound(masked):
                 with self.lock:
                     if not active():
-                        raise ValueError
+                        raise ValueError('cancelled')
                     self.current['rollback'] = desk.account.stage(cookie, masked)
 
+            stage = 'sync'
             chars, masked = mhy_sync.collect(cookie, desk.workspace, active=active, on_bound=on_bound)
+            stage = 'save'
             with self.lock:
                 if self.phase(qr_id) != 'syncing':
                     return dict(status='expired')
@@ -172,7 +190,14 @@ class Login:
                 desk.next_refresh = time.monotonic()+600
                 self.cancel(qr_id)
                 return dict(result, status='confirmed', uid=masked)
+        except mhy_sync.SyncError as exc:
+            self.cancel(qr_id)
+            return dict(status='error', message=str(exc))
         except Exception:
             # Parser, transport and upstream errors may themselves contain secrets.
             self.cancel(qr_id)
-            return dict(status='error', message='登录或同步未完成，请检查网络和角色展示设置后重试。')
+            if stage == 'credential':
+                return dict(status='error', message='扫码已确认，但未收到完整的登录凭据，请刷新二维码重试或展开下方手动导入。')
+            if stage == 'save':
+                return dict(status='error', message='登录成功，但保存角色数据时未通过校验，请重试。')
+            return dict(status='error', message=f'登录或同步未完成（{stage}），请检查网络和角色展示设置后重试。')

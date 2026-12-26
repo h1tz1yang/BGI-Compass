@@ -378,10 +378,26 @@ class Isolated(unittest.TestCase):
             self.assertIsNone(self.desk.qr.current)
         del self.mock.qr_cookies
         self.mock.retcode, self.mock.steps = 1034, ['Confirmed']
-        self.assertEqual(self.api('mhy_qr_poll', start())['status'], 'error')
+        reply = self.api('mhy_qr_poll', start())
+        self.assertEqual(reply['status'], 'error')
+        self.assertIn('1034', reply['message'])
+        self.assertNotIn(UID, reply['message'])
+        self.assertNotIn(QR_COOKIE, reply['message'])
         self.assertIsNone(self.desk.qr.current)
         self.assertFalse(self.desk.account.path.exists())
         self.assertFalse(self.desk.workspace.data['accountChars'])
+        self.mock.retcode = 0
+        self.mock.steps = ['Confirmed']
+        self.mock.qr_cookies = ['ltoken_v2=', f'ltuid_v2={AID}', f'ltmid_v2={MID}',
+                                f'ltoken_v2={L_TOKEN}', f'ltoken_v2={L_TOKEN}']
+        reply = self.api('mhy_qr_poll', start())
+        self.assertEqual(reply['status'], 'confirmed')
+        del self.mock.qr_cookies
+        self.api('mhy_clear')
+        self.mock.steps = [-3001]
+        reply = self.api('mhy_qr_poll', start())
+        self.assertEqual(reply['status'], 'error')
+        self.assertIn('-3001', reply['message'])
         body = start()
         self.desk.qr.current['deadline'] = 0
         self.assertEqual(self.api('mhy_qr_poll', body)['status'], 'expired')

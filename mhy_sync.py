@@ -54,9 +54,11 @@ def read_list(url, cookie, device, payload=None):
         raise SyncError('米游社响应过大。')
     result = json.loads(raw.decode('utf8'), object_pairs_hook=offline.unique_keys)
     if result.get('retcode') == 1034:
-        raise SyncError('请先在米游社完成验证，再重新同步。')
+        raise SyncError('触发米游社安全验证（1034），请在米游社 App 打开战绩页完成验证后再试。')
     if result.get('retcode') != 0:
-        raise SyncError('米游社未授权，请重新扫码登录。')
+        code = result.get('retcode')
+        suffix = f'（错误码 {code}）' if type(code) is int else ''
+        raise SyncError(f'米游社未授权或接口受限{suffix}，请重新扫码登录。')
     rows = result['data']['list']
     if type(rows) is not list:
         raise SyncError('米游社返回的角色列表不完整。')
@@ -99,7 +101,9 @@ def collect(cookie, ws, *, active=lambda: True, on_bound=None):
             raise SyncError('角色详情不完整，本地角色未更改。')
         for row in rows:
             name = by_id[avatar_id(row)]
-            skills = {int(s['skill_type']):s for s in row['skills'] if s.get('skill_type') in (1,2,3,'1','2','3')}
+            skills = {int(s['skill_type']):s for s in (row.get('skills') or []) if s.get('skill_type') in (1,2,3,'1','2','3')}
+            if not all(t in skills for t in (1,2,3)):
+                raise SyncError('角色天赋详情不完整，本地角色未更改。')
             talents = [skills[t].get('base_level', skills[t]['level']) for t in (1,2,3)]
             entry = dict(level=row['base']['level'], talents=talents)
             weapon = row.get('weapon') or {}
