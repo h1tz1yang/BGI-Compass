@@ -11,7 +11,7 @@
 <body>
 <header hidden><div class="wrap">
   <div class="brand"><span><img alt="" src="/asset/resin_inventory/original_resin.png"></span>BGI Compass</div>
-  <nav class="segment"><button data-page="planner" aria-pressed="true">养成</button><button data-page="activity">活动</button><button data-page="setup">准备</button></nav>
+  <nav class="segment" aria-label="主导航"><button data-page="planner" aria-pressed="true">养成</button><button data-page="activity">活动</button><button data-page="setup">准备</button></nav>
   <div class="actions"><button id="theme" class="round" aria-label="切换主题"></button><button id="live" title="查看准备进度"><i></i><span>检查中</span></button><button id="exit">退出</button></div>
 </div></header>
 <main><div class="wrap">
@@ -193,9 +193,9 @@
   <div class="dialogActions"><button class="soft" id="cancelSwitch">取消</button><button class="primary" id="retrySwitch">已退出，继续启动</button></div>
 </dialog>
 <div id="toast" role="status" aria-live="polite"></div>
-<footer id="dock" hidden><div class="wrap">
+<footer id="dock" aria-label="今日计划操作" hidden><div class="wrap">
   <strong class="todayTitle">今日计划</strong>
-  <div class="segment" id="resins">
+  <div class="segment" id="resins" role="group" aria-label="树脂用量">
     <button id="original" aria-pressed="true"><img src="/asset/resin_inventory/original_resin.png" alt=""><span id="originalLabel">1 次 · 40 原粹</span></button>
     <button id="condensed" aria-pressed="false" title="1 个浓缩树脂，等值 60 原粹树脂"><img src="/asset/resin_inventory/condensed_resin.png" alt="">1 浓缩（60）</button>
     <button data-rounds="2" aria-pressed="false">2 次 · 80</button>

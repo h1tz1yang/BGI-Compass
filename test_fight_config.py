@@ -3,10 +3,8 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
 
 import fight_config as fight
-import game_data
 
 
 class FightConfigTest(unittest.TestCase):
@@ -22,50 +20,33 @@ class FightConfigTest(unittest.TestCase):
         path.write_text(text, encoding='utf-8-sig')
         return path
 
-    def test_no_scripts_generate_install_and_match(self):
-        team = ['冰神', '达妮卡', '芙宁娜']
-        self.assertEqual(fight.match_strategies(self.root, team), [])
+    def test_no_generation_or_install_api(self):
+        for name in ('generate_strategy', 'install_strategy'):
+            self.assertFalse(hasattr(fight, name))
+
+    def test_missing_strategy_guides_to_repository_without_creating_files(self):
+        from desktop import Desk
+        desk = Desk(smoke=True, state_dir=self.root / 'state')
+        desk.workspace.update(accountChars={'钟离': dict(level=80, talents=[1, 8, 8])})
+        status = desk.fight_status(self.root)
+        self.assertFalse(status['selected'])
+        self.assertIn('BetterGI 脚本仓库订阅', status['hint'])
+        self.assertIn('User/AutoFight', status['hint'])
         self.assertFalse(self.folder.exists())
-        result = fight.generate_strategy(team, game_data.catalog())
-        self.assertIn('安娜丝塔夏 ', result['content'])
-        self.assertNotIn('冰神', result['content'])
-        self.assertIn('生成基础循环', result['message'])
-        self.assertFalse(self.folder.exists())
-        installed = fight.install_strategy(self.root, result['name'], result['content'])
-        self.assertEqual(installed['status'], 'created')
-        self.assertEqual(Path(installed['path']).read_bytes(), result['content'].encode())
-        match, = fight.match_strategies(self.root, team)
+        path = self.strategy('原有策略.txt', '钟离 e(hold)')
+        before = path.read_bytes()
+        status = desk.fight_status(self.root)
+        self.assertEqual(status['selected'], '原有策略')
+        self.assertEqual(status['hint'], '')
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(list(self.folder.iterdir()), [path])
+
+    def test_aliases_and_invalid_team(self):
+        self.strategy('已有队伍.txt', '安娜丝塔夏 q()')
+        match, = fight.match_strategies(self.root, [{'name': '冰神'}])
         self.assertEqual(match['kind'], 'exact')
-        self.assertEqual(match['path'], installed['path'])
-
-    def test_native_commands_and_roles(self):
-        result = fight.generate_strategy(['那维莱特', '芙宁娜', '白术', '钟离'], {})
-        self.assertEqual(result['roles'], {'钟离': '护盾', '白术': '治疗', '芙宁娜': '后台辅助', '那维莱特': '主C'})
-        lines = result['content'].splitlines()
-        self.assertEqual([line.split(' ')[0] for line in lines], ['钟离', '白术', '芙宁娜', '那维莱特'])
-        self.assertTrue(lines[0].startswith('钟离 e(hold)'))
-        self.assertTrue(lines[-1].endswith('charge(3)'))
-        for line in lines:
-            self.assertRegex(line, r'^\S+ e\((hold)?\),wait\(0\.4\),q\(\)(,wait\(0\.4\),charge\(3\))?$')
-
-    def test_different_parties(self):
-        for names in (['琴'], ['行秋', '胡桃'], ['纳西妲', '久岐忍', '艾尔海森'],
-                      ['雷电将军', '香菱', '班尼特', '行秋']):
-            with self.subTest(team=names):
-                plan = fight.generate_strategy(names, {})
-                self.assertEqual(len(plan['content'].splitlines()), len(names))
-                self.assertEqual(plan['content'].count('attack(4)'), 1)
-                self.assertEqual(set(plan['roles']), set(names))
-                self.assertEqual(list(plan['roles'].values()).count('主C'), 1)
-        team = [{'name': '安柏', 'element': '火', 'weaponType': '弓'},
-                {'name': '丽莎', 'element': '雷', 'weaponType': '法器'}]
-        self.assertEqual(fight.generate_strategy(team, {})['roles']['丽莎'], '主C')
-
-    def test_bad_team(self):
-        for team in ([], ['钟离', '帝君'], ['不存在'], ['当前角色'], ['钟离 e();琴'],
-                     ['琴', '安柏', '凯亚', '丽莎', '钟离']):
-            with self.subTest(team=team), self.assertRaises(ValueError):
-                fight.generate_strategy(team, {'chars': {'不存在': {}}})
+        with self.assertRaises(ValueError):
+            fight.match_strategies(self.root, [{'name': ''}])
 
     def test_ranking_body_first_then_filename_and_domain(self):
         self.strategy('队伍/钟离-胡桃-冰本.TXT', '# 测试\n帝君 e(hold),wait(0.3);胡桃 e(),attack(3)')
@@ -106,43 +87,10 @@ class FightConfigTest(unittest.TestCase):
         for index, content in enumerate(('', '// 钟离 e()', '当前角色 e()', 'e()', '钟离 attack()',
                                          '钟离 wait()', '钟离 wait(-1)', '钟离 loop()', '钟离 e(,q()')):
             self.strategy(f'钟离{index}.txt', content)
-            with self.subTest(content=content), self.assertRaises(ValueError):
-                fight.install_strategy(self.root, '无效', content)
         (self.folder / '编码错误.txt').write_bytes(b'\xff\x80')
         self.assertEqual(fight.match_strategies(self.root, ['钟离']), [])
-        for content in ('钟离 wait(9999)', '钟离 e(wait)', '钟离 keydown(w)', '钟离 e();胡桃 quit()'):
-            with self.assertRaises(ValueError):
-                fight.install_strategy(self.root, '不受支持', content)
 
-    def test_existing_file_is_never_overwritten(self):
-        path = self.strategy('我的队伍.txt', '手写内容')
-        before = path.read_bytes()
-        for overwrite in (False, True):
-            result = fight.install_strategy(self.root, '我的队伍.txt', '琴 q()', overwrite=overwrite)
-            self.assertEqual(result['status'], 'exists')
-            self.assertEqual(path.read_bytes(), before)
-        self.assertEqual(list(self.folder.iterdir()), [path])
-
-    def test_unsafe_names_and_root(self):
-        for name in ('', '.txt', '..', '../逃逸', r'..\逃逸', 'a/b', r'C:\逃逸', '/逃逸', 'a:b',
-                     'NUL.txt', 'CON', 'com1.txt', 'a.', 'a ', 'a\x00', 'a\nb', '*.txt'):
-            with self.subTest(name=name), self.assertRaises(ValueError):
-                fight.install_strategy(self.root, name, '钟离 e()')
-        with self.assertRaises(ValueError):
-            fight.install_strategy(self.root / '子目录/..', '策略', '钟离 e()')
-        self.assertFalse(self.folder.exists())
-
-    def test_protected_before_filesystem_access(self):
-        with patch.object(fight, 'checked', side_effect=AssertionError('不得访问真实目录')):
-            for root in (r'D:\BetterGI', r'd:\BETTERGI\User', 'D:/bettergi/nested'):
-                with self.subTest(root=root), self.assertRaisesRegex(ValueError, '受保护'):
-                    fight.install_strategy(root, '测试', '琴 e()')
-        with patch('onboarding.PROTECTED', self.root):
-            with self.assertRaises(ValueError):
-                fight.install_strategy(self.root, '测试', '琴 e()')
-        self.assertFalse(self.folder.exists())
-
-    def test_linked_directory_is_ignored_and_cannot_be_written(self):
+    def test_linked_directory_is_ignored(self):
         outside = self.root / 'outside'
         outside.mkdir()
         (outside / '外部.txt').write_text('琴 e()', encoding='utf-8')
@@ -153,9 +101,6 @@ class FightConfigTest(unittest.TestCase):
         else:
             self.folder.symlink_to(outside, target_is_directory=True)
         self.assertEqual(fight.match_strategies(self.root, ['琴']), [])
-        with self.assertRaises(ValueError):
-            fight.install_strategy(self.root, '测试', '琴 e()')
-        self.assertFalse((outside / '测试.txt').exists())
 
     def test_linked_file_is_never_followed(self):
         self.folder.mkdir(parents=True)
@@ -167,11 +112,6 @@ class FightConfigTest(unittest.TestCase):
         except OSError:
             # Windows 非开发者模式可能没有创建文件符号链接的权限。
             os.link(outside, link)
-            result = fight.install_strategy(self.root, '策略', '胡桃 e()', overwrite=True)
-            self.assertEqual(result['status'], 'exists')
-        else:
-            with self.assertRaises(ValueError):
-                fight.install_strategy(self.root, '策略', '胡桃 e()', overwrite=True)
         self.assertEqual(fight.match_strategies(self.root, ['琴']), [])
         self.assertEqual(outside.read_text(encoding='utf-8'), '琴 e()')
 

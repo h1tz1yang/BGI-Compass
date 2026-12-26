@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from build import ROOT, load, save, build
 import hashlib
+import fight_config
 import healer
 import offline
 import onboarding
@@ -212,8 +213,8 @@ def check_resources(root,add):
             item=name+'路线',value=f'{count} 条',tip='请核对路线覆盖的材料。' if count else '可在脚本仓库订阅，仅影响对应采集。')
     fights=sum(p.is_file() for p in (root/'User/AutoFight').rglob('*.txt')) if root else 0
     add(fights,f'已找到 {fights} 个战斗策略，请核对当前队伍',
-        '缺少战斗策略。请在 BetterGI 添加匹配当前队伍的策略（User/AutoFight 下的 TXT），否则不能执行战斗。',
-        item='战斗策略',value=f'{fights} 个',tip='请核对当前队伍。' if fights else '请在 BetterGI 添加与队伍匹配的策略。')
+        '缺少战斗策略。' + fight_config.SUBSCRIPTION_HINT,
+        item='战斗策略',value=f'{fights} 个',tip='请核对当前队伍。' if fights else fight_config.SUBSCRIPTION_HINT)
 
 
 def period(rows,now):

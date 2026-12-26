@@ -1721,12 +1721,13 @@ function renderFight(fight) {
   $('fightStatus').textContent = fight.status;
   $('fightStatus').className = fight.selected?'ok':'warn';
   const hint = fight.requested && !fight.selected ? '未匹配到「'+fight.requested+'」 · ' : '';
-  $('fightName').textContent = hint + (fight.name || (fight.team.length?'请先从脚本仓库导入现有战斗策略':'在养成页添加目标或同步角色')) +
-    (fight.missing.length?' · 缺少 '+fight.missing.join('、'):'');
+  const details = [fight.name || (!fight.team.length ? '在养成页添加目标或同步角色' : '')];
+  if (fight.missing.length) details.push('缺少 '+fight.missing.join('、'));
   $('fightTeam').replaceChildren(...fight.team.map(n=>span('',portrait(n),n)));
   if (fight.matched.length && !fight.selected) {
-    $('fightName').textContent += ' · 已覆盖 '+fight.matched.slice(0,4).join('、');
+    details.push('已覆盖 '+fight.matched.slice(0,4).join('、'));
   }
+  $('fightName').textContent = hint + [...details, fight.hint].filter(Boolean).join(' · ');
 }
 function showDiagnosis(d) {
   const labels = {resin_uncertain:'树脂待核对',path_stuck:'采集暂停',combat_timeout:'战斗暂停',
@@ -1913,6 +1914,7 @@ async function prepare() {
   const label = '本次上限 · '+(approval.resin==='condensed'?'1 浓缩（等值 60 原粹）':approval.limit+' 点原粹树脂');
   $('reviewFight').textContent = '战斗策略 · '+(approval.strategy || '根据队伍自动选择')+
     (approval.strategyStatus?'（'+approval.strategyStatus+'）':'');
+  if (approval.strategyHint) $('reviewFight').append(small(approval.strategyHint));
   $('reviewSteps').replaceChildren(...approval.steps.map((step,i)=>el('li','',step+
     (i<rounds?(condensed?' · 1 浓缩（60）':' · '+cost+' 原粹'):''))));
   $('missingRoutes').textContent = approval.missing.length?'缺少路线，已跳过 '+approval.missing.join('、'):'';

@@ -501,6 +501,7 @@ class Desk:
         team = [n for n in pool if n in best['matched']] if exact else pool[:4]
         return dict(team=team, requested=self.strategy, installed=bool(root),
                     status='已匹配' if exact else '部分匹配' if best else '无现成策略',
+                    hint=fight_config.SUBSCRIPTION_HINT if pool and not exact else '',
                     name=best['name'] if best else '', selected=best['name'] if exact else '',
                     matched=best['matched'] if best else [], missing=best['missing'] if best else [])
 
@@ -827,6 +828,8 @@ class Desk:
                 match = self.fight_status(self.fight_root, task.get('domain'))
                 review['strategy'] = match['selected']
                 review['strategyStatus'] = match['status']
+                if match['hint']:
+                    review['strategyHint'] = match['hint']
                 if match['selected']:
                     self.data['fight'] = service.strategy_binding(Path(self.fight_root), match['selected'])
                 else:
