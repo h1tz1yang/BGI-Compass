@@ -1671,27 +1671,12 @@ function renderFight(fight) {
   $('fightStatus').textContent = fight.status;
   $('fightStatus').className = fight.selected?'ok':'warn';
   const hint = fight.requested && !fight.selected ? '未匹配到「'+fight.requested+'」 · ' : '';
-  $('fightName').textContent = hint + (fight.name || (fight.team.length?'按当前目标与账号角色生成':'在养成页添加目标或同步角色')) +
+  $('fightName').textContent = hint + (fight.name || (fight.team.length?'请先从脚本仓库导入现有战斗策略':'在养成页添加目标或同步角色')) +
     (fight.missing.length?' · 缺少 '+fight.missing.join('、'):'');
   $('fightTeam').replaceChildren(...fight.team.map(n=>span('',portrait(n),n)));
   if (fight.matched.length && !fight.selected) {
     $('fightName').textContent += ' · 已覆盖 '+fight.matched.slice(0,4).join('、');
   }
-  $('generateFight').hidden = !!fight.selected || !fight.team.length || !fight.installed;
-  $('fightDraft').hidden = true;
-}
-async function generateFight() {
-  const draft = await api('fight_preview');
-  $('draftName').textContent = draft.name;
-  $('draftNote').textContent = draft.message;
-  $('draftScript').textContent = draft.content;
-  $('fightDraft').hidden = false;
-  $('installFight').onclick = ()=>work(async()=>{
-    const result = await api('fight_install',{preview:draft.preview,confirmed:true});
-    $('fightDraft').hidden = true;
-    await refresh();
-    toast(result.message);
-  });
 }
 function showDiagnosis(d) {
   const labels = {resin_uncertain:'树脂待核对',path_stuck:'采集暂停',combat_timeout:'战斗暂停',
@@ -1944,6 +1929,7 @@ function interpretation(summary, questions=[], error=false) {
   $('aiQuestions').textContent = questions.join(' ');
   $('followUp').hidden = !questions.length;
   $('interpretation').dataset.error = error;
+  $('aiFallback').hidden = !info.ai.ready;
   $('interpretation').hidden = false;
 }
 function planCard(card, index, choiceId) {
@@ -1967,6 +1953,7 @@ function displayIntent(result, text, replies=[]) {
     return;
   }
   interpretation(result.summary,result.questions);
+  $('aiFallback').hidden = !info.ai.ready || !!result.fallback;
   $('answer').value = '';
   $('planOptions').replaceChildren(...(result.options || []).map((c,i)=>planCard(c,i,result.choiceId)));
   $('quickReplies').replaceChildren(...(result.quickReplies || []).map(reply=>button(reply,()=>{
@@ -1976,10 +1963,17 @@ function displayIntent(result, text, replies=[]) {
       work(()=>submitCommand(reply),'理解中…');
     }
   },'soft')));
+  if (result.needsAccount) {
+    const sync = button('',()=>{openPage('setup'); $('account').scrollIntoView({block:'nearest'});},'planCard');
+    sync.append(strong('同步账号角色'),small('导入 GOOD 或同步账号，按已有角色筛选。'));
+    const pick = button('',()=>picker(),'planCard');
+    pick.append(strong('手动选择角色'),small('填写当前等级和目标，先看材料缺口。'));
+    $('planOptions').append(sync,pick);
+  }
   if (!result.plan) {
-    $('empty').hidden = !!current || !!result.options?.length;
+    $('empty').hidden = !!current || !!$('planOptions').childElementCount;
     followUp = result.questions.length ? {text,replies,questions:result.questions} : null;
-    focusAfterWork = result.options?.length ? $('planOptions').firstElementChild : $('answer');
+    focusAfterWork = $('planOptions').firstElementChild || $('answer');
     return;
   }
   focusAfterWork = $('goal');
@@ -1992,7 +1986,7 @@ function displayIntent(result, text, replies=[]) {
   $('collect').checked = !!result.resinPlan?.includeCollect;
   if (result.theaterTarget) tier = result.theaterTarget;
   if (result.teamStrategy) {
-    $('quickReplies').append(button('匹配策略 · '+result.teamStrategy,()=>openPage('setup'),'soft'));
+    $('quickReplies').append(button('匹配现有战斗策略 · '+result.teamStrategy,()=>openPage('setup'),'soft'));
   }
   removalOrder = null;
   // Inspection reconstructs the canonical goals locally, without another model call.
@@ -2001,18 +1995,13 @@ function displayIntent(result, text, replies=[]) {
     command = savedGrowth.map(goalText).join('；');
   } else command = result.plan.mode==='stygian' ? '幽境困难一轮' : '剧诗备战';
   renderPlan(); activities();
-  if (result.plan.mode==='theater' && result.theaterTarget) {
+  if (result.plan.mode==='theater' && (result.theaterTarget || !info.ai.ready && !replies.length)) {
     for (const g of result.plan.goals) roster[g.characterName] = g.levelFrom;
     openPage('activity');
   }
 }
 async function submitCommand(text, answer = '') {
-  const starter = /^(?:(?:帮我)?准备剧诗|(?:最近)?(?:不知道练谁|随便刷点体力))[。？]?$/.test(text);
-  const localEdit = current?.plan.mode==='grow' && (
-    /^(?:去掉武器|把(?:刚才的)?武器去掉)。?$/.test(text) ||
-    savedGrowth.some(g=>['别刷'+g.characterName+'了','不练'+g.characterName+'了','移除'+g.characterName,
-      '改成先练'+g.characterName,'先练'+g.characterName].includes(text.replace(/。$/,''))));
-  if (!text || (!info.ai.ready && !starter && !localEdit)) {
+  if (!text || text.length>500) {
     dismissAI();
     return preview(text);
   }
@@ -2269,8 +2258,6 @@ function bind() {
   };
   $('agree').onchange = ()=>$('approve').disabled = !$('agree').checked;
   $('approve').onclick = execute;
-  $('generateFight').onclick = ()=>work(generateFight);
-  $('cancelFight').onclick = ()=>$('fightDraft').hidden = true;
   $('refresh').onclick = ()=>work(refresh);
   $('cancelImport').onclick = ()=>$('resourceDialog').close();
   $('closeFrame').onclick = ()=>$('frameDialog').close();

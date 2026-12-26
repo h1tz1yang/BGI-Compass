@@ -15,21 +15,31 @@ var Manager = (function () {
         check([20,40,50,60,70,80,90].includes(n) && number(from,n), '目标支持 20、40、50、60、70、80、90 级，当前等级不能超过目标');
         return (n-10)+'级';
     }
-    function parse(text,db) {
+    function parse(text,db,keepUnknown=false) {
         check(typeof text === 'string' && text.length <= 2048 && (text.length <= 500 || text.split(/[;；、]/).length>12),'请输入简短需求');
-        const s=text.replace(/\s+/g,'').replace(/[。！]$/,'');
-        if (/^(?:刷|打)?幽境(?:危战)?困难(?:刷取|一轮|一次)?$/.test(s))
+        const s=text.replace(/\s+/g,'').replace(/[。！!？?]$/,'');
+        if (/^(?:今天)?(?:能|可以|帮我)?(?:刷|打)?幽境(?:危战)?(?:困难)?(?:刷取|一轮|一次|吗)?$/.test(s))
             return {mode:'stygian',goals:[]};
-        const theater=/^(?:幻想真境)?剧诗(?:备战|规划)?/.test(s);
-        const rest=s.replace(/^(?:幻想真境)?剧诗(?:备战|规划)?[：:,，]?/,'');
+        const theater=/^(?:本期|这期)?(?:幻想真境)?剧诗/.test(s);
+        const rest=s.replace(/^(?:本期|这期)?(?:幻想真境)?剧诗(?:备战|规划)?[：:,，]?/,'');
         if (theater && !rest) return {mode:'theater',goals:[]};
-        const goals=rest.split(/[;；、]/).map(part=>{
-            let currentTalents;
-            part=part.replace(/天赋([1-9]{3})(?:到|→|升到)/,(_,t)=>{
-                currentTalents=t.split('').map(Number);
-                return '天赋';
-            }).replace(/(20|40|50|60|70|80)级?突破/g,(_,n)=>(n==='20'?40:Number(n)+10)+'级');
-            part=part.replace(/^(?:请|帮我|我想|想要|想)?(?:把|给)?/,'');
+        const triple='((?:10|[1-9])[-/，,](?:10|[1-9])[-/，,](?:10|[1-9])|[1-9]{3})';
+        const change='(?:拉到|升到|练到|升至|拉至|养到|补到|到|拉|升|练|养|→|至)';
+        const spec=new RegExp('^(?:从?(\\d{1,2})级?)?'+change+'?(\\d{2})级?'+
+            '(?:[，,]?天赋(?:从)?(?:'+triple+change+')?'+change+'?'+triple+')?'+
+            '(?:[，,]?(?:武器|配上|带上)(.+?)(?:从?(\\d{1,2})级?'+change+'|'+change+')?(\\d{2})级?)?$');
+        const talentRow=t=>(t.length===3?t.split(''):t.split(/[-/，,]/)).map(Number);
+        const parts=rest.replace(/(\d级?)(?:和|跟|以及|还有|然后|再把)(?=[^\d])/g,'$1；')
+            .replace(/(20|40|50|60|70|80)级?突破/g,(_,n)=>(n==='20'?40:Number(n)+10)+'级')
+            .replace(/(天赋(?:10|[1-9]))[,，]((?:10|[1-9]))[,，]((?:10|[1-9]))/g,'$1/$2/$3')
+            .split(/[;；、。]|[，,](?!(?:天赋|武器|配上|带上))/);
+        const goals=[], pending=[];
+        // A separate opening sentence may state current levels before the targets.
+        const intro=keepUnknown && rest.match(/^([^。]+级)。(?:先|再|把|帮我)/);
+        const starts=new Map();
+        while (parts.length) {
+            let part=parts.shift();
+            part=part.replace(/^(?:请|帮我|我想|想要|想)?(?:先|再|然后|顺便)?(?:把|给|练一下|练)?/,'');
             // Match the name before verbs so the final 拉 in 芭芭拉 stays in the name.
             const chars=Object.keys(db.chars);
             check(!/^(?:旅行者|主角|空|荧|Traveler[MF]?)(?=从|拉|升|练|养|到|→|至|\d|$)/i.test(part),
@@ -41,17 +51,48 @@ var Manager = (function () {
             check(name,'角色名不明确，请填写游戏内全名');
             const names=chars.includes(name)?[name]:chars.filter(n=>aliases(n).includes(name));
             check(names.length===1,'角色名不明确，请填写游戏内全名');
-            const m=part.slice(name.length).match(/^(?:从?(\d{1,2})级?)?(?:拉到|升到|练到|升至|拉至|养到|到|拉|升|练|养|→|至)?(\d{2})级?(?:[，,]?天赋(?:升到|到)?((?:10|[1-9])[-/，,](?:10|[1-9])[-/，,](?:10|[1-9])|[1-9]{3}))?(?:[，,]?武器(.+?)(?:升到|到|拉到)?(\d{2})级?)?$/);
+            pending.push(names[0]);
+            if (part.length===name.length) continue;
+            const tail=part.slice(name.length);
+            if (/^(?:和|跟|以及|还有)/.test(tail)) {
+                parts.unshift(tail.replace(/^(?:和|跟|以及|还有)/,''));
+                continue;
+            }
+            const m=tail.replace(/^(?:一起|全都|都)/,'').match(spec);
             check(m,'示例：雷神从70级升到90级，天赋1/9/9；香菱80级');
-            const [,from,to,target,weapon,weaponTo]=m;
-            const g={name:names[0],to:Number(to)};
-            if(from||!theater) g.from=Number(from||1);
-            if(currentTalents) g.currentTalents=currentTalents;
-            if(target) g.talents=(target.length===3?target.split(''):target.split(/[-/，,]/)).map(Number);
-            if(weapon) g.weapon={name:weapon.replace(/[「」]/g,''),from:1,to:Number(weaponTo)};
-            return g;
-        });
+            const [,from,to,before,target,weapon,weaponFrom,weaponTo]=m;
+            check(pending.length===1||(!weapon&&!from&&!before),'请分别填写每个角色的当前等级、天赋和武器');
+            for (const member of pending.splice(0)) {
+                const g={name:member,to:Number(to)};
+                if(from||(!theater&&!keepUnknown)) g.from=Number(from||1);
+                if(before) g.currentTalents=talentRow(before);
+                if(target) g.talents=talentRow(target);
+                if(weapon) g.weapon={name:weapon.replace(/[「」]/g,''),from:Number(weaponFrom||1),to:Number(weaponTo)};
+                goals.push(g);
+            }
+        }
+        check(!pending.length,'请补充目标等级');
+        if (intro) {
+            const count=intro[1].split(/[，,、；;]/).length;
+            const facts=goals.slice(0,count);
+            if(facts.every(g=>Object.keys(g).length===2 && goals.slice(count).some(t=>t.name===g.name && !t.from))) {
+                for (const g of facts) starts.set(g.name,g.to);
+                check(starts.size===count,'当前等级重复，请核对角色。');
+                goals.splice(0,count);
+                for(const g of goals) if(starts.has(g.name)) g.from=starts.get(g.name);
+            }
+        }
         return {mode:theater?'theater':'grow',goals};
+    }
+    function bookDays(db) {
+        const days={};
+        for(const [name,ch] of Object.entries(db.chars)) {
+            const group=ch.items[4]?.match(/「(.+?)」/)?.[1];
+            const pos=Constants.bookToPosition[group==='诤言'?'净言':group];
+            const row=pos?pos.row+1:db.domains?.[group]?.row;
+            if(row) days[name]=row;
+        }
+        return days;
     }
     function convert(input,db,defaults) {
         keys(input,['mode','goals','condensed','owned','roster']);
@@ -441,6 +482,6 @@ var Manager = (function () {
         const gap=Math.max(0,target-count);
         return {ready,candidates,count,target,gap,shortage:Math.max(0,gap-candidates.length)};
     }
-    return {parse,convert,plan,check,same,schedule,theaterBudget};
+    return {parse,convert,plan,check,same,schedule,theaterBudget,bookDays};
 })();
 

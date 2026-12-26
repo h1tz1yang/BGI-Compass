@@ -64,9 +64,8 @@ async function run() {
     await click('#aiEdit');
     assert.equal(await $('#goal').inputValue(),text);
     await $('#goal').fill('香菱80级'); await click('#preview');
-    assert.match(await $('#aiSummary').innerText(),/JSON/);
-    assert(await $('#run').isDisabled());
-    await click('#aiFallback');
+    assert.match(await $('#aiSummary').innerText(),/本地规则/);
+    assert.equal(await $('#goal').inputValue(),'香菱80级');
     assert.deepEqual(await $('#heroes h2').allTextContents(),['香菱']);
     await $('#goal').fill('剧诗把行秋补到70级'); await click('#preview');
     assert.match(await $('#aiQuestions').innerText(),/多少级/);
@@ -96,7 +95,7 @@ async function run() {
     await click('[data-page=planner]');
     await $('#goal').fill('雷神90级'); await click('#preview');
     assert.deepEqual(await $('#heroes h2').allTextContents(),['雷电将军']);
-    assert.equal(paths.filter(p=>p==='/api/parse_nl').length,4);
+    assert.equal(paths.filter(p=>p==='/api/parse_nl').length,5);
     console.log('OK  输入法、请求去重、原话保留、就地追问与规则回退');
     assert(!paths.includes('/api/execute'));
     assert.deepEqual(errors,[]);

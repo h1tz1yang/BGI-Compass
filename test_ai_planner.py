@@ -120,7 +120,8 @@ class PlannerTest(unittest.TestCase):
 
     def test_config_key_and_origin(self):
         self.assertFalse(self.api('info')['ai']['ready'])
-        self.api('parse_nl',dict(text=TEXT),400)
+        local = self.api('parse_nl',dict(text=TEXT))
+        self.assertEqual([g['levelFrom'] for g in local['plan']['goals']],[70,60])
         self.assertFalse(self.mock.calls)
         cfg = self.api('ai_save',self.openai)
         self.assertTrue(cfg['ready'] and cfg['hasKey'] and cfg['mask'])
@@ -211,7 +212,7 @@ class PlannerTest(unittest.TestCase):
         self.assertEqual(len(self.mock.calls),2)
         self.assertTrue(self.api('ai_save',dict(provider='off'))['hasKey'])
         self.assertFalse(self.api('ai_config')['ready'])
-        self.api('parse_nl',dict(text=TEXT),400)
+        self.assertEqual(len(self.api('parse_nl',dict(text=TEXT))['plan']['goals']),2)
         self.assertEqual(len(self.mock.calls),2)
 
     def test_invalid_intent_and_engine_rejection(self):
@@ -224,12 +225,50 @@ class PlannerTest(unittest.TestCase):
             invalid.append(dict(INTENT,goals=[dict(GOAL,**fields)]))
         for value in invalid:
             self.mock.answer=value
-            error=self.api('parse_nl',dict(text=TEXT),400)
-            self.assertTrue(error['fallback'])
+            result=self.api('parse_nl',dict(text=TEXT))
+            self.assertTrue(result['fallback'])
+            self.assertIn('本地规则',result['summary'])
+            self.assertEqual([g['characterName'] for g in result['plan']['goals']],['雷电将军','行秋'])
+            self.assertNotIn('weapon',self.srv.desk.workspace.data['goals'][0])
         self.mock.answer=dict(INTENT,goals=[dict(GOAL,weapon=dict(name='西风剑',to=90))])
-        self.assertEqual(self.api('parse_nl',dict(text=TEXT),400)['code'],'AI_PLAN')
-        self.assertIsNone(self.srv.desk.ticket)
-        self.assertFalse(self.api('info')['workspace']['goals'])
+        self.assertTrue(self.api('parse_nl',dict(text=TEXT))['fallback'])
+        self.assertEqual(self.srv.desk.workspace.data['goals'][0]['talents'],[1,9,9])
+
+    def test_offline_compound_aliases_and_budget(self):
+        text = '帮我把冰神和达尼卡都练到90级，天赋1/9/9；仆人80，水神80，龙王90；雷神从70到90，天赋166升199，武器渔获从60升90，今天先花120体力，顺便把特产采了'
+        result = self.api('parse_nl',dict(text=text))
+        goals = result['plan']['goals']
+        self.assertEqual([g['characterName'] for g in goals],['安娜丝塔夏','达妮卡','阿蕾奇诺','芙宁娜','那维莱特','雷电将军'])
+        self.assertEqual(goals[1]['talentTo'],[1,9,9])
+        self.assertEqual(goals[-1]['weapon']['levelFrom'],60)
+        self.assertEqual(result['resinPlan'],dict(rounds=3,condensed=False,includeCollect=True))
+        self.assertFalse(self.mock.calls)
+
+    def test_offline_level_question_continues_and_online_answer_can_fail(self):
+        text = '本期剧诗把行秋补到70级'
+        first = self.api('parse_nl',dict(text=text))
+        self.assertEqual(first['questions'],['行秋现在是多少级？'])
+        self.api('ai_save',dict(provider='ollama',baseUrl=self.base,model='local'))
+        self.mock.answer = 'invalid'
+        result = self.api('parse_nl',dict(text=text,replies=[dict(questions=first['questions'],answer='53')]))
+        self.assertTrue(result['fallback'])
+        self.assertEqual(result['plan']['goals'][0]['levelFrom'],53)
+        self.assertEqual(result['plan']['mode'],'theater')
+        self.assertEqual(result['plan']['tasks'],[])
+
+    def test_model_prose_and_outage_do_not_leak_or_dispatch(self):
+        self.api('ai_save',self.openai)
+        for bad in [dict(INTENT,summary='自动生成战斗循环'),dict(INTENT,questions=['要自造战斗脚本吗？']),
+                    dict(INTENT,quickReplies=['生成战斗脚本'],questions=['需要吗？'])]:
+            self.mock.answer = bad
+            result = self.api('parse_nl',dict(text='打幽境困难'))
+            self.assertTrue(result['fallback'])
+            self.assertIn('匹配现有战斗策略',result['summary'])
+            self.assertNotIn('生成',str(result))
+        with patch.object(ai_planner,'_request',side_effect=ConnectionError('offline')):
+            result = self.api('parse_nl',dict(text='仆人80级'))
+            self.assertTrue(result['fallback'])
+            self.assertEqual(result['plan']['goals'][0]['characterName'],'阿蕾奇诺')
 
     def test_unknown_theater_level(self):
         self.api('ai_save',self.openai)
@@ -280,6 +319,22 @@ class PlannerTest(unittest.TestCase):
         self.api('ai_models',dict(body,unknown='x'),400)
         self.assertEqual(len(self.mock.calls),2)
 
+    def test_late_model_reply_cannot_replace_local_plan(self):
+        self.api('ai_save',dict(provider='ollama',baseUrl=self.base,model='local'))
+        waiting = threading.Event()
+        def late(messages):
+            waiting.wait(3)
+            return INTENT
+        try:
+            with patch.object(ai_planner,'TIMEOUT',.05),patch.object(self.srv.desk.ai,'chat',side_effect=late) as chat:
+                for text in ('仆人80级','水神90级'):
+                    self.assertTrue(self.api('parse_nl',dict(text=text))['fallback'])
+                self.assertEqual(chat.call_count,1)
+        finally:
+            waiting.set()
+            self.srv.desk.ai.pending_chat.join(1)
+        self.assertEqual(self.srv.desk.workspace.data['goals'][0]['name'],'芙宁娜')
+
     def test_failures_and_no_retry(self):
         for bad in ['file:///x','ftp://localhost','http://user@localhost','http://localhost?key=x',
                     'http://localhost#x','https://127.0.0.1:99999','http://127.0.0.1/\n']:
@@ -288,15 +343,15 @@ class PlannerTest(unittest.TestCase):
         self.api('ai_save',self.openai)
         for value in ['not json','{"mode":"grow","mode":"theater"}','{"mode":NaN}']:
             self.mock.answer=value
-            self.assertEqual(self.api('parse_nl',dict(text=TEXT),400)['code'],'AI_JSON')
+            self.assertTrue(self.api('parse_nl',dict(text=TEXT))['fallback'])
         self.mock.answer=KEY
         for status,code in [(302,'AI_REDIRECT'),(401,'AI_AUTH'),(500,'AI_HTTP')]:
             self.mock.status=status
-            self.assertEqual(self.api('parse_nl',dict(text=TEXT),400)['code'],code)
+            self.assertTrue(self.api('parse_nl',dict(text=TEXT))['fallback'],code)
         self.mock.status=200
         self.mock.delay=.25
         with patch.object(ai_planner,'TIMEOUT',.05):
-            self.assertEqual(self.api('parse_nl',dict(text=TEXT),400)['code'],'AI_TIMEOUT')
+            self.assertTrue(self.api('parse_nl',dict(text=TEXT))['fallback'])
         self.assertEqual(len(self.mock.calls),7)
         self.assertTrue(all(path=='/v1/chat/completions' for path,_,_ in self.mock.calls))
 

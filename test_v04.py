@@ -56,6 +56,7 @@ class Integration(unittest.TestCase):
         return self.desk.action('parse_nl',dict(text=text))
 
     def test_compound_question_selection_and_relative_edits(self):
+        self.desk.workspace.update(accountChars={n:dict(level=70,talents=[1,6,6]) for n in TEAM})
         first = self.parse('最近不知道练谁',choices())
         self.assertEqual(first['quickReplies'][0],'先练输出')
         self.assertFalse(self.desk.workspace.data['goals'])
@@ -66,7 +67,7 @@ class Integration(unittest.TestCase):
         self.assertEqual(result['resinPlan'],budget(3))
         self.assertTrue(result['plan']['goals'][0]['weapon'])
         self.assertEqual(len(json.loads(self.chat.call_args.args[0][1]['content'])['choices']),3)
-        result = self.parse('去掉武器，加上采集',dict(summary='优先天赋。',goals=[{k:v for k,v in GOALS[0].items()
+        result = self.parse('用雷国，去掉武器，加上采集',dict(summary='优先天赋。',goals=[{k:v for k,v in GOALS[0].items()
                                     if k!='weapon'}],resinPlan=budget(3,True),teamStrategy='雷国'))
         payload = json.loads(self.chat.call_args.args[0][1]['content'])
         self.assertEqual(payload['current']['goals'][0]['weapon']['name'],'渔获')
@@ -91,9 +92,16 @@ class Integration(unittest.TestCase):
 
     def test_cards_one_use_and_offline_starters(self):
         self.desk.ai.options['provider']='off'
-        for query in ('最近不知道练谁','随便刷点体力','帮我准备剧诗'):
+        self.assertTrue(self.desk.parse_nl('最近不知道练谁')['needsAccount'])
+        self.desk.workspace.update(accountChars={n:dict(level=65,talents=[1,4,5]) for n in TEAM})
+        for query in ('最近不知道练谁','随便刷点体力','帮我规划下这周体力','帮我准备剧诗'):
             result = self.desk.parse_nl(query)
             self.assertEqual(len(result['options']),3)
+            self.assertEqual(len(result['quickReplies']),3)
+            for card in result['options']:
+                for goal in card['patch']['goals']:
+                    self.assertIn(goal['name'],TEAM)
+                    self.assertEqual(goal['from'],65)
             body = dict(choiceId=result['choiceId'],index=1)
             applied = self.desk.action('apply_option',body)
             with self.assertRaises(ValueError):
@@ -102,39 +110,92 @@ class Integration(unittest.TestCase):
         self.assertEqual(applied['plan']['mode'],'theater')
         self.chat.assert_not_called()
 
+    def test_relative_controls_append_remove_and_priority(self):
+        self.desk.ai.options['provider']='off'
+        self.desk.workspace.update(goals=[dict(GOALS[0],talents=[1,7,7]),{'name':'可莉','from':40,'to':80},GOALS[3]])
+        parse=self.desk.parse_nl
+        parse('今天先花 120 体力')
+        parse('顺便把特产采了')
+        parse('再把香菱加上')
+        parse('天赋改成 1/9/9')
+        result=parse('换成先练辅助')
+        self.assertEqual(result['plan']['goals'][0]['characterName'],'班尼特')
+        self.assertEqual(self.desk.workspace.data['goals'][2],GOALS[0])
+        self.assertEqual(result['resinPlan'],budget(3,True))
+        parse('把雷电将军去掉')
+        self.assertEqual(parse('只刷一轮')['resinPlan'],budget(1,True))
+        self.assertEqual(parse('用 1 个浓缩')['resinPlan'],budget(1,True,True))
+        result=parse('只用原粹')
+        self.assertEqual(result['resinPlan'],budget(1,True))
+        self.assertEqual([g['name'] for g in self.desk.workspace.data['goals']],['班尼特','香菱','可莉'])
+        self.chat.assert_not_called()
+
+    def test_starters_use_only_known_roles_and_open_days(self):
+        self.desk.workspace.update(accountChars={'行秋':dict(level=66,talents=[1,4,4])})
+        result=self.parse('帮我规划下这周体力',choices())
+        self.assertTrue(result['fallback'])
+        self.assertEqual(len(result['options']),2)
+        self.assertTrue(all(c['patch']['goals'][0]['name']=='行秋' for c in result['options']))
+        self.assertNotEqual(result['options'][0]['patch'],result['options'][1]['patch'])
+        self.desk.workspace.update(roster={'香菱':40,'雷电将军':88})
+        days=service.engine(op='bookDays')['days']
+        cards=ai_planner.suggest('最近不知道练谁',self.desk.workspace,days['香菱'])['options']
+        self.assertEqual(cards[0]['patch']['goals'][0]['name'],'香菱')
+        self.assertIn('今日开放',cards[0]['reason'])
+
+    def test_model_card_prose_is_checked(self):
+        self.desk.workspace.update(accountChars={n:dict(level=70,talents=[1,6,6]) for n in TEAM})
+        bad=choices()
+        bad['options'][0]['reason']='自动生成战斗循环'
+        result=self.parse('最近不知道练谁',bad)
+        self.assertTrue(result['fallback'])
+        self.assertNotIn('生成战斗',str(result))
+        self.assertEqual(len(result['options']),3)
+
+    def test_theater_count_and_gap(self):
+        period=dict(item='剧诗',state='本期',opening=['香菱'],special=['可莉'],elements=['水元素'])
+        self.desk.workspace.update(roster={'香菱':20,'行秋':61,'芙宁娜':63,'可莉':58,'那维莱特':80,'雷电将军':50})
+        with patch.object(desktop,'public_schedule',return_value=[period]):
+            self.assertEqual(self.desk.parse_nl('帮我凑够 22 人打剧诗')['theaterTarget'],22)
+            result=self.desk.parse_nl('把本期剧诗缺的 3 个补一下')
+        self.assertEqual({g['characterName'] for g in result['plan']['goals']},{'行秋','芙宁娜','可莉'})
+        self.assertEqual(result['theaterTarget'],22)
+        self.assertFalse(result['plan']['tasks'])
+
     def test_unsafe_nested_options_are_atomic(self):
         for unsafe in [budget(True),budget(1,1),budget(5),budget(2,False,True),dict(budget(),fragile=True),
                        dict(budget(),transient=True),dict(budget(),maxResin=999)]:
             bad = choices()
             bad['options'][2]['patch']['resinPlan'] = unsafe
             with self.assertRaises(ai_planner.PlannerError):
-                self.parse('选一个',bad)
+                ai_planner.validate(bad,self.desk.workspace,'选一个')
+            self.assertTrue(self.parse('选一个',bad)['fallback'])
             self.assertIsNone(self.desk.choices)
         for patch_data in [dict(mode='stygian',resinPlan=budget(2)),dict(theaterTarget=15),
                            dict(teamStrategy='../abc'),dict(teamStrategy='abc\\x'),dict(execute=True)]:
-            with self.assertRaises(ai_planner.PlannerError):
-                self.parse('修改',dict(summary='修改。',**patch_data))
+            result = self.parse('修改',dict(summary='修改。',**patch_data))
+            self.assertTrue(result['fallback'])
+            self.assertNotIn('ticket',result)
+            self.assertFalse(self.desk.workspace.data['goals'])
         self.single.assert_not_called()
 
-    def test_strategy_preview_install_and_confirmation(self):
+    def test_existing_strategy_only_and_confirmation(self):
         self.desk.workspace.update(goals=GOALS)
         act=self.desk.action
-        draft=act('fight_preview',{})
-        path=self.target/'User/AutoFight'/(draft['name']+'.txt')
-        self.assertFalse(path.exists())
-        with self.assertRaises(ValueError):
-            act('fight_install',dict(preview=draft['preview'],confirmed=True,content='bad'))
-        for status in ('created','exists'):
-            draft=act('fight_preview',{})
-            result=act('fight_install',dict(preview=draft['preview'],confirmed=True))
-            self.assertEqual(status,result['status'])
-            self.assertEqual(path.read_text('utf8'),draft['content'])
+        folder=self.target/'User/AutoFight'
+        folder.mkdir(parents=True)
+        for endpoint in ('fight_preview','fight_install'):
+            with self.assertRaises((ValueError,service.Failure)):
+                act(endpoint,{})
+        self.assertFalse(list(folder.iterdir()))
+        path=folder/'雷国.txt'
+        path.write_text('雷电将军 q()\n行秋 q()\n香菱 q()\n班尼特 q()\n','utf8')
         match=act('health',{})['env']['fight']
-        self.assertEqual(match['selected'],draft['name'])
+        self.assertEqual(match['selected'],'雷国')
         result=act('preview',dict(text='；'.join(n+'90级天赋188' for n in TEAM+['可莉']),roster={},owned={},
                                   condensed=False,inspect=True))
         review=act('prepare',dict(ticket=result['ticket'],index=0,rounds=1,collect=False))
-        self.assertEqual(review['strategy'],draft['name'])
+        self.assertEqual(review['strategy'],'雷国')
         review.pop('task')
         with self.assertRaises(service.Failure):
             act('execute',dict(review,ticket=result['ticket'],confirmed=True,strategy='改名'))
@@ -207,6 +268,12 @@ def browser():
         if not service.engine(input=dict(mode='grow',goals=today))['report']['plan']['tasks']:
             today = today + [dict(name=fixture()['pair'][0],to=90,talents=[1,8,8])]
         def answer(text,replies):
+            if '剧诗' in text or '这周' in text:
+                return 'invalid JSON'
+            if '仆人' in text:
+                return dict(summary='自动生成战斗循环',mode='grow',goals=GOALS[:1],execute=True)
+            if text=='按今天开放的秘境预览':
+                return dict(summary='优先今日开放的秘境。',goals=today,resinPlan=budget(3))
             if replies:
                 assert replies[-1]['answer']=='先练输出'
                 return dict(summary='优先雷电将军，安排两次秘境。',mode='grow',goals=GOALS[:1],resinPlan=budget(2))
@@ -229,7 +296,7 @@ def browser():
             subprocess.run(['node','test_v04.js'],input=json.dumps(dict(url=server.origin+'/?token='+server.start_token)),
                            text=True,check=True,timeout=90)
             assert single.call_count==1
-            assert len(list(folder.glob('Compass-*.txt')))==1
+            assert [p.name for p in folder.iterdir()]==['双人协同.txt']
         finally:
             server.stop=True
             thread.join(5)

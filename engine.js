@@ -55,6 +55,8 @@ async function preview(req) {
     const box={log};
     vm.runInNewContext(library,box);
     const m=box.Manager;
+    if(req.op==='parseGoals') return m.parse(req.text,db,true);
+    if(req.op==='bookDays') return {days:m.bookDays(db)};
     if(req.op==='theaterBudget')
         return m.theaterBudget(req.roster,req.inventory,req.period,req.target,db,box.SAFE_DEFAULTS,Date.now());
     const input=req.input?{...req.input}:{...parseDesktop(req.text,m,db),condensed:req.condensed??false,owned:req.owned===undefined?{}:req.owned};

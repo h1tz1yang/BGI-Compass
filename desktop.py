@@ -235,7 +235,6 @@ class Desk:
         self.resources = onboarding.Resources()
         self.launch_sid = None
         self.template = None
-        self.fight_preview = None
         self.strategy = ''
         self.reset_dialogue()
         self.reset()
@@ -301,29 +300,31 @@ class Desk:
             current = self.follow_up
         choices = [c['patch'] for c in self.choices[1]] if self.choices else []
         self.choices = self.follow_up = None
-        edit = ai_planner.relative_goals(text, current) if replies is None else None
-        if edit:
-            goals, summary = edit
-            if not goals:
-                self.action('clear', {})
-                return dict(cleared=True, summary=summary, questions=[])
-            intent = ai_planner.validate(dict(goals=goals, summary=summary), self.workspace, text, current)
-            return self.apply_intent(intent, summary)
         intent = self.ai.parse_nl(text, self.workspace, public_schedule(), replies,
                                   current=current, history=self.history, choices=choices)
+        if intent.get('cleared'):
+            self.action('clear', {})
+            return intent
         if intent['options'] or intent['questions']:
             if intent['questions']:
                 self.follow_up = {k:v for k,v in intent.items() if k in ai_planner.FIELDS}
                 if not intent['goals'] and current['mode']==intent['mode']:
                     self.follow_up['goals'] = current['goals']
             result = {k:intent[k] for k in ('summary','questions','options','quickReplies')}
+            if intent.get('needsAccount'):
+                result['needsAccount'] = True
+            if intent.get('fallback'):
+                result['fallback'] = True
             if intent['options']:
                 for option in intent['options']:
                     self.plan_intent(option['patch'])
                 result['choiceId'] = secrets.token_urlsafe()
                 self.choices = (result['choiceId'], intent['options'])
             return result
-        return self.apply_intent(intent, intent['summary'])
+        result = self.apply_intent(intent, intent['summary'])
+        if intent.get('fallback'):
+            result['fallback'] = True
+        return result
 
     def plan_intent(self, intent):
         mode, goals = intent['mode'], intent['goals']
@@ -501,28 +502,6 @@ class Desk:
                     name=best['name'] if best else '', selected=best['name'] if exact else '',
                     matched=best['matched'] if best else [], missing=best['missing'] if best else [])
 
-    def fight_action(self, name, body):
-        target, _ = onboarding.installations(service.windows())
-        require(target, '请先安装 BetterGI-MCP。')
-        if name == 'fight_preview':
-            require(not body)
-            draft = fight_config.generate_strategy(self.fight_team()[:4], offline.catalog())
-            token = secrets.token_urlsafe()
-            self.fight_preview = (token, target, draft)
-            return dict(draft, preview=token)
-        pending, self.fight_preview = self.fight_preview, None
-        require(pending and body.keys()=={'preview','confirmed'} and body['confirmed'] is True
-                and pending[0]==body['preview'] and pending[1]==target
-                and pending[2]['team']==self.fight_team()[:4], '队伍或安装位置已变化，请重新预览。')
-        draft = pending[2]
-        self.reset()
-        result = fight_config.install_strategy(target, draft['name'], draft['content'])
-        if result['status']=='created':
-            self.strategy = draft['name']
-            if self.intent:
-                self.intent.pop('teamStrategy', None)
-        return dict(status=result['status'], message=result['message'])
-
     def setup_health(self):
         env = health()
         saved = self.workspace.data
@@ -558,8 +537,6 @@ class Desk:
             self.template = offline.group_template()
             return self.template
         require(not self.smoke, '自检模式禁止写入与执行。')
-        if name in ('fight_preview','fight_install'):
-            return self.fight_action(name, body)
         if name == 'theater_budget':
             require(body.keys()=={'roster','target'} and type(body['target']) is int
                     and body['target'] in (0,10,14,18,22))
