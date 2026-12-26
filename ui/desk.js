@@ -94,6 +94,7 @@ function toast(text, action, label='撤回', error=false) {
 function report(err,prefix='') {
   const message = prefix+explain(err);
   if ($('picker').open) $('pickerError').textContent = message;
+  else if ($('scanner').open) $('scanStatus').textContent = message;
   else toast(message,null,'',true);
 }
 async function work(fn, commandStatus = '', quiet = false) {
@@ -127,9 +128,12 @@ async function work(fn, commandStatus = '', quiet = false) {
     busy = false;
     for (const e of all('main,header,footer,dialog')) e.inert = ended;
     controls();
-    const target = $('review').open ? $('cancel') : focusAfterWork || prior;
+    const dialog = document.querySelector('dialog[open]');
+    let target = focusAfterWork || prior;
+    if (dialog && !dialog.contains(target)) target = dialog.querySelector('[autofocus]') || dialogButtons(dialog)[0];
     focusAfterWork = null;
-    if (!quiet && !ended && target?.isConnected) target.focus({preventScroll:true});
+    if (!ended && target?.isConnected && (!quiet || dialog || document.activeElement===document.body))
+      target.focus({preventScroll:true});
   }
 }
 function theme() {
@@ -492,7 +496,7 @@ function syncStock() {
   }
   persist(current?.plan.mode==='grow');
 }
-let bagNotice;
+let bagNotice, syncReturn = 'planner';
 function accountNames() {
   return Object.keys(info.workspace.accountChars).sort((a,b)=>
     info.workspace.accountChars[b].level-info.workspace.accountChars[a].level ||
@@ -527,10 +531,19 @@ function renderAccount() {
   $('clearMhy').hidden = !info.mhy.hasCookie;
   $('cookie').placeholder = info.mhy.hasCookie ? '已保存 Cookie，留空即可同步' : '粘贴米游社 Cookie';
   $('empty').querySelector('h1').textContent = count ? '从你的角色中选择养成目标' : '选一个想练的角色开始';
+  $('emptyHint').textContent = count ? '点头像预览升到 90 级的材料，或自己设定目标。' :
+    '同步后按实际等级计算。也可以直接点头像，从 1 级开始预览。';
+  $('emptyAction').textContent = count ? '选择养成角色' : '同步我的角色';
+  $('emptyAction').onclick = count ? ()=>picker() : ()=>openPage('setup','account');
+  $('accountNext').hidden = !count;
+  $('accountNext').textContent = syncReturn==='activity' ? '返回角色池' :
+    syncReturn==='command' ? '按原话重新规划' : current ? '返回养成计划' : '选择养成角色';
   $('popular').replaceChildren(...picks().map(name=>pickLabel(
     button(portrait(name),()=>work(()=>preview(quickGoal(name),false,false)),'popular'),name)));
 }
 async function acceptSync(result, plan=false, silent=false) {
+  document.querySelector('.goodMissing')?.remove();
+  if ($('planOptions').childElementCount) dismissAI();
   info.workspace.lastSync = result.lastSync;
   syncLabel();
   baseRevision = revision = result.revision;
@@ -543,6 +556,10 @@ async function acceptSync(result, plan=false, silent=false) {
   }
   renderAccount(); activities();
   if (wizardStep===4 || wizardStep===5) renderWizard();
+  if (!silent && result.characterCount && !$('login').open) {
+    if (wizardStep===4) focusAfterWork = $('wizardNext');
+    else if (!$('setup').hidden) focusAfterWork = $('accountNext');
+  }
   bagNotice?.remove();
   if (result.undo) {
     const parts = [];
@@ -581,6 +598,7 @@ function importBag(files, account=false) {
     } catch { throw Error('无法读取文件，请检查 JSON 格式和 UTF-8 编码。'); }
     const scope = account?'account':current.plan.gaps.map(x=>x.name);
     const result = await api('good',{content,scope,modified:file.lastModified,baseRevision});
+    if ($('scanner').open) closeScan();
     if (account) loginOpen(false);
     await acceptSync(result,!account);
   });
@@ -596,10 +614,39 @@ function syncLabel(message='') {
   $('syncTime').textContent = message || (last ? '上次同步 · '+age : '尚未同步');
   labelTimer = setTimeout(()=>syncLabel(),message ? 8000 : 60000);
 }
+function goodMissing(account, host) {
+  document.querySelector('.goodMissing')?.remove();
+  const choose = button('选择 GOOD 文件',()=>$(account?'accountFile':'bagFile').click(),'primary');
+  const note = el('div','goodMissing',small('下载、桌面和文档里没有找到 GOOD 文件。'),choose);
+  note.setAttribute('role','status');
+  host.after(note);
+  return choose;
+}
 function importLatest(account) {
   return work(async()=>{
     const scope = account ? 'account' : current.plan.gaps.map(x=>x.name);
-    const result = await api('good_latest',{scope,baseRevision});
+    let result;
+    try { result = await api('good_latest',{scope,baseRevision}); }
+    catch (err) {
+      if ($('scanner').open) {
+        if (scanSession.running) pauseScan(scanSession,explain(err));
+        else $('scanStatus').textContent = explain(err);
+        $('scanFile').className = 'primary';
+        focusAfterWork = $('scanFile');
+        return;
+      }
+      if (!err.message.includes('未找到 GOOD')) throw err;
+      if (account && wizardStep && wizardStep!==4) {
+        toast('未找到 GOOD 文件',()=>$('accountFile').click(),'选择文件');
+        return;
+      }
+      const host = account && !$('account').getClientRects().length ? document.querySelector('.progressActions') :
+        $(account?'latestAccount':'latestBag').parentElement;
+      focusAfterWork = goodMissing(account,host);
+      focusAfterWork.scrollIntoView({block:'nearest'});
+      return;
+    }
+    if ($('scanner').open) closeScan();
     if (account) loginOpen(false);
     await acceptSync(result,!account);
   });
@@ -642,6 +689,7 @@ async function refreshProgress(manual=false) {
     } else {
       if (current?.plan.mode==='grow') progress();
       syncLabel(manual ? (result.stamp ? '本地进度已刷新' : '已刷新 · 未找到 GOOD 文件') : '');
+      if (manual && !result.stamp) goodMissing(true,document.querySelector('.progressActions'));
     }
   } catch { syncLabel('进度暂未更新'); }
   finally { checking = false; $('refreshProgress').disabled = false; }
@@ -808,7 +856,10 @@ async function readScan(state) {
     $('scanReview').disabled = !state.rows.size;
   } catch (err) {
     if (scanSession!==state || !state.running) return;
-    if (err.code!=='BUSY') return pauseScan(state,err.message+'也可以直接导入 GOOD 文件。');
+    if (err.code!=='BUSY') {
+      $('scanConnect').hidden = !!state.rows.size || (!!mcpConnected() && !err.message.includes('未连接'));
+      return pauseScan(state,err.message+' 也可以直接导入 GOOD 文件。');
+    }
   }
   state.timer = setTimeout(()=>readScan(state),1100);
 }
@@ -818,10 +869,12 @@ function startScan(previous) {
   $('scanRows').replaceChildren();
   $('scanStatus').textContent = '正在连接 BetterGI-MCP 并识别画面…';
   $('scanCount').textContent = '';
+  $('scanFile').className = 'link';
   $('scanReview').hidden = false;
   $('scanReview').disabled = !state.rows.size;
-  $('scanImport').hidden = $('scanRetry').hidden = true;
+  $('scanImport').hidden = $('scanRetry').hidden = $('scanConnect').hidden = true;
   if (!$('scanner').open) $('scanner').showModal();
+  $('scanCancel').focus({preventScroll:true});
   readScan(state);
 }
 function reviewScan(state) {
@@ -889,6 +942,7 @@ function reviewScan(state) {
     $('scanRows').append(section);
   }
   $('scanImport').disabled = !state.rows.size;
+  $('scanRows').querySelector('input,select')?.focus();
 }
 function closeScan() {
   clearTimeout(scanSession?.timer);
@@ -901,9 +955,18 @@ function bindScanner() {
   $('scanRetry').onclick = ()=>startScan(scanSession);
   $('scanReview').onclick = ()=>reviewScan(scanSession);
   $('scanCancel').onclick = closeScan;
+  $('scanConnect').onclick = ()=>{
+    closeScan();
+    returnToSync = true;
+    if (wizardStep) work(async()=>{ goToStep(1); await refresh(); });
+    else openPage('setup','connection');
+  };
   $('scanner').oncancel = event=>{event.preventDefault(); if (!busy) closeScan();};
-  $('scanFile').onclick = ()=>{closeScan(); $('accountFile').click();};
-  $('scanLatest').onclick = ()=>{closeScan(); importLatest(true);};
+  $('scanFile').onclick = ()=>{
+    if (scanSession.running) pauseScan(scanSession,'已暂停，可以选择文件或继续扫描。');
+    $('accountFile').click();
+  };
+  $('scanLatest').onclick = ()=>importLatest(true);
   $('scanForm').onsubmit = event=>{
     event.preventDefault();
     if (!scanSession || scanSession.running || $('scanImport').hidden) return;
@@ -929,10 +992,16 @@ function bindAccount() {
   $('latestAccount').onclick = ()=>importLatest(true);
   syncLabel();
   renderAccount();
-  $('poolSync').onclick = ()=>{
-    openPage('setup');
-    $('account').scrollIntoView({block:'nearest'});
-    $('generateGood').focus({preventScroll:true});
+  $('poolSync').onclick = ()=>openPage('setup','pool');
+  $('accountNext').onclick = ()=>{
+    const from = syncReturn;
+    openPage(from==='activity'?'activity':'planner');
+    if (from==='activity') $('poolAdd').focus();
+    else if (from==='command') {
+      const text = $('goal').value.trim();
+      work(()=>submitCommand(text),'规划中…');
+    } else if (!current) { $('add').focus(); picker(); }
+    else $('goal').focus();
   };
   $('accountGood').onclick = ()=>$('accountFile').click();
   $('accountFile').onchange = ()=>{
@@ -1100,7 +1169,9 @@ function controls() {
   const ready = env && !env.reason;
   $('live').classList.toggle('ok',!!ready);
   $('live').lastElementChild.textContent = ready ? '已就绪' : env ? '未就绪' : '待检查';
-  $('setupLink').hidden = !!ready;
+  const strategy = ready && current?.plan.mode==='grow';
+  $('setupLink').hidden = !!ready && !strategy;
+  $('setupLink').textContent = strategy ? '查看战斗策略 ›' : '去完成准备 ›';
   for (const b of all('.move')) b.disabled = changed || b.dataset.edge==='true';
   $('condensed').disabled = !current || changed || current.plan.mode==='theater';
   $('save').disabled = !current || changed || (current.plan.mode==='theater' && !ticket);
@@ -1119,7 +1190,9 @@ function controls() {
     b.disabled = !grow;
     pressed(b,!condensed && Number(b.dataset.rounds)===rounds);
   }
-  $('run').textContent = rounds>1 || $('collect').checked?'核对计划':'开始刷一次';
+  $('run').textContent = rounds>1 || $('collect').checked?'核对计划':'核对后开刷';
+  $('planNext').textContent = returnToSync ? '返回角色同步' : !$('run').disabled ? '核对今日计划' : current ? '返回养成' : '选择养成角色';
+  $('planNext').className = !$('run').disabled ? 'primary' : 'soft';
 }
 async function preview(text, inspect = false, resin = condensed) {
   ticket = null;
@@ -1436,7 +1509,7 @@ function renderBudget({period:d,count,target,gap,shortage,candidates,ready,level
     host.append(el('div','groupRow',strong(title),el('div','',...(members.length?members:[small('暂无')]))));
   }
 }
-let wizardStep = 0;
+let wizardStep = 0, returnToSync = false;
 function connectionHint() {
   if (!env?.setup?.installed) return '安装后即可启动并检测连接。';
   if (env.setup.running && !env.setup.runningTarget) return '请先从系统托盘退出当前的 BetterGI。';
@@ -1505,10 +1578,10 @@ function renderWizard() {
   const connected = mcpConnected(), setup = env?.setup;
   const size = get('游戏客户区');
   const names = accountNames(), synced = names.length>0;
-  const titles = ['连接 BetterGI-MCP','确认游戏环境','AI 自然语言规划','同步你的角色资料','从你的角色中开始'];
+  const titles = ['连接 BetterGI-MCP','确认游戏环境','用一句话做计划','同步你的角色资料','从你的角色中开始'];
   const subtitles = ['连接后，BGI Compass 就能检查游戏状态并执行计划。','没准备好也可以继续，稍后在「准备」中完成设置。',
-    '可选 · 用一句话描述目标，让模型帮你整理养成计划。',
-    '按角色当前的等级、天赋和武器，计算还需要的养成材料。',
+    '可选 · 不开启 AI 也能输入「香菱升到 80 级」这样的短句。',
+    '可只读扫描游戏画面。已有 GOOD 角色资料文件，也可以直接导入。',
     synced?'已同步 '+names.length+' 名角色，点选头像查看养成材料。':'点选头像，查看升到 90 级、天赋 1/8/8 需要的材料。'];
   $('wizard').dataset.step = step;
   $('wizardTitle').textContent = titles[step-1];
@@ -1518,11 +1591,13 @@ function renderWizard() {
   $('wizardBack').hidden = step===1;
   $('wizardRefresh').hidden = step>2;
   const deferSync = step===4 && !synced;
-  $('wizardNext').textContent = step===5?'进入主页':deferSync?'稍后再同步':step===3?'跳过这一步':'继续';
-  $('wizardNext').className = step===1 && !connected || step===3 || deferSync ? 'soft':'primary';
+  const offline = step===1 && !connected, skipAI = step===3 && !info.ai.ready;
+  $('wizardNext').textContent = returnToSync ? '返回角色同步' : step===5 ? '进入主页' :
+    deferSync ? '稍后再同步' : skipAI ? '跳过这一步' : offline ? '先离线规划' : '继续';
+  $('wizardNext').className = offline || skipAI || deferSync ? 'soft':'primary';
   if (step===4) {
     $('account').classList.toggle('synced',synced);
-    body.replaceChildren($('account'));
+    if (body.firstElementChild!==$('account')) body.replaceChildren($('account'));
     return;
   }
   body.replaceChildren();
@@ -1551,7 +1626,9 @@ function renderWizard() {
     for (const item of ['游戏客户区','游戏语言','战斗策略']) {
       const row = get(item), ok = row?.state==='ok';
       const tip = item==='游戏语言'?'请将游戏语言设为简体中文。':row?.tip || '请重新检测。';
-      box.append(wizardRow(ok,item,ok?'':tip,row?.value || '未检测'));
+      const line = wizardRow(ok,item,ok?'':tip,row?.value || '未检测');
+      if (!ok && item==='战斗策略') line.lastChild.replaceWith(strategyAction());
+      box.append(line);
     }
     if (goalList().length) {
       for (const [item,kind] of [['地方特产路线','specialty'],['敌人与魔物路线','enemy']]) {
@@ -1571,7 +1648,10 @@ function renderWizard() {
     body.append(el('p','wizardSummary',summary.join('　·　')),el('div','wizardPicks',...(synced?names:topPicks).map(name=>{
       const b = button(portrait(name),()=>work(()=>finishWizard(name)),'popular');
       return pickLabel(b,name);
-    })));
+    })),button('选择其他角色',async()=>{
+      await work(()=>finishWizard());
+      if (!wizardStep && !ended) picker();
+    },'soft'));
   }
 }
 function leaveWizardStep() {
@@ -1593,6 +1673,7 @@ function goToStep(step) {
   focusAfterWork = $('wizardTitle');
 }
 async function beginWizard() {
+  returnToSync = false;
   loginOpen(false);
   stopWatching();
   document.querySelector('header').hidden = $('dock').hidden = true;
@@ -1622,10 +1703,13 @@ async function finishWizard(name) {
   info.workspace.onboardingDone = true;
   leaveWizardStep();
   showHome();
+  focusAfterWork = $('goal');
   if (name) all('#heroes h2').find(e=>e.textContent===name)?.scrollIntoView({block:'nearest'});
 }
 function bindWizard() {
   window.addEventListener('focus',()=>{
+    // A native file chooser returns focus before dispatching the file change.
+    if ($('account').contains(document.activeElement)) return;
     if ((wizardStep===1 || wizardStep===2 || !$('setup').hidden) && !connectionWatch && !document.querySelector('dialog[open]')) work(refresh);
   });
   $('skipWizard').onclick = ()=>work(()=>finishWizard());
@@ -1633,6 +1717,10 @@ function bindWizard() {
   $('wizardBack').onclick = ()=>work(()=>goToStep(wizardStep-1));
   $('wizardRefresh').onclick = ()=>work(refresh);
   $('wizardNext').onclick = ()=>work(async()=>{
+    if (returnToSync) {
+      returnToSync = false;
+      return goToStep(4);
+    }
     if (wizardStep===5) return finishWizard();
     goToStep(wizardStep+1);
     if (wizardStep===2) await refresh();
@@ -1734,6 +1822,14 @@ function connectionAction() {
   if (connectionWatch) launch.textContent = '正在等待连接…';
   return launch;
 }
+function strategyAction() {
+  if (env?.setup?.runningTarget) return button('切到 BetterGI',()=>work(()=>api('mcp_focus')),'primary');
+  if (env?.setup?.canImport) return button('导入已有策略',()=>work(previewResources),'primary');
+  return button('去连接 BetterGI',()=>{
+    if (wizardStep) work(async()=>{ goToStep(1); await refresh(); });
+    else openPage('setup','connection');
+  },'primary');
+}
 function renderFight(fight) {
   $('fight').hidden = !fight;
   if (!fight) return;
@@ -1746,7 +1842,12 @@ function renderFight(fight) {
   if (fight.matched.length && !fight.selected) {
     details.push('已覆盖 '+fight.matched.slice(0,4).join('、'));
   }
-  $('fightName').textContent = hint + [...details, fight.hint].filter(Boolean).join(' · ');
+  $('fightName').textContent = hint + [...details, fight.hint && '在 BetterGI 脚本仓库订阅适合队伍的战斗策略，再点「重新检查」。'].filter(Boolean).join(' · ');
+  $('fightName').title = fight.hint || '';
+  const action = fight.team.length ? strategyAction() : button('选择角色',()=>{ openPage('planner'); picker(); },'primary');
+  action.id = 'fightAction';
+  action.hidden = !!fight.selected;
+  $('fightAction').replaceWith(action);
 }
 function showDiagnosis(d) {
   const labels = {resin_uncertain:'树脂待核对',path_stuck:'采集暂停',combat_timeout:'战斗暂停',
@@ -1902,7 +2003,8 @@ async function refresh(watch = null) {
   renderChecks(); activities();
   if (wizardStep && wizardStep!==3) renderWizard();
 }
-function openPage(name) {
+function openPage(name, section) {
+  if (section!=='connection') returnToSync = false;
   if (name!=='setup') { stopWatching(); $('aiKey').value = ''; loginOpen(false); }
   for (const [i,b] of all('nav button').entries()) {
     const active = b.dataset.page===name;
@@ -1911,7 +2013,24 @@ function openPage(name) {
   }
   $('dock').hidden = name!=='planner';
   document.querySelector('main').scrollTo(0,0);
-  if (name==='setup' && (!env || env.setup?.target)) work(async()=>{ await refresh(); locateCheck(); });
+  if (name==='setup') {
+    if (!returnToSync) syncReturn = section==='pool'?'activity':section==='command'?'command':'planner';
+    renderAccount();
+    controls();
+    const locate = ()=>{
+      let target;
+      if (['account','command','pool'].includes(section)) target = $('generateGood');
+      else if (section==='connection') target = document.querySelector('#checks .mcpStart, #checks .installBox button') || $('refresh');
+      else if (section==='fight' && !$('fight').hidden) target = $('fight');
+      else return locateCheck();
+      target.scrollIntoView({block:'center'});
+      if (busy) focusAfterWork = target;
+      else target.focus({preventScroll:true});
+    };
+    if (!busy && (!env || env.setup?.target || section==='fight' || section==='connection'))
+      work(async()=>{ try { await refresh(); } finally { locate(); } });
+    else locate();
+  }
   if (name==='activity') activities();
   observeSetup();
 }
@@ -2050,7 +2169,7 @@ function displayIntent(result, text, replies=[]) {
     }
   },'soft')));
   if (result.needsAccount) {
-    const sync = button('',()=>{openPage('setup'); $('account').scrollIntoView({block:'nearest'});},'planCard');
+    const sync = button('',()=>openPage('setup','command'),'planCard');
     sync.append(strong('同步账号角色'),small('导入 GOOD 或同步账号，按已有角色筛选。'));
     const pick = button('',()=>picker(),'planCard');
     pick.append(strong('手动选择角色'),small('填写当前等级和目标，先看材料缺口。'));
@@ -2072,7 +2191,7 @@ function displayIntent(result, text, replies=[]) {
   $('collect').checked = !!result.resinPlan?.includeCollect;
   if (result.theaterTarget) tier = result.theaterTarget;
   if (result.teamStrategy) {
-    $('quickReplies').append(button('匹配现有战斗策略 · '+result.teamStrategy,()=>openPage('setup'),'soft'));
+    $('quickReplies').append(button('匹配现有战斗策略 · '+result.teamStrategy,()=>openPage('setup','fight'),'soft'));
   }
   removalOrder = null;
   // Inspection reconstructs the canonical goals locally, without another model call.
@@ -2136,7 +2255,7 @@ function aiFields(provider) {
     if (b.dataset.provider===provider) $('aiModes').style.setProperty('--slide',i*100+'%');
   }
   $('aiHint').textContent = off ? '使用本地规则解析短句' :
-    local ? '通过本机 Ollama 生成计划' : '原话、目标、角色池、库存和排期将发送至所选服务商（支持 /chat/completions）';
+    local ? '通过本机 Ollama 生成计划' : '原话、目标、角色池、库存和排期将发送给所选服务商。';
   $('aiBase').value = same ? cfg.baseUrl : local ? cfg.ollamaDefault : '';
   $('aiBase').placeholder = local ? cfg.ollamaDefault : '填写完整接口地址，含版本路径';
   $('aiModel').value = same ? cfg.model : '';
@@ -2259,6 +2378,42 @@ function bindAI() {
     catch (err) { interpretation(explain(err),[],true); }
   },'预览中…');
 }
+function cancelReview() {
+  $('review').close();
+  $('run').focus({preventScroll:true});
+}
+function dialogButtons(dialog) {
+  return [...dialog.querySelectorAll('button, input, select, textarea, summary, a[href], [tabindex]')]
+    .filter(x=>!x.matches(':disabled, [tabindex="-1"]') && x.getClientRects().length &&
+      (x.matches('summary') || !x.closest('details:not([open])')));
+}
+function dialogKeys(e) {
+  const dialog = document.querySelector('dialog[open]');
+  if (!dialog) return;
+  if (e.key==='Enter' && dialog===$('review')) {
+    e.preventDefault();
+    if (!busy && !e.isComposing && e.target===$('cancel')) cancelReview();
+    return;
+  }
+  if (e.isComposing) return;
+  if (e.key==='Escape') {
+    e.preventDefault();
+    if (busy) return;
+    if (dialog===$('review')) cancelReview();
+    else if (dialog===$('scanner')) closeScan();
+    else if (dialog===$('login')) loginOpen(false);
+    else dialog.close();
+  } else if (e.key==='Enter' && dialog===$('scanner') && e.target.matches('input,select')) {
+    // Editing the last number must not submit the entire scan.
+    e.preventDefault();
+  } else if (e.key==='Tab') {
+    const items = dialogButtons(dialog);
+    if (!items.includes(e.target) || e.target===(e.shiftKey?items[0]:items.at(-1))) {
+      e.preventDefault();
+      (e.shiftKey?items.at(-1):items[0])?.focus();
+    }
+  }
+}
 function shortcuts(e) {
   if (e.defaultPrevented || e.isComposing || e.altKey || e.metaKey || e.shiftKey ||
       ended || busy || wizardStep || document.querySelector('dialog[open]')) return;
@@ -2276,11 +2431,22 @@ function shortcuts(e) {
   }
 }
 function bind() {
+  document.addEventListener('keydown',dialogKeys);
   document.addEventListener('keydown',shortcuts);
   for (const b of all('nav button')) b.onclick = ()=>openPage(b.dataset.page);
-  $('live').onclick = $('setupLink').onclick = ()=>{
-    openPage('setup');
-    if (env) locateCheck();
+  $('live').onclick = ()=>openPage('setup');
+  $('setupLink').onclick = ()=>openPage('setup',env && !env.reason?'fight':undefined);
+  $('planNext').onclick = ()=>{
+    if (returnToSync) {
+      returnToSync = false;
+      controls();
+      $('generateGood').focus();
+      return;
+    }
+    openPage('planner');
+    if (!$('run').disabled) $('run').click();
+    else if (!current) picker();
+    else $('goal').focus();
   };
   $('mini').onclick = ()=>openPage('activity');
   $('add').onclick = ()=>picker();
@@ -2301,7 +2467,8 @@ function bind() {
       if (!e.repeat && !busy) $(action).click();
     };
   }
-  $('preview').onclick = ()=>{
+  $('preview').onclick = event=>{
+    if (event.detail>1) return;
     if (followUp) { $('answer').focus(); return; }
     const text = $('goal').value.trim();
     work(()=>submitCommand(text),info.ai.ready && text?'理解中…':'预览中…');
@@ -2326,25 +2493,10 @@ function bind() {
     toast('报告已保存至 '+result.path);
   });
   $('run').onclick = ()=>work(prepare);
-  $('cancel').onclick = ()=>$('review').close();
+  $('cancel').onclick = cancelReview;
   $('review').onclose = ()=>{
+    if ($('review').open) return;
     approval = null; $('agree').checked = false; $('approve').disabled = true;
-    if (!busy) $('run').focus({preventScroll:true});
-  };
-  for (const dialog of all('dialog')) dialog.onkeydown = e=>{
-    if (e.isComposing) return;
-    if (e.key==='Escape') { e.preventDefault(); dialog.close(); }
-    if (dialog===$('review') && e.key==='Enter') {
-      e.preventDefault();
-      if (e.target===$('cancel')) dialog.close();
-    }
-    if (e.key==='Tab') {
-      const items = [...dialog.querySelectorAll('button:enabled, input:enabled, select:enabled, summary')].filter(x=>x.getClientRects().length);
-      const first = items[0], last = items.at(-1);
-      if (e.shiftKey && e.target===first || !e.shiftKey && e.target===last) {
-        e.preventDefault(); (e.shiftKey?last:first).focus();
-      }
-    }
   };
   $('agree').onchange = ()=>$('approve').disabled = !$('agree').checked;
   $('approve').onclick = execute;

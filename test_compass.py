@@ -254,6 +254,9 @@ def browser(interactive=False):
         current=fixture()
         write(target.parent/'schedules/theater.json',current['schedule'])
         name=current['pair'][0]
+        strategies=target/'User/AutoFight'
+        strategies.mkdir(parents=True)
+        (strategies/'今日队伍.txt').write_text(name+' e()\n',encoding='utf8')
         goal={'name':name,'from':60,'to':90,'talents':[1,8,8]}
         plan=service.engine(input=dict(mode='grow',goals=[goal]))['report']['plan']
         for material,kind in onboarding.needs(plan).items():

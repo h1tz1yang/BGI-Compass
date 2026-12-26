@@ -23,6 +23,14 @@ async function run() {
   const $ = selector=>page.locator(selector);
   const ready = ()=>page.waitForSelector('main:not([inert])');
   const click = async selector=>{ await $(selector).click(); await ready(); };
+  const focused = selector=>$(selector).first().evaluate(e=>document.activeElement===e);
+  async function cycle(first,last) {
+    await $(first).first().focus();
+    await page.keyboard.press('Shift+Tab');
+    assert(await focused(last),'反向循环应停在 '+last);
+    await page.keyboard.press('Tab');
+    assert(await focused(first),'正向循环应回到 '+first);
+  }
   const shot = async name=>{
     if (!shots || (process.env.REVIEW_ONLY && name!=='good_review_dark')) return;
     await page.mouse.move(0,0);
@@ -57,7 +65,16 @@ async function run() {
     assert.doesNotMatch(suggested,/^E:\\BetterGI-MCP$/i);
     await click('#installBack');
     await click('#skipWizard');
-    await click('[data-page=setup]');
+    assert.equal(await $('#emptyAction.primary').innerText(),'同步我的角色');
+    await click('#emptyAction');
+    assert(await focused('#generateGood'));
+    await click('#latestAccount');
+    assert(await focused('#account .goodMissing .primary'));
+    const chooser = page.waitForEvent('filechooser');
+    await click('#account .goodMissing .primary');
+    const input = await chooser;
+    assert.equal(await input.element().getAttribute('id'),'accountFile');
+    await input.setFiles([]);
     await $('#account').scrollIntoViewIfNeeded();
     await shot('setup_account_dark');
     assert(await $('#generateGood.primary').isVisible());
@@ -65,15 +82,32 @@ async function run() {
     await click('#generateGood');
     await $('#scanStatus:has-text("未连接")').waitFor();
     assert(await $('#scanFile').isVisible() && await $('#scanLatest').isVisible());
-    await click('#scanCancel');
+    await cycle('#scanCancel','#scanFile');
+    await click('#scanConnect');
+    assert(await focused('#checks .installBox button'));
+    assert.equal(await $('#planNext').innerText(),'返回角色同步');
+    await click('#planNext');
+    assert(await focused('#generateGood'));
     await page.route('**/api/mhy_qr_start',r=>r.fulfill({json:{status:'error',message:'安全验证（1034）'}}),{times:1});
     await click('#accountMhy');
     await $('#qrStatus:has-text("1034")').waitFor();
+    assert(await focused('#qrClose'));
+    await cycle('#qrClose','#qrAdvanced summary');
     await click('#qrGood');
     await $('#scanStatus:has-text("未连接")').waitFor();
     assert(await $('#login').isHidden());
     await page.keyboard.press('Escape');
     await $('#scanner').waitFor({state:'hidden'});
+    assert(await page.evaluate(()=>scanSession===null));
+    assert(await focused('#generateGood') || await focused('#accountMhy'));
+    await page.route('**/api/good_scan',r=>r.fulfill({json:{observation:{kind:'material',name:'摩拉',quantity:3}}}),{times:1});
+    await click('#generateGood');
+    await $('#scanReview:enabled').waitFor();
+    await click('#scanReview');
+    await cycle('#scanRows button','#scanFile');
+    await page.keyboard.press('Escape');
+    assert(await page.evaluate(()=>scanSession===null));
+    assert(await focused('#generateGood'));
     const frames = [
       {kind:'level',name:'芙宁娜',level:80,cap:90},
       {kind:'talent',name:'芙宁娜',talents:[6,8,9]},
@@ -101,6 +135,16 @@ async function run() {
     await shot('good_review_dark');
     const material = $('#scanRows label:has-text("持有数量") input');
     await material.fill('106');
+    await material.press('Enter');
+    await ready();
+    assert(await $('#scanner').isVisible());
+    await click('#scanLatest');
+    assert(await focused('#scanFile.primary'));
+    const scanChooser = page.waitForEvent('filechooser');
+    await click('#scanFile');
+    await (await scanChooser).setFiles([]);
+    assert.equal(await material.inputValue(),'106');
+    assert(await $('#scanReview').isHidden());
     await page.route('**/api/good_scan',r=>r.fulfill({json:{duplicate:true,
       observation:{kind:'material',name:'大英雄的经验',quantity:105,review:['name','quantity']}}}),{times:1});
     await click('#scanRetry');
@@ -115,7 +159,29 @@ async function run() {
     assert(!JSON.stringify(snapshot).includes('review'));
     assert.deepEqual(snapshot.characters[0].talent,{auto:6,skill:8,burst:9});
     assert.deepEqual(snapshot.weapons[0],{key:'FavoniusSword',location:'Furina',level:70,ascension:5,refinement:3,lock:false});
+    assert(await $('.goodMissing').isHidden());
+    await click('#accountNext');
+    assert(await focused('#find'));
+    await cycle('#picker .close','#grid button:last-child');
+    await page.keyboard.press('Escape');
+    assert.equal(await $('#emptyAction.primary').innerText(),'选择养成角色');
+    await click('#emptyAction');
+    assert(await focused('#find'));
+    await page.keyboard.press('Escape');
     await click('#toast button:has-text("撤回")');
+    assert.equal(await $('#emptyAction').innerText(),'同步我的角色');
+    await $('#goal').fill('最近不知道练谁');
+    await click('#preview');
+    await click('#planOptions button:has-text("同步账号角色")');
+    assert(await focused('#generateGood'));
+    await sync();
+    assert.equal(await $('#accountNext').innerText(),'按原话重新规划');
+    await click('#accountNext');
+    assert.equal(await $('#goal').inputValue(),'最近不知道练谁');
+    assert(await $('#planOptions .applyLabel').count()>=2);
+    await click('#toast button:has-text("撤回")');
+    assert.equal(await $('#planOptions button').count(),0);
+    await click('#emptyAction');
     await click('#checks .installBox button');
     await $('#destination').fill(target);
     await click('#installOK');
@@ -169,10 +235,21 @@ async function run() {
     await $('#pool input[aria-label="雷电将军等级"]').fill('76');
     await click('#poolSync');
     assert(await $('#accountGood').isVisible());
+    assert(await focused('#generateGood'));
+    assert.equal(await $('#accountNext').innerText(),'返回角色池');
+    await click('#accountNext');
+    assert(await focused('#poolAdd'));
+    await click('#poolSync');
     await click('#reopenWizard');
     await click('#wizardNext');
     await click('#wizardNext');
     await models();
+    await click('#wizardNext');
+    assert.equal(await $('#stepCount').innerText(),'4 / 5');
+    await click('#generateGood');
+    await click('#scanConnect');
+    assert.equal(await $('#stepCount').innerText(),'1 / 5');
+    assert.equal(await $('#wizardNext').innerText(),'返回角色同步');
     await click('#wizardNext');
     assert.equal(await $('#stepCount').innerText(),'4 / 5');
     assert.match(await $('#wizard #accountHint').innerText(),/已同步 6 名角色/);
@@ -211,6 +288,12 @@ async function run() {
     assert(await $('#picker').isHidden());
     assert.match(await $('#heroes').innerText(),/雷电将军/);
     assert.match(await $('#goal').inputValue(),/渔获从70/);
+    await click('#setupLink');
+    assert.equal(await $('#fightStatus').innerText(),'无现成策略');
+    assert(await $('#fightAction.primary').isVisible());
+    await click('#fightAction');
+    assert(await focused('#launchMcp'));
+    console.log('OK  空状态、同步回程、弹窗焦点循环、扫描撤销与策略入口');
     assert.deepEqual(errors,[]);
     console.log('OK  本地安装、自动复检、两处模型切换、账号同步与撤回、剧诗微调、引导和首页、装备与天赋预填');
   } catch (e) {

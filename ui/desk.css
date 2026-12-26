@@ -100,6 +100,8 @@ main>.wrap{padding:8px 0 26px}.command{gap:12px;margin-bottom:18px}.command .pri
 #preview:disabled{font-size:12px;white-space:nowrap;color:var(--link);opacity:1}
 #empty{text-align:center;display:grid;align-content:center;gap:32px;min-height:calc(100dvh - 238px);padding:24px 0 clamp(42px,10vh,114px)}
 #empty h1{font-size:28px;letter-spacing:-.6px}
+#emptyHint{color:var(--muted);line-height:1.65;margin:9px auto 16px;max-width:34em}
+#emptyAction{min-height:40px}
 #popular{display:grid;gap:clamp(10px,1.3vw,18px);grid-template-columns:repeat(6,minmax(0,136px));justify-content:center}
 .popular,.tile{flex-direction:column;gap:9px}
 .popular{padding:20px 8px 16px;gap:14px;font-size:15px;font-weight:600}
@@ -217,7 +219,8 @@ dialog::backdrop{background:var(--scrim);-webkit-backdrop-filter:var(--veil,none
 #review{width:420px;padding:26px}#reviewTask,#reviewCost{gap:12px;font-weight:600;font-size:16px;padding:14px 0;border-bottom:1px solid var(--line)}#review p{margin:18px 0;font-size:13px;color:var(--muted)}
 #review label{display:flex;align-items:center;gap:6px;font-size:13px}#agree{width:16px;height:16px;accent-color:var(--blue)}
 #toast{flex:none;align-self:center;display:grid;justify-items:center;gap:7px;max-width:min(95vw,660px);max-height:32vh;overflow:auto;scrollbar-width:thin}
-#toast:not(:empty){padding:9px 18px 12px}
+#toast:not(:empty){padding:8px 18px}
+#toast:not(:empty)+#dock{padding-top:4px}
 .notice{display:flex;align-items:center;gap:10px;background:var(--glass-dialog);color:var(--ink);padding:10px 18px;border-radius:18px;box-shadow:var(--glass-raised);min-width:0;overflow-wrap:anywhere;max-width:100%}
 .notice button{white-space:nowrap;font-weight:650;min-height:26px;padding:0 5px;flex:none}
 .notice button:before{content:"";height:14px;border-left:1px solid currentColor;opacity:.35;margin-right:5px}
@@ -426,6 +429,7 @@ main:has(#wizard:not([hidden]))>.wrap{display:grid;place-items:center;min-height
 #wizardNext{margin-left:auto;min-width:96px}
 .wizardSummary{font-size:13px;color:var(--muted);text-align:center;margin-bottom:20px}
 .wizardPicks{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.wizardPicks+.soft{display:block;margin:14px auto 0}
 .wizardPicks:has(:nth-child(7)){max-height:360px;overflow:auto;scrollbar-width:thin;padding:5px}
 .wizardPicks .popular{padding:14px 6px;gap:9px;background:var(--glass-well);border-radius:16px;font-size:14px}
 .wizardPicks .avatar{width:78px;border-radius:16px}
@@ -482,6 +486,13 @@ main:has(#wizard:not([hidden]))>.wrap{display:grid;place-items:center;min-height
 .syncLine,.installActions,.runtimeTip{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .syncLine>div:first-child,.syncLine input,.installActions button{flex:1}
 .syncLine small{margin-top:4px}
+#wizard #accountNext{display:none}
+#accountNext{margin-top:14px}
+.goodMissing{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px 14px;background:var(--glass-well);padding:12px;border-radius:14px;margin-block:10px}
+.goodMissing small{line-height:1.6;text-align:center}
+.goodMissing .primary,#fightAction{min-height:34px;font-size:13px}
+#fightAction{margin-left:auto}
+#materials>.goodMissing{margin-inline:14px}
 #login{width:min(92vw,396px);padding:28px 26px 18px;text-align:center;max-height:94dvh;overflow:auto;
  border:none}
 #login .close{position:absolute;top:16px;right:16px}
@@ -641,7 +652,6 @@ select option{background:var(--card);color:var(--ink)}
 #fightStatus{flex:none}
 #reviewTask,#reviewCost{border:0;background:var(--glass-well);padding:14px 16px;border-radius:16px;margin-top:12px}
 #review .dialogActions{padding-top:16px;border-top:1px solid var(--line)}
-#toast:not(:empty){padding-block:6px}
 #resins [aria-pressed=true],.tierSwitch [aria-pressed=true]{animation:selectPill .32s var(--ease)}
 @keyframes selectPill{from{transform:scale(.94);box-shadow:none}}
 @media(hover:hover){
