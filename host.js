@@ -1,0 +1,98 @@
+﻿// The only entry referenced by the managed manifest. No legacy main or queue.
+async function managedRun() {
+    const read = p => JSON.parse(file.readTextSync(p));
+    const write = (p,v) => file.writeTextSync(p,JSON.stringify(v));
+    const result={version:1,status:'failed',stage:'request',dispatched:false};
+    const check=(ok,message,code)=>{
+        if(!ok) throw Object.assign(Error(message),{managerCode:code});
+    };
+    try {
+        const req=read('request.json');
+        check(typeof req.id==='string' && /^[a-f0-9]{32}$/.test(req.id) && ['plan-only','single'].includes(req.action),'未授权请求');
+        result.id=req.id;
+        result.action=req.action;
+        const db=read('catalog.json');
+        const cfg=read('effective.json');
+        result.stage='readback';
+        const plan=Manager.plan(req.input,cfg,db,SAFE_DEFAULTS,Date.now());
+        if(req.action==='plan-only') {
+            result.plan=plan;
+            result.status='planned';
+        } else {
+            result.stage='approval';
+            const valid=()=>Number.isSafeInteger(req.expires)&&req.expires>Date.now()&&req.expires<=Date.now()+120000;
+            const collect=req.task?.kind==='collection';
+            const allowed=plan=>collect ? plan.mode==='grow' && req.approvedResin==='none' &&
+                plan.gaps.some(x=>x.gap>0 && x.name===req.task.material &&
+                    (x.category==='local-specialty' && req.task.category==='specialty' ||
+                     x.category==='enemy' && req.task.category==='enemy')) :
+                req.approvedResin===plan.resin && plan.tasks.some(t=>Manager.same(t,req.task));
+            check(valid() && req.approved===true && allowed(plan),'任务与确认内容不符或已过期');
+            write('request.json',{used:req.id});
+            check(read('request.json').used===req.id,'无法锁定单次请求');
+            const task=req.task, domain=task.kind==='domain', condensed=!collect && plan.resin==='condensed';
+            result.task=task;
+            result.resin=collect?'none':plan.resin;
+            const p=collect?null:domain?new AutoDomainParam(1):new AutoStygianOnslaughtParam();
+            const locked={SpecifyResinUse:true,AutoArtifactSalvage:false,OriginalResinUseCount:0,
+                CondensedResinUseCount:condensed?1:0,TransientResinUseCount:0,FragileResinUseCount:0};
+            if(!collect) {
+                if(domain) {
+                    Object.assign(locked,{DomainRoundNum:1,OriginalResin20UseCount:condensed?0:1,
+                        OriginalResin40UseCount:0,DomainName:task.domain,PartyName:'',
+                        SundaySelectedValue:String(task.row),RewardRecognitionEnabled:true,
+                        TrainingGuideCalculateRunsEnabled:false,TrainingTargetsJson:null});
+                    p.CombatStrategyPath=p.SetCombatStrategyPath('根据队伍自动选择');
+                } else {
+                    check(task.kind==='stygian'&&task.boss===1,'不支持该任务');
+                    Object.assign(locked,{BossNum:1,FightTeamName:'',OriginalResinUseCount:condensed?0:1});
+                    p.SetCombatStrategyPath('根据队伍自动选择');
+                }
+                for (const k of Object.keys(locked)) p[k]=locked[k];
+                p.SetResinPriorityList(condensed?'浓缩树脂':'原粹树脂');
+            }
+            const snapshot=async()=>{
+                const v=await ResinInventory.queryAll();
+                for(const k of ['original','condensed','fragile','transient'])
+                    check(Number.isSafeInteger(v[k])&&v[k]>=0,'树脂识别失败');
+                check(v.original<=2000 && v.condensed<=5,'树脂识别异常');
+                return v;
+            };
+            result.stage='before';
+            const began=Date.now();
+            const before=await snapshot();
+            check(collect || before[plan.resin]>=(condensed?1:20),'树脂不足','RESIN_LOW');
+            result.stage='recheck';
+            check(valid() && allowed(Manager.plan(req.input,read('effective.json'),db,SAFE_DEFAULTS,Date.now())),'确认或开放时间已过期');
+            if(!collect) for(const k of Object.keys(locked)) check(p[k]===locked[k],'原生消费参数回读失败','PARAM_MISMATCH');
+            result.stage='dispatch';
+            result.dispatched=true;
+            const ret=collect?await pathingScript.runFile('collection.json'):domain?await dispatcher.runAutoDomainTask(p):await dispatcher.runAutoStygianOnslaughtTask(p);
+            check(ret!==false,'执行器拒绝');
+            result.stage='evidence';
+            const after=await snapshot();
+            const delta={};
+            for(const k of ['original','condensed','fragile','transient']) delta[k]=before[k]-after[k];
+            result.delta=delta;
+            const recovered=(condensed||collect?0:20)-delta.original;
+            const possible=Math.ceil(Math.max(1,Date.now()-began)/480000);
+            check(delta.fragile===0&&delta.transient===0&&delta.condensed===(condensed?1:0),
+                '其他树脂变化与授权不符','SPEND_MISMATCH');
+            check(recovered===0,'原粹差额未能核实',
+                recovered>0 && recovered<=possible?'RESIN_REGEN_POSSIBLE':'SPEND_MISMATCH');
+            result.status='verified-spend';
+        }
+        result.stage='done';
+        write('report.json',result);
+        return result;
+    } catch(e) {
+        result.status='failed';
+        result.code=e?.managerCode || ({request:'REQUEST_INVALID',readback:'PLAN_MISMATCH',
+            approval:'APPROVAL_INVALID',before:'OCR_BEFORE',recheck:'APPROVAL_INVALID',
+            dispatch:'DISPATCH_FAILED',evidence:'OCR_AFTER',done:'REPORT_WRITE'})[result.stage];
+        write('report.json',result);
+        throw e;
+    }
+}
+managedRun();
+

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="BGI Compass">
+  <defs>
+    <linearGradient id="night" x2=".85" y2="1">
+      <stop stop-color="#25426c"/><stop offset="1" stop-color="#0b142b"/>
+    </linearGradient>
+    <linearGradient id="north" x1="0" y1="1" x2=".8" y2=".15">
+      <stop stop-color="#58bfff"/><stop offset="1" stop-color="#e6faff"/>
+    </linearGradient>
+  </defs>
+  <rect x="3" y="3" width="122" height="122" rx="29" fill="url(#night)" stroke="#7699c2" stroke-width="2"/>
+  <circle cx="64" cy="64" r="40" fill="none" stroke="#6887ac" stroke-width="2"/>
+  <path d="M64 18v12m0 68v12M18 64h12m68 0h12" stroke="#bbd8fa" stroke-width="3" stroke-linecap="round"/>
+  <g transform="rotate(34 64 64)">
+    <path d="M64 14 79 64 64 58 49 64Z" fill="url(#north)"/>
+    <path d="M64 114 49 64 64 70 79 64Z" fill="#5287da"/>
+    <circle cx="64" cy="64" r="5" fill="#fbc672"/>
+  </g>
+</svg>

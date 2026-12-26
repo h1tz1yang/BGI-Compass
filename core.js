@@ -1,0 +1,364 @@
+﻿// Shared by the offline planner and the isolated BetterGI entry point.
+var Manager = (function () {
+    function check(ok, reason) { if (!ok) throw new Error(reason); }
+    function keys(obj, allowed) {
+        check(obj && typeof obj === 'object' && !Array.isArray(obj) &&
+            Object.keys(obj).every(k => allowed.includes(k)), '含未知字段，已拒绝');
+    }
+    function same(a,b) { return JSON.stringify(a) === JSON.stringify(b); }
+    function number(n,max) { return Number.isInteger(n) && n > 0 && n <= max; }
+    function talents(v) {
+        check(Array.isArray(v) && v.length === 3 && v.every(n => number(n,10)), '天赋需填三项 1–10');
+        return v.join('-');
+    }
+    function level(n,from) {
+        check([50,60,70,80,90].includes(n) && number(from,n), '目标支持 50、60、70、80、90 级，当前等级不能超过目标');
+        return (n-10)+'级';
+    }
+    function parse(text,db) {
+        check(typeof text === 'string' && text.length <= 2048 && (text.length <= 500 || text.split(/[;；、]/).length>12),'请输入简短需求');
+        const s=text.replace(/\s+/g,'').replace(/[。！]$/,'');
+        if (/^(?:刷|打)?幽境(?:危战)?困难(?:刷取|一轮|一次)?$/.test(s))
+            return {mode:'stygian',goals:[]};
+        const theater=/^(?:幻想真境)?剧诗(?:备战|规划)?/.test(s);
+        const rest=s.replace(/^(?:幻想真境)?剧诗(?:备战|规划)?[：:,，]?/,'');
+        if (theater && !rest) return {mode:'theater',goals:[]};
+        const goals=rest.split(/[;；、]/).map(part=>{
+            let currentTalents;
+            part=part.replace(/天赋([1-9]{3})(?:到|→|升到)/,(_,t)=>{
+                currentTalents=t.split('').map(Number);
+                return '天赋';
+            }).replace(/(40|50|60|70|80)级?突破/g,(_,n)=>String(Number(n)+10)+'级');
+            part=part.replace(/^(?:请|帮我|我想|想要|想)?(?:把|给)?/,'');
+            // Match the name before verbs so the final 拉 in 芭芭拉 stays in the name.
+            const chars=Object.keys(db.chars);
+            const name=chars.flatMap(n=>[n,...db.chars[n].aliases])
+                .filter(n=>part.startsWith(n)).sort((a,b)=>b.length-a.length)[0];
+            check(name,'角色名不明确，请填写游戏内全名');
+            const names=chars.includes(name)?[name]:chars.filter(n=>db.chars[n].aliases.includes(name));
+            check(names.length===1,'角色名不明确，请填写游戏内全名');
+            const m=part.slice(name.length).match(/^(?:从?(\d{1,2})级?)?(?:拉到|升到|练到|升至|拉至|养到|到|拉|升|练|养|→|至)?(\d{2})级?(?:[，,]?天赋(?:升到|到)?((?:10|[1-9])[-/，,](?:10|[1-9])[-/，,](?:10|[1-9])|[1-9]{3}))?(?:[，,]?武器(.+?)(?:升到|到|拉到)?(\d{2})级?)?$/);
+            check(m,'示例：雷神从70级升到90级，天赋1/9/9；香菱80级');
+            const [,from,to,target,weapon,weaponTo]=m;
+            const g={name:names[0],to:Number(to)};
+            if(from||!theater) g.from=Number(from||1);
+            if(currentTalents) g.currentTalents=currentTalents;
+            if(target) g.talents=(target.length===3?target.split(''):target.split(/[-/，,]/)).map(Number);
+            if(weapon) g.weapon={name:weapon.replace(/[「」]/g,''),from:1,to:Number(weaponTo)};
+            return g;
+        });
+        return {mode:theater?'theater':'grow',goals};
+    }
+    function convert(input,db,defaults) {
+        keys(input,['mode','goals','condensed','owned','roster']);
+        check(['grow','theater','stygian'].includes(input.mode) && Array.isArray(input.goals)
+            && input.goals.length<=32 && (input.mode!=='grow'||input.goals.length)
+            && (input.mode!=='stygian'||!input.goals.length),'目标类型或角色数不符');
+        check(input.condensed===undefined||typeof input.condensed==='boolean','浓缩树脂须单独授权');
+        check(!input.condensed||input.mode!=='theater','剧诗只排期，不消费树脂');
+        if(input.roster!==undefined) {
+            check(input.mode==='theater','仅剧诗支持角色池');
+            keys(input.roster,Object.keys(db.chars));
+            for(const [name,lv] of Object.entries(input.roster)) {
+                check(number(lv,90),'角色池请填写 1–90 的当前等级');
+                const goal=input.goals.find(g=>g?.name===name);
+                check(goal?.from===undefined||goal.from===lv,'角色池与目标的当前等级不一致：'+name);
+            }
+        }
+        const used=new Set();
+        const rows=input.goals.map(g=>{
+            keys(g,['name','from','to','currentTalents','talents','weapon']);
+            check(typeof g.name==='string'&&Object.hasOwnProperty.call(db.chars,g.name)&&!used.has(g.name),'角色未知或重复');
+            used.add(g.name);
+            const from=g.from??input.roster?.[g.name]??1, current=g.currentTalents??[1,1,1], target=g.talents??current;
+            const row={characterName:g.name, characterLevel:String(from), bossRequireCounts:level(g.to,from),
+                talentLevel:talents(current),talentBookRequireCounts:talents(target)};
+            check(target.every((t,i)=>t>=current[i]),'目标天赋不能低于当前天赋');
+            if (g.weapon!==undefined) {
+                const w=g.weapon;
+                keys(w,['name','from','to']);
+                const item=db.weapons[w.name];
+                check(typeof w.name==='string' && Object.hasOwnProperty.call(db.weapons,w.name) && item && item.type===db.chars[g.name].weapon && item.items.length===3,'武器与角色不匹配或资料缺失');
+                Object.assign(row,{weaponName:item.name,weaponStar:['三星','四星','五星'][item.star-3],
+                    weaponLevel:String(w.from??1),weaponMaterialRequireCounts:level(w.to,w.from??1)});
+            }
+            return row;
+        });
+        const cfg={...defaults,plannerCharacters:JSON.stringify(rows)};
+        if (input.mode==='stygian') {
+            cfg.plannerStygianOriginalResinUseCount=input.condensed?'0':'1';
+            cfg.plannerStygianCondensedResinUseCount=input.condensed?'1':'0';
+        }
+        return cfg;
+    }
+    function windowAt(list,now) {
+        return list.find(r=>Date.parse(r.Begin)<=now && now<Date.parse(r.End));
+    }
+    function schedule(list,now) {
+        const active=windowAt(list,now);
+        const next=list.filter(r=>Date.parse(r.Begin)>now).sort((a,b)=>Date.parse(a.Begin)-Date.parse(b.Begin))[0];
+        const last=list.map(r=>r.End).sort().pop();
+        return active?'进行中，截止 '+active.End.slice(0,10):next?'下期 '+next.Begin.slice(0,10):'已过期 '+(last||'未知').slice(0,10);
+    }
+    function theaterNotes(input,db,r,notes) {
+        const elements={1:'火元素',2:'水元素',3:'草元素',4:'雷元素',5:'冰元素',7:'风元素',8:'岩元素'};
+        const allowed=r.Elements.map(i=>elements[i]);
+        const names=ids=>Object.keys(db.chars).filter(n=>ids.includes(db.chars[n].id));
+        const opening=names(r.InitialAvatars), special=names(r.SpecialAvatars);
+        notes.push('可用元素：'+allowed.join('、'),'开幕角色（单列）：'+opening.join('、'),'特邀角色：'+special.join('、'));
+        const pool={...input.roster};
+        for(const g of input.goals) if(g.from!==undefined) pool[g.name]=g.from;
+        if(!Object.keys(pool).length) {
+            notes.push('请填写剧诗角色池或当前等级。仅有目标等级不能核对资格。');
+            return;
+        }
+        const ready=[], train=[], excluded=[];
+        for(const [name,lv] of Object.entries(pool).sort(([a,x],[b,y])=>y-x||db.chars[a].id-db.chars[b].id)) {
+            if(opening.includes(name)) continue;
+            const label=name+' '+lv+'级'+(special.includes(name)?'（特邀）':'');
+            if(!special.includes(name)&&!allowed.includes(db.chars[name].element)) excluded.push(label);
+            else if(lv>=70) ready.push(label);
+            else train.push(label+' → 70级');
+        }
+        notes.push('按自有角色 70 级备战线估算，开幕角色不重复计入。各难度实际要求以游戏为准。',
+            '符合元素或特邀且达标 '+ready.length+' 人：'+(ready.join('、')||'无'),
+            '推荐补练（按差距从小到大）：'+(train.join('、')||'无'),
+            '本期元素不符且非特邀：'+(excluded.join('、')||'无'));
+    }
+    // PlannerEngine.makeDomainTask uses hundredths of a purple item. Round once per family.
+    function estimate(gaps,exp) {
+        const costs=PlannerContract.RESIN_PER_RUN, yields=PlannerContract.YIELD_PER_RUN;
+        const families=new Map(), items=[], excluded=[];
+        for(const x of gaps) {
+            if(!x.gap || x.category==='character-exp') continue;
+            const talent=x.category==='talent-book';
+            if(talent || x.category==='weapon-material') {
+                const key=x.category+':'+x.group;
+                if(!families.has(key)) families.set(key,{category:x.category,group:x.group,units:0,roles:new Set()});
+                const f=families.get(key);
+                f.units+=x.gap*({'绿色':12,'蓝色':36,'紫色':100,'金色':300}[x.name.split('·').pop()]);
+                for(const a of x.allocations) if(a.gap) for(const i of a.roles) f.roles.add(i);
+            } else if(x.category==='boss') {
+                // Same high-world-level estimate as Pro makeBossTask.
+                items.push({category:x.category,name:x.name,runs:Math.ceil(x.gap*10/22),cost:costs.boss});
+            } else if(x.category==='mora') {
+                items.push({category:x.category,runs:Math.ceil(x.gap/resinCalculation.WORLD_LEVEL_MORA_DROP[8]),cost:costs.leylineBase});
+            } else excluded.push(x.name);
+        }
+        if(exp) items.push({category:'character-exp',runs:Math.ceil(exp/resinCalculation.calculateSingleRunExp(8).expectedExp),cost:costs.leylineBase});
+        for(const f of families.values()) {
+            const talent=f.category==='talent-book';
+            f.runs=Math.ceil(f.units/Math.round(100*(talent?yields.talentBookPurpleEq:yields.weaponMaterialPurpleEq)));
+            f.cost=talent?costs.talentDomain:costs.weaponDomain;
+            items.push({category:f.category,group:f.group,runs:f.runs,cost:f.cost});
+        }
+        const resin=items.reduce((sum,x)=>sum+x.runs*x.cost,0);
+        return {families,items,resin,excluded};
+    }
+    function duration(resin) {
+        return {resin,days:Math.round(resin/180*100)/100};
+    }
+    function plan(input,cfg,db,defaults,now) {
+        check(same(cfg,convert(input,db,defaults)),'最终配置与授权不一致');
+        const goals=PlannerRunner._createGoalsFromSettings(cfg).characters;
+        check(goals.length===input.goals.length,'Pro 目标数量不一致');
+        const total=new Map(), tasks=[], notes=[];
+        const owned=input.owned??{};
+        const bookTypes=Object.entries(expCalculator.EXP_BOOKS);
+        const stock=bookTypes.map(([,b])=>owned[b.name]??0);
+        check(stock.every(n=>Number.isSafeInteger(n)&&n>=0),'库存请填非负整数');
+        let expGap=0, credit=0, rounding=0;
+        // One named weapon at the same current level is a shared upgrade, up to the highest target.
+        const shared=new Map();
+        for(const [i,g] of goals.entries()) if(g.weapon) {
+            const w=g.weapon, key=w.weaponName;
+            if(!shared.has(key)) shared.set(key,{...w,roles:[]});
+            const joint=shared.get(key);
+            check(joint.levelFrom===w.levelFrom,'同名武器的当前等级不一致，请核对共用武器');
+            joint.roles.push(i);
+            joint.levelTo=Math.max(joint.levelTo,w.levelTo);
+            joint.promoteTo=Math.max(joint.promoteTo,w.promoteTo);
+        }
+        goals.forEach((g,i)=>{
+            const wanted=input.goals[i], ch=db.chars[g.characterName];
+            check(g.priority===i && g.characterName===wanted.name && g.levelTo===wanted.to && g.levelFrom===(wanted.from??input.roster?.[wanted.name]??1)
+                && same(g.talentFrom,wanted.currentTalents??[1,1,1])
+                && same(g.talentTo,wanted.talents??g.talentFrom)
+                && (!wanted.weapon || (g.weapon && g.weapon.levelTo===wanted.weapon.to &&
+                    g.weapon.levelFrom===(wanted.weapon.from??1) && g.weapon.weaponName===db.weapons[wanted.weapon.name].name)),
+                'Pro 回读等级或天赋不一致');
+            // Pro's numeric fallback is not evidence of a manually entered theater level.
+            if(input.mode==='theater' && wanted.from===undefined)
+                g.levelSource=input.roster?.[wanted.name]===undefined?'default':'local';
+            const [,boss,special,mob,book,weekly]=ch.items;
+            const group=(book.match(/「(.+?)」/)||[])[1];
+            check(boss&&special&&mob&&group&&weekly,'角色资料不完整');
+            g.materials={bossMaterialName:boss,localSpecialtyName:special,talentMobName:mob,
+                talentBookName:group,weeklyBossMaterialName:weekly};
+            if(g.weapon) {
+                const [mat,a,b]=db.weapons[wanted.weapon.name].items;
+                Object.assign(g.materials,{weaponDomainName:mat.slice(0,4),weapons1MobName:a,weapons2MobName:b});
+            }
+            const add=(name,need,category,group,roles=[i])=>{
+                check(name && Number.isSafeInteger(need) && need>=0,'材料资料异常，请核对目标');
+                // Keep all book qualities editable even if the suggested mix uses none.
+                if(!need && category!=='character-exp') return;
+                if(!total.has(name)) total.set(name,{name,need:0,group,category,allocations:[]});
+                const row=total.get(name);
+                row.need+=need;
+                row.allocations.push({priority:i,roles,need});
+            };
+            // Add each branch independently. A per-name dictionary would overwrite overlapping enemies.
+            CultivationMaterialCalculator.calculateTalentBookCounts(g.talentFrom,g.talentTo)
+                .forEach((n,q)=>add(group+'·'+['绿色','蓝色','紫色'][q],n,'talent-book',group));
+            add(weekly,CultivationPlanner.calculateWeeklyBossNeed(g.talentFrom,g.talentTo),'weekly-boss');
+            add('智识之冕',CultivationPlanner.calculateCrownNeed(g.talentFrom,g.talentTo),'talent-crown');
+            const threshold=g.levelTo-10;
+            const stages=Constants.charLevels.filter(l=>l>=g.levelFrom && l<=threshold);
+            add(boss,stages.reduce((n,l)=>n+Constants.charBossMaterialRules[l],0),'boss');
+            add(special,Utils.calcCharBreakLocal(g.levelFrom,threshold),'local-specialty');
+            const units=m=>m.star1+3*m.star2+9*m.star3;
+            add(mob,units(Utils.calcCharBreakMonster(g.levelFrom,threshold))+
+                units(Utils.calcTalentMonster(g.talentFrom,g.talentTo)),'enemy');
+            const required=g.levelFrom===g.levelTo?0:expCalculator.calculateExpRequired(g.levelFrom,0,g.levelTo);
+            const books=expCalculator.convertExpToBooks(required);
+            if(required) {
+                // Spend pooled stock once, in character priority order. Carry excess XP
+                // across goals and round only the book mix, never the ley line budget.
+                let left=required-credit;
+                const used=bookTypes.map(([,book],j)=>{
+                    const count=Math.min(stock[j],Math.ceil(Math.max(0,left)/book.experience));
+                    stock[j]-=count;
+                    left-=count*book.experience;
+                    return count;
+                });
+                credit=Math.max(0,-left);
+                expGap+=Math.max(0,left);
+                rounding+=Math.max(0,left);
+                const missing=expCalculator.convertExpToBooks(Math.max(0,rounding));
+                bookTypes.forEach(([key,book],j)=>{
+                    const count=missing[key.toLowerCase()];
+                    rounding-=count*book.experience;
+                    add(book.name,used[j]+count,'character-exp');
+                });
+            }
+            const mc=moraCalculation;
+            add('摩拉',mc.calculateCharacterAscensionMora(g.levelFrom,threshold)+mc.calculateCharacterLevelUpMora(books)+
+                g.talentFrom.reduce((sum,t,j)=>sum+mc.calculateTalentUpgradeMora(t,g.talentTo[j]),0),'mora');
+            const w=g.weapon;
+            if(!w) return;
+            const joint=shared.get(w.weaponName);
+            if(joint.roles[0]===i && joint.roles.length>1)
+                notes.push(w.weaponName+' 按共用一把估算，计至 '+joint.levelTo+' 级');
+            const from=joint.covered??w.levelFrom;
+            if(from>=w.levelTo) return;
+            joint.covered=w.levelTo;
+            const {weaponDomainName:family,weapons1MobName:a,weapons2MobName:b}=g.materials;
+            // Charge each phase to its first user, keeping all beneficiaries for ranking.
+            for(let p=CultivationPlanner.ascensionPhaseOf(from)+1;p<=w.promoteTo;p++) {
+                const roles=joint.roles.filter(j=>goals[j].weapon.promoteTo>=p);
+                const counts=CultivationPlanner.calculateWeaponMaterialCounts(p-1,p,w.starLevel);
+                counts.forEach((n,q)=>add(family+'·'+['绿色','蓝色','紫色','金色'][q],n,'weapon-material',family,roles));
+                for(const [j,name] of [a,b].entries()) {
+                    const cumulative=phase=>CultivationPlanner.calculateWeaponMobNeed(0,phase,w.starLevel,j+1);
+                    add(name,cumulative(p)-cumulative(p-1),'enemy',undefined,roles);
+                }
+            }
+            // Pro rounds star multipliers down. Subtract cumulative costs to keep splits order-independent.
+            const weaponMora=level=>mc.calculateWeaponAscensionMora(w.starLevel,1,level-1)+
+                mc.calculateWeaponLevelUpMora(w.starLevel,1,level-1);
+            add('摩拉',weaponMora(w.levelTo)-weaponMora(from),'mora');
+        });
+        keys(owned,Array.from(total.keys()));
+        const gaps=Array.from(total.values()).map(x=>{
+            const n=owned[x.name]??0;
+            check(Number.isSafeInteger(n)&&n>=0,'库存请填非负整数');
+            let remaining=n, units=0;
+            for(const a of x.allocations) {
+                // Enemy chains use lowest-tier units internally. Round only the cumulative requirement.
+                if(x.category==='enemy') {
+                    const prev=Math.ceil(units/9);
+                    units+=a.need;
+                    a.need=Math.ceil(units/9)-prev;
+                }
+                a.owned=Math.min(remaining,a.need);
+                a.gap=a.need-a.owned;
+                remaining-=a.owned;
+            }
+            if(x.category==='enemy') x.need=Math.ceil(units/9);
+            return {...x,owned:n,gap:Math.max(0,x.need-n)};
+        });
+        // China server reset is 04:00 UTC+8.
+        const day=new Date(now+4*3600000).getUTCDay();
+        const estimateData=estimate(gaps,expGap);
+        for(const x of estimateData.families.values()) {
+            const alias={'诤言':'净言','今昔剧画':'今昔剧话','悠古弦音':'幽谷弦音'};
+            const pos=(x.category==='talent-book'?Constants.bookToPosition:Constants.weaponMaterialToPosition)[alias[x.group]||x.group];
+            if(!pos) { notes.push(x.group+' 缺少秘境资料，需手动核对'); continue; }
+            const domain=Constants.domainNameByCountry[pos.country], row=pos.row+1;
+            const open=day===0||day===row||day===row+3;
+            const line=x.group+' · '+domain+' · 周'+['一/四','二/五','三/六'][row-1]+'/日'+(open?'，今日开放':'');
+            if(!notes.includes(line)) notes.push(line);
+            if(input.mode==='grow'&&open&&domain) {
+                const roles=Array.from(x.roles).sort((a,b)=>a-b);
+                const reasons=[roles[0]===0?'主练':'第 '+(roles[0]+1)+' 顺位','今日开放'];
+                if(roles.length>1) reasons.push('服务 '+roles.length+' 名角色');
+                reasons.push('缺口约 '+x.runs+' 轮');
+                tasks.push({kind:'domain',group:x.group,domain,row,roles,estimatedRuns:x.runs,
+                    estimatedResin:x.runs*x.cost,reasons});
+            }
+        }
+        tasks.sort((a,b)=>a.roles[0]-b.roles[0] || b.roles.length-a.roles.length ||
+            b.estimatedResin-a.estimatedResin || (a.group<b.group?-1:a.group>b.group?1:0));
+        tasks.forEach((task,i)=>task.priority=i+1);
+        if(input.mode==='theater') {
+            const r=windowAt(db.theater,now);
+            notes.push('剧诗备战 · '+schedule(db.theater,now));
+            if(!r && goals.length) {
+                const order=goals.slice().sort((a,b)=>b.levelFrom-a.levelFrom||a.priority-b.priority);
+                notes.push('备战建议：先补齐接近目标的角色，再练低等级角色。'+order.map(g=>g.characterName+'（'+db.chars[g.characterName].element+'）').join(' → '));
+            }
+            if(r) {
+                theaterNotes(input,db,r,notes);
+            } else notes.push('当前无有效名单，无法核对资格。请导入新排期或等待开放。');
+        }
+        if(input.mode==='stygian') {
+            const win=windowAt(db.windows.filter(w=>w.WindowKind==='stygian-disorder-outbreak'),now);
+            notes.push('幽境困难 · '+schedule(db.windows,now));
+            const season=windowAt(db.hard,now);
+            if(win && season && Math.min(Date.parse(win.End),Date.parse(season.End))>now+15*60000)
+                tasks.push({kind:'stygian',boss:1,end:win.End});
+            else notes.push('缺少有效赛季与爆发期交集，或剩余不足 15 分钟，已禁止执行。');
+        }
+        const budget={dailyResin:180,worldLevel:8,round:tasks.length?duration(input.condensed?40:20):null,
+            total:input.mode==='stygian'?null:duration(estimateData.resin),
+            items:estimateData.items,excluded:estimateData.excluded};
+        return {goals,gaps,tasks,notes,budget,mode:input.mode,resin:input.condensed?'condensed':'original'};
+    }
+    // Each comparison starts from the same inventory. The combined growth plan spends it once.
+    function theaterBudget(roster,inventory,period,target,db,defaults,now) {
+        const opening=new Set(period.opening), special=new Set(period.special);
+        const ready=[], candidates=[];
+        for(const [name,from] of Object.entries(roster)) {
+            const ch=db.chars[name];
+            check(ch && number(from,90),'角色池等级无效');
+            if(opening.has(name)||(!special.has(name)&&!period.elements.includes(ch.element))) continue;
+            if(from>=70) { ready.push(name); continue; }
+            const input={mode:'grow',goals:[{name,from,to:70}]};
+            const cfg=convert(input,db,defaults);
+            const rows=plan(input,cfg,db,defaults,now).gaps;
+            input.owned=Object.fromEntries(rows.filter(x=>Object.hasOwnProperty.call(inventory,x.name))
+                .map(x=>[x.name,inventory[x.name]]));
+            const result=plan(input,cfg,db,defaults,now);
+            candidates.push({name,from,resin:result.budget.total.resin,missing:result.budget.excluded});
+        }
+        candidates.sort((a,b)=>a.resin-b.resin||b.from-a.from||db.chars[a.name].id-db.chars[b.name].id);
+        const count=opening.size+ready.length, tiers=[10,14,18,22];
+        check(target===0||tiers.includes(target),'剧诗难度无效');
+        target=target||tiers.find(t=>t>count)||22;
+        const gap=Math.max(0,target-count);
+        return {ready,candidates,count,target,gap,shortage:Math.max(0,gap-candidates.length)};
+    }
+    return {parse,convert,plan,check,same,schedule,theaterBudget};
+})();
+

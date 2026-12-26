@@ -1,0 +1,892 @@
+"""Loopback desktop UI. Only service.single may dispatch a task."""
+import argparse
+from datetime import datetime, timezone
+from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import tempfile
+import threading
+import time
+import webbrowser
+from urllib.parse import quote
+
+import ai_planner
+import good
+import good_import
+import installer
+import mhy_sync
+import onboarding
+import offline
+import fetch_icons
+import service
+from build import ROOT, load
+
+RELEASE_URL = 'https://github.com/Ibenlau/BetterGI-MCP/releases/latest'
+AI_PRESETS = {
+    'deepseek': ['https://api.deepseek.com/v1', 'deepseek-flash', 'deepseek-chat', 'deepseek-reasoner'],
+    'qwen': ['https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen-flash', 'qwen-plus', 'qwen-turbo'],
+    'glm': ['https://open.bigmodel.cn/api/paas/v4', 'glm-5.3-flash', 'glm-5.3', 'glm-5.2', 'glm-4.7'],
+    'kimi': ['https://api.moonshot.cn/v1', 'kimi-k2.5', 'kimi-k2.6', 'kimi-k3'],
+    'silicon': ['https://api.siliconflow.cn/v1', 'Qwen/Qwen2.5-72B-Instruct',
+                'deepseek-ai/DeepSeek-V3', 'deepseek-ai/DeepSeek-R1'],
+    'ark': ['https://ark.cn-beijing.volces.com/api/v3', 'doubao-seed-1.6-flash',
+            'doubao-seed-2.1-turbo', 'doubao-seed-2.1-pro'],
+}
+
+FILES = {'/': ('index.html', 'text/html'), '/desk.css': ('desk.css', 'text/css'),
+         '/desk.js': ('desk.js', 'text/javascript')}
+EXAMPLE = '雷神从70级升到90级，天赋166到199，武器渔获90级'
+
+
+# Compare canonical URL strings. Never join a request path to disk.
+REGIONS = ('蒙德', '璃月', '稻妻', '须弥', '枫丹', '纳塔', '挪德卡莱')
+BOSSES = {
+    '奇械发条备件·歌裴莉娅': '「冰风组曲」歌裴莉娅',
+    '奇械发条备件·科培琉司': '「冰风组曲」科培琉司',
+    '永续机芯': '兆载永劫龙兽',
+    '原海麟角': '千年珍珠骏麟',
+    '导光四面体': '半永恒统辖矩阵',
+    '未熟之玉': '古岩龙蜥',
+    '堕天的落羽': '守望者·堕天',
+    '「图比昂装置」': '实验性场力发生装置',
+    '极寒之核': '急冻树',
+    '恒常机关之心': '恒常机关阵列',
+    '藏雷野实': '掣电树',
+    '玄岩之塔': '无相之岩',
+    '排异之露': '无相之水',
+    '阴燃之珠': '无相之火',
+    '灭诤草蔓': '无相之草',
+    '雷光棱镜': '无相之雷',
+    '飓风之种': '无相之风',
+    '未能达成超越之水': '水形幻人',
+    '龙嗣伪鳍': '深海龙蜥之群',
+    '常暗圆环': '深罪浸礼者',
+    '深邃纠缠的凝视': '深邃摹结株',
+    '魇翼枯骸': '深黯魇语之主',
+    '谜土的护符': '灵觉隐修的迷者',
+    '龙像的无智核': '熔岩辉龙像',
+    '常燃火种': '爆炎树',
+    '秘刻金纹的源核': '秘源机兵·构型械',
+    '秘源积气喉': '秘源机兵·统御械',
+    '净水之心': '纯水精灵',
+    '蕈王钩喙': '翠翎恐簟',
+    '棱光的断尾': '蕴光月守宫',
+    '承光的鳞羽': '蕴光月幻蝶',
+    '过熟的火榴果': '贪食匿叶龙山王',
+    '循环式军用月矩核心': '超重型陆巡舰·机动战垒',
+    '符纹之齿': '遗迹巨蛇',
+    '精密型月矩力冲鸭模具': '重拳出击鸭',
+    '受祝所缚之印': '金焰绒翼龙暴君',
+    '帝皇的决断': '铁甲熔火帝皇',
+    '凝云鳞甲': '隐山猊兽',
+    '雷霆数珠': '雷音权现',
+    '漫光的辉角': '霜夜巡天灵主',
+    '苍砾蕊羽': '风蚀沙虫',
+    '金色旋律的断章': '魔像督军',
+    '兽境王器': '黄金王兽',
+}
+ICONS = {
+    'resin_inventory/original_resin.png', 'resin_inventory/condensed_resin.png',
+    'bookDomain.png', 'weaponDomain.png', 'boss/wolf.png',
+    *(region + kind + '.png' for region in REGIONS for kind in ('天赋', '武器')),
+    *('boss/' + boss + '.png' for boss in BOSSES.values()),
+}
+ASSETS = {'/asset/' + quote(name): service.PRO/'assets'/name for name in ICONS}
+
+
+def icon_paths():
+    # Build the public allowlist from pinned catalogue IDs, never from directory listings.
+    index = fetch_icons.index()
+    paths = {}
+    for group in index.values():
+        for item in group.values():
+            name = item['file']
+            path = ROOT/'ui/icons'/name
+            if fetch_icons.NAME.fullmatch(name) and path.is_file():
+                paths['/icon/'+name] = path
+            else:
+                item['file'] = ''
+    return index, paths
+
+
+PUBLIC_INDEX, PUBLIC_ICONS = icon_paths()
+def require(condition, message='请求格式无效，请重新预览。'):
+    if not condition:
+        raise ValueError(message)
+
+
+def schedule_status():
+    db = load(service.PRO/'catalog.json')
+    local = offline.overrides()
+    now = datetime.now(timezone.utc)
+    result = []
+    for key, label in offline.LABELS.items():
+        rows = local.get(key, db[key])
+        active = next((r for r in rows if offline.timestamp(r['Begin']) <= now < offline.timestamp(r['End'])), None)
+        upcoming = min((r for r in rows if offline.timestamp(r['Begin']) > now),
+                       key=lambda r: offline.timestamp(r['Begin']), default=None)
+        row = active or upcoming or max(rows, key=lambda r: offline.timestamp(r['End']), default=None)
+        state = service.period(rows, now).split('，')[0].split('（')[0] if rows else '无效，已停用'
+        result.append(dict(item=label, state=state, source='本地导入' if key in local else '内置',
+                           begin=row['Begin'] if row else '', end=row['End'] if row else ''))
+        if key == 'theater' and row:
+            names = {v['id']: n for n,v in db['chars'].items()}
+            result[-1].update(opening=[names[i] for i in row['InitialAvatars'] if i in names],
+                              special=[names[i] for i in row['SpecialAvatars'] if i in names],
+                              elements=[offline.ELEMENTS[i] for i in row['Elements']])
+    return result
+
+
+def public_schedule():
+    """Current and next periods, without imported free text, paths or IDs."""
+    db = load(service.PRO/'catalog.json')
+    local = offline.overrides()
+    names = {v['id']: n for n,v in db['chars'].items()}
+    now = datetime.now(timezone.utc)
+    result = []
+    for key, label in offline.LABELS.items():
+        rows = sorted(local.get(key, db[key]), key=lambda r: offline.timestamp(r['Begin']))
+        for row in rows:
+            if offline.timestamp(row['End']) <= now:
+                continue
+            upcoming = offline.timestamp(row['Begin']) > now
+            item = dict(item=label, state='下期' if upcoming else '本期',
+                        begin=row['Begin'], end=row['End'])
+            if key == 'theater':
+                item.update(elements=[offline.ELEMENTS[i] for i in row['Elements']],
+                            opening=[names[i] for i in row['InitialAvatars'] if i in names],
+                            special=[names[i] for i in row['SpecialAvatars'] if i in names])
+            result.append(item)
+            if upcoming:
+                break
+    return result
+
+
+def health():
+    try:
+        result = service.health()
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        code=getattr(exc,'code','HEALTH_FAILED')
+        tip=service.ERRORS.get(code,'请稍后刷新体检，仍可离线规划。')
+        return dict(reason='环境体检未完成',code=code,checks=[dict(item='本机环境', state='block',
+                    value='未能读取',tip=tip,code=code)])
+    checks = result['checks']
+    reasons = [r['item'] for r in checks if r['state'] == 'block']
+    reason = ''
+    if result['blocks']:
+        reason = ('未连接 BetterGI-MCP' if 'BetterGI-MCP' in reasons else
+                  reasons[0]+'未通过' if reasons else '环境体检未通过')
+    return dict(checks=checks, reason=reason, setup=result.get('setup'),
+                code=next((r['code'] for r in checks if r.get('code') and r['state']=='block'),None))
+
+
+def task_label(task):
+    return task['domain']+' · '+task['group'] if task['kind'] == 'domain' else '幽境困难 · 首领 1'
+
+
+def advance_goals(goals, chars):
+    """Advance only matching goals, preserving manual progress and target limits."""
+    result = []
+    for old in goals:
+        char = chars.get(old['name'])
+        if not char:
+            result.append(old)
+            continue
+        goal = dict(old)
+        goal['from'] = max(old['from'], min(old['to'], char['level']))
+        if 'talents' in old:
+            goal['currentTalents'] = [max(a, min(b, c)) for a, b, c in zip(
+                old.get('currentTalents', [1, 1, 1]), old['talents'], char['talents'])]
+        weapon, equipped = old.get('weapon'), char.get('weapon')
+        if weapon and equipped and weapon['name'] == equipped['name']:
+            goal['weapon'] = {**weapon, 'from': max(weapon['from'], min(weapon['to'], equipped['level']))}
+        result.append(goal)
+    return result
+
+
+class Desk:
+    def __init__(self, smoke=False, state_dir=None):
+        self.smoke = smoke
+        require(not smoke or state_dir is not None)
+        self.workspace = offline.Workspace(state_dir if state_dir is not None else offline.local_dir('state'))
+        self.ai = ai_planner.Planner(self.workspace.path.parent)
+        self.workspace_revision = 0
+        self.account = mhy_sync.Account(self.workspace.path.parent)
+        self.next_refresh = 0
+        self.refresh_lock = threading.Lock()
+        self.refresh_result = None
+        self.step_worker = None
+        self.step_result = None
+        self.account_epoch = 0
+        self.undo_sync = None
+        self.installer = installer.Installer(remember=lambda path: ai_planner._write(
+            self.workspace.path.parent/'mcp-install.json', json.dumps(dict(path=str(path))).encode()))
+        self.resources = onboarding.Resources()
+        self.launch_sid = None
+        self.template = None
+        self.reset()
+
+    def reset(self):
+        self.data = self.ticket = self.approval = None
+        self.reason = '请先体检并预览'
+
+    def preview(self, body):
+        self.reset()
+        require(body.keys() == {'text', 'owned', 'roster', 'condensed', 'inspect'})
+        require(type(body['inspect']) is bool and type(body['condensed']) is bool)
+        require(isinstance(body['text'], str) and 0 < len(body['text'].strip()) <= 2048, '请填写养成目标。')
+        for key in ('owned', 'roster'):
+            values = body[key]
+            require(isinstance(values, dict) and len(values) <= 500 and
+                    all(len(k) <= 100 and type(v) is int and 0 <= v <= 2**53-1 for k, v in values.items()),
+                    '请核对材料数量或角色等级。')
+        require(body['inspect'] or not body['condensed'], '改用浓缩树脂后请体检并预览。')
+        self.workspace.validate({**self.workspace.data, 'roster': body['roster']})
+        data = service.engine(breakdown=True, text=body['text'], owned=body['owned'], roster=body['roster'],
+                              inventory=self.workspace.data['owned'], condensed=body['condensed'])
+        parsed = data['input']
+        if parsed['mode'] == 'grow':
+            self.workspace.update(goals=parsed['goals'], roster=body['roster'],
+                                  owned={**self.workspace.data['owned'], **body['owned']})
+        elif parsed['mode'] == 'theater':
+            self.workspace.update(roster={**body['roster'], **{g['name']:g['from'] for g in parsed['goals'] if 'from' in g}})
+        return self.present(data, body['inspect'])
+
+    def present(self, data, inspect=False):
+        plan = data['report']['plan']
+        env = health() if inspect and not self.smoke else None
+        if plan['mode'] == 'theater':
+            self.reason = '剧诗仅供规划'
+        elif not plan['tasks']:
+            self.reason = '赛季或爆发期不满足条件' if plan['mode'] == 'stygian' else '今天没有可执行的秘境任务'
+        elif env:
+            self.reason = env['reason']
+        self.data = data
+        self.ticket = secrets.token_urlsafe()
+        return dict(plan=plan, breakdown=data.get('breakdown', []), ticket=self.ticket, reason=self.reason, env=env,
+                    tasks=[task_label(t) for t in plan['tasks']], schedules=schedule_status())
+
+    def parse_nl(self, text, replies=None):
+        self.reset()
+        intent = self.ai.parse_nl(text, self.workspace, public_schedule(), replies)
+        mode, goals = intent['mode'], intent['goals']
+        if intent['questions']:
+            return dict(summary=intent['summary'], questions=intent['questions'])
+        request = dict(mode=mode, goals=goals, condensed=False)
+        if mode == 'theater':
+            request['roster'] = self.workspace.data['roster']
+        try:
+            data = service.engine(input=request, inventory=self.workspace.data['owned'], breakdown=True)
+        except service.Failure as exc:
+            if exc.code == 'INVALID_PLAN':
+                raise ai_planner.PlannerError('PLAN', '规划校验未通过。'+str(exc)[:120]) from None
+            raise
+        if mode == 'grow':
+            self.workspace.update(goals=goals)
+        return dict(self.present(data), summary=intent['summary'], questions=[])
+
+    def after_step(self):
+        # A verified step has returned control. Coalesce overlapping checks and
+        # keep network latency out of the execution / emergency-stop path.
+        if self.step_worker and self.step_worker.is_alive():
+            return
+
+        def check():
+            try:
+                result = self.progress()
+                if result['status'] == 'busy':
+                    return
+                if result['status'] == 'cooldown' and self.step_result:
+                    result.update({k:v for k,v in self.step_result.items() if k in ('status', 'refresh')})
+                self.step_result = result
+            except Exception:
+                self.step_result = dict(status='failed')
+
+        self.step_worker = threading.Thread(target=check, daemon=True)
+        try:
+            self.step_worker.start()
+        except RuntimeError:
+            self.step_worker = None
+
+    def poll_progress(self, manual):
+        if self.step_worker and self.step_worker.is_alive():
+            return dict(status='busy')
+        result, self.step_result = self.step_result, None
+        if result and not manual:
+            # Long runs can outlast a normal application ticket. Start its
+            # lifetime when the UI actually receives it after the last step.
+            pending = self.refresh_result
+            if (pending and result.get('refresh') == pending[0] and pending[1] == self.account_epoch):
+                self.refresh_result = (*pending[:2], time.monotonic() + 60, pending[3])
+            return result
+        return self.progress(manual)
+
+    def progress(self, manual=False):
+        # No game interaction. Fetch outside the operation lock, then use a
+        # one-use ticket so a later import, logout or edit always wins.
+        require(not self.smoke)
+        if not self.refresh_lock.acquire(False):
+            return dict(status='busy')
+        try:
+            found = good.latest()
+            data = self.workspace.data
+            stamp = found[0] // 1_000_000 if found else 0
+            result = dict(status='local', lastSync=data['lastSync'],
+                          available=stamp > data['goodStamp'], stamp=stamp)
+            epoch = self.account_epoch
+            if not self.account.status()['hasCookie']:
+                return result
+            now = time.monotonic()
+            if not manual and (now < self.next_refresh or (self.undo_sync and now <= self.undo_sync[1])):
+                return dict(result, status='cooldown')
+            self.next_refresh = now + 600
+            try:
+                chars = self.account.refresh(self.workspace)
+                if not chars or epoch != self.account_epoch:
+                    return dict(result, status='failed')
+                token = secrets.token_urlsafe()
+                self.refresh_result = (token, epoch, time.monotonic() + 60, chars)
+                return dict(result, status='ready', refresh=token)
+            except Exception:
+                return dict(result, status='failed')
+        finally:
+            self.refresh_lock.release()
+
+    def account_state(self):
+        return dict(lastSync=self.workspace.data['lastSync'], accountChars=self.workspace.data['accountChars'], owned=self.workspace.data['owned'],
+                    roster=self.workspace.data['roster'], revision=self.workspace_revision, mhy=self.account.status())
+
+    def apply_sync(self, chars, items, good_stamp=None, *, silent=False):
+        old = self.workspace.data
+        roster = {n:v for n,v in old['roster'].items() if n not in old['accountChars']}
+        if chars:
+            roster.update({n:c['level'] for n,c in chars.items()})
+        else:
+            roster = old['roster']
+        goals = advance_goals(old['goals'], chars)
+        if silent and chars == old['accountChars'] and goals == old['goals'] and roster == old['roster']:
+            self.workspace.update(lastSync=int(time.time() * 1000))
+            return dict(lastSync=self.workspace.data['lastSync'], unchanged=True)
+        self.workspace.update(accountChars=chars or old['accountChars'], roster=roster,
+                              owned={**old['owned'], **items}, goals=goals,
+                              goodStamp=old['goodStamp'] if good_stamp is None else good_stamp,
+                              lastSync=int(time.time() * 1000))
+        self.account_epoch += 1
+        self.reset()
+        self.workspace_revision += 1
+        if silent:
+            self.undo_sync = None
+            return dict(self.account_state(), goalsChanged=goals != old['goals'])
+        token = secrets.token_urlsafe()
+        self.undo_sync = (token, time.monotonic()+5, old, self.workspace.data)
+        return dict(self.account_state(), undo=token, goalsChanged=goals != old['goals'], characterCount=len(chars), materialCount=len(items))
+
+    def revert_sync(self, token):
+        require(self.undo_sync and self.undo_sync[0]==token and time.monotonic()<=self.undo_sync[1],
+                '已超过撤回时间。')
+        _, _, before, after = self.undo_sync
+        fields = dict(accountChars=before['accountChars'], lastSync=before['lastSync'], goodStamp=before['goodStamp'])
+        if self.workspace.data['goals'] == after['goals']:
+            fields['goals'] = before['goals']
+        for key in ('owned','roster'):
+            values = self.workspace.data[key].copy()
+            for name in before[key].keys() | after[key].keys():
+                if values.get(name) != after[key].get(name):
+                    continue  # Keep subsequent manual edits.
+                if name in before[key]:
+                    values[name] = before[key][name]
+                else:
+                    values.pop(name, None)
+            fields[key] = values
+        changed = fields.get('goals', after['goals']) != after['goals']
+        self.workspace.update(**fields)
+        self.account_epoch += 1
+        self.undo_sync = None
+        self.reset()
+        self.workspace_revision += 1
+        return dict(self.account_state(), goalsChanged=changed)
+
+    def setup_health(self):
+        env = health()
+        saved = self.workspace.data
+        target = (env.get('setup') or {}).get('target')
+        if saved['goals'] and target:
+            plan = service.engine(input=dict(mode='grow',goals=saved['goals']),inventory=saved['owned'])['report']['plan']
+            wanted = onboarding.needs(plan)
+            _,missing = onboarding.select_routes(Path(target),plan)
+            for row in env['checks']:
+                kind = {'地方特产路线':'specialty','敌人与魔物路线':'enemy'}.get(row['item'])
+                if kind and kind in wanted.values():
+                    need = [name for name in missing if wanted[name]==kind]
+                    row.update(state='warn' if need else 'ok',value='待补齐' if need else '已覆盖',
+                               tip='还缺 '+'、'.join(need) if need else '')
+        return env
+
+    def action(self, name, body):
+        if name == 'preview':
+            return self.preview(body)
+        if name == 'info' and not body:
+            chars = load(service.PRO/'catalog.json')['chars']
+            weapons = {1:'单手剑', 10:'法器', 11:'双手剑', 12:'弓', 13:'长柄武器'}
+            profiles = {k:dict(element=v['element'], weapon=weapons.get(v['weapon'], '')) for k,v in chars.items()}
+            return dict(names=list(chars), profiles=profiles, bosses=BOSSES, theme=self.workspace.data['theme'],
+                        ai=self.ai.config(), presets=AI_PRESETS, releaseUrl=RELEASE_URL,
+                        installPath=str(installer.default_path()), install=self.installer.status(),
+                        dotnetUrl=installer.DOTNET, mhy=self.account.status(),
+                        workspace=self.workspace.data, workspaceRevision=self.workspace_revision,
+                        recovered=self.workspace.recovered, errorHints=service.ERRORS,
+                        schedules=schedule_status(), example=EXAMPLE)
+        if name == 'template' and not body:
+            self.template = offline.group_template()
+            return self.template
+        require(not self.smoke, '自检模式禁止写入与执行。')
+        if name == 'theater_budget':
+            require(body.keys()=={'roster','target'} and type(body['target']) is int
+                    and body['target'] in (0,10,14,18,22))
+            self.workspace.validate({**self.workspace.data,'roster':body['roster']})
+            period = schedule_status()[0]
+            require(period.get('opening'), '暂无参考名单，请先导入剧诗排期。')
+            result = service.engine(op='theaterBudget',roster=body['roster'],target=body['target'],
+                                    inventory=self.workspace.data['owned'],period=period)
+            result.pop('schedules',None)
+            return dict(result,period=period)
+        if name == 'install_start':
+            require(body.keys() == {'path','confirmed'} and body['confirmed'] is True
+                    and type(body['path']) is str and len(body['path']) <= 240)
+            self.reset()
+            return self.installer.start(body['path'])
+        if name == 'install_status' and not body:
+            return self.installer.status()
+        if name == 'install_cancel' and not body:
+            return self.installer.cancel()
+        if name == 'progress_apply':
+            pending = self.refresh_result
+            require(body.keys() == {'refresh', 'revision'} and pending and body['refresh'] == pending[0]
+                    and type(body['revision']) is int and body['revision'] == self.workspace_revision
+                    and pending[1] == self.account_epoch and time.monotonic() < pending[2])
+            self.refresh_result = None
+            return self.apply_sync(pending[3], {}, silent=True)
+        if name == 'mhy_sync':
+            require(body.keys() == {'cookie'} and type(body['cookie']) is str)
+            self.next_refresh = time.monotonic() + 600
+            return self.apply_sync(self.account.sync(body['cookie'], self.workspace), {})
+        if name == 'mhy_clear' and not body:
+            self.account_epoch += 1
+            return self.account.clear()
+        if name == 'sync_undo' and body.keys() == {'token'}:
+            return self.revert_sync(body['token'])
+        if name == 'mcp_focus' and not body:
+            return service.focus_bettergi()
+        if name == 'route_fill':
+            require(body.keys()=={'category'} and body['category'] in ('specialty','enemy'))
+            saved = self.workspace.data
+            require(saved['goals'], '请先在养成页预览目标。')
+            data = service.engine(input=dict(mode='grow',goals=saved['goals'],condensed=False),
+                                  inventory=saved['owned'])
+            self.reset()
+            return onboarding.fill(service.windows(),data['report']['plan'],body['category'])
+        if name == 'mcp_launch' and not body:
+            self.reset()
+            info = service.windows()
+            setup = onboarding.options(info)
+            if setup['installed'] and setup['running'] and info.get('runningPath'):
+                if not setup['runningTarget']:
+                    return dict(conflict=True, message='请先从系统托盘退出当前的 BetterGI，再启动增强版。')
+                result = dict(message='增强版已在运行，正在等待连接…')
+            else:
+                result = onboarding.launch(info)
+            self.launch_sid = info.get('sid')
+            return result
+        if name == 'mcp_status' and not body:
+            return dict(available=service.pipe_available(self.launch_sid))
+        if name == 'mcp_frame' and not body:
+            return service.read_frame()
+        if name == 'resource_preview' and not body:
+            return self.resources.preview(service.windows())
+        if name == 'resource_import':
+            self.reset()
+            return self.resources.copy(service.windows(), body)
+        if name in ('good', 'good_latest'):
+            if name == 'good_latest':
+                require(body.keys() == {'scope'})
+                found = good.latest()
+                require(found, '下载、桌面和文档中未找到 GOOD 文件，请手动选择。')
+                stamp, raw = found[0] // 1_000_000, found[1]
+            else:
+                require(body.keys() in ({'content'}, {'content','scope'}, {'content','scope','modified'})
+                        and type(body['content']) is str)
+                stamp = body.get('modified', int(time.time() * 1000))
+                require(type(stamp) is int and 0 <= stamp <= 2**53-1)
+                raw = body['content'].encode('utf-8')
+            parsed = good_import.parse(raw, self.workspace)
+            if 'scope' not in body:
+                return parsed
+            scope = body['scope']
+            items = parsed['items']
+            if scope != 'account':
+                require(type(scope) is list and len(scope) <= 500 and all(type(n) is str for n in scope))
+                items = {n:items[n] for n in scope if n in items}
+                require(items or parsed['accountChars'], '背包中没有当前计划所需的材料。')
+            return dict(self.apply_sync(parsed['accountChars'], items, stamp), skipped=parsed['skipped'])
+        if name == 'schedule_refresh' and body.keys() == {'url'}:
+            message = offline.refresh_schedule(body['url'])
+            self.reset()
+            return dict(message=message, schedules=schedule_status())
+        if name == 'ai_config' and not body:
+            return self.ai.config()
+        if name == 'ai_save':
+            return self.ai.save(body)
+        if name == 'ai_clear' and not body:
+            return self.ai.clear()
+        if name == 'ai_test':
+            return self.ai.test(body)
+        if (name == 'ai_models' and body.get('provider') == 'openai' and
+                body.keys() <= {'provider', 'baseUrl', 'apiKey'}):
+            return self.ai.online_models(body)
+        if name == 'ai_models' and body.keys() <= {'baseUrl'}:
+            return self.ai.models(body.get('baseUrl'))
+        if name == 'parse_nl' and body.keys() in ({'text'}, {'text', 'replies'}):
+            return self.parse_nl(body['text'], body.get('replies'))
+        if name == 'theme':
+            require(body.keys() == {'value'})
+            self.workspace.update(theme=body['value'])
+            return {}
+        if name == 'workspace':
+            revision = body.get('revision')
+            if 'revision' in body:
+                require(body.keys() == {'owned','roster','revision'} and
+                        type(revision) is int and 0 < revision <= 2**53-1)
+                body = dict(owned=body['owned'], roster=body['roster'])
+                if revision <= self.workspace_revision:
+                    return {}
+            if body.keys() == {'onboardingDone'}:
+                require(type(body['onboardingDone']) is bool)
+                self.workspace.update(**body)
+                return {}
+            require(body and body.keys() <= {'owned','roster'})
+            self.reset()
+            self.workspace.update(**body)
+            if revision is not None:
+                self.workspace_revision = revision
+            return {}
+        if name == 'clear' and not body:
+            self.reset()
+            self.workspace.update(goals=[])
+            return {}
+        if name in ('restore','reorder'):
+            self.reset()
+            saved = self.workspace.data
+            goals = saved['goals']
+            require(goals, '暂无可恢复的养成目标。')
+            if name == 'reorder':
+                order = body.get('order')
+                by_name = {g['name']:g for g in goals}
+                require(body.keys() == {'order'} and type(order) is list and len(order) == len(goals)
+                        and all(type(k) is str for k in order) and set(order) == by_name.keys(),
+                        '请按新顺序提供全部角色，每人仅一次。')
+                goals = [by_name[k] for k in order]
+            else:
+                require(not body)
+            data = service.engine(input=dict(mode='grow', goals=goals, condensed=False),
+                                  inventory=saved['owned'], breakdown=True)
+            if name == 'reorder':
+                self.workspace.update(goals=goals)
+            return self.present(data)
+        if name == 'health' and not body:
+            self.reset()
+            env = self.setup_health()
+            return dict(env=env, schedules=schedule_status())
+        if name == 'export' and not body:
+            require(self.template is not None, '请先预览配置组。')
+            return dict(path=str(offline.export_group(self.template)))
+        if name == 'import':
+            require(body.keys() == {'content'} and isinstance(body['content'], str))
+            raw = body['content'].encode('utf-8')
+            require(len(raw) <= offline.MAX_BYTES, '文件不能超过 512 KiB。')
+            self.reset()
+            # Never accept filesystem paths from the browser. Reuse the original file validator.
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder)/'schedule.json'
+                path.write_bytes(raw)
+                message = offline.import_schedule(path)
+            return dict(message=message, schedules=schedule_status())
+        if not self.data or body.get('ticket') != self.ticket:
+            raise service.Failure('STALE_PREVIEW', '预览已失效，请重新体检并预览。')
+        if name == 'save' and body.keys() == {'ticket'}:
+            offline.local_dir('reports')
+            service.save_plan(self.data)
+            return dict(path=str(ROOT/'reports'))
+        require(not self.reason, self.reason)
+        plan = self.data['report']['plan']
+        require(plan['mode'] in ('grow', 'stygian'))
+        if name == 'prepare':
+            self.approval = None
+            index = body.get('index')
+            legacy = body.keys()=={'ticket','index'}
+            require(legacy or body.keys()=={'ticket','index','rounds','collect'})
+            require(type(index) is int and 0 <= index < len(plan['tasks']))
+            task = plan['tasks'][index]
+            rounds, collect = body.get('rounds',1),body.get('collect',False)
+            require(type(rounds) is int and rounds in (1,2,4,6) and type(collect) is bool)
+            require(plan['resin']=='original' or rounds==1)
+            require(task['kind']=='domain' or (rounds==1 and not collect))
+            routes, missing = [], []
+            if collect:
+                info = service.windows()
+                target,_ = onboarding.installations(info)
+                require(target and info.get('runningPath') and Path(info['runningPath'])==target/'BetterGI.exe',
+                        '请先切到当前的增强版安装目录。')
+                routes, missing = onboarding.select_routes(target,plan)
+                require(routes, '请在准备页自动备齐路线。缺少 '+'、'.join(missing))
+            token = secrets.token_urlsafe()
+            steps = [task_label(task)]*rounds + [r['material']+' · '+Path(r['file']).name+' · 0 体力' for r in routes]
+            review = dict(rounds=rounds,collect=collect,steps=steps,missing=missing,
+                          limit=rounds*20 if plan['resin']=='original' else 1)
+            self.approval = (token,index,time.monotonic()+60,review,routes,legacy)
+            return dict(approval=token,task=task_label(task),resin=plan['resin'],**review)
+        if name != 'execute' or not self.approval:
+            raise service.Failure('APPROVAL_INVALID')
+        approval, self.approval = self.approval, None
+        if len(approval)!=6 or time.monotonic()>=approval[2]:
+            raise service.Failure('APPROVAL_INVALID')
+        token,index,_,review,routes,legacy = approval
+        expected = dict(ticket=self.ticket,approval=token,confirmed=True,resin=plan['resin'])
+        if not legacy:
+            expected.update(review)
+        if (body!=expected or any(type(body[k]) is not type(val) for k,val in expected.items())):
+            raise service.Failure('APPROVAL_INVALID')
+        data = self.data
+        self.reset()
+        offline.local_dir('reports')
+        return service.run_steps(data,index,review['rounds'],routes,on_step=self.after_step)
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = False  # Let an in-flight single() finish its report and cleanup.
+    allow_reuse_address = False
+    timeout = 0.5
+
+    def __init__(self, smoke=False):
+        super().__init__(('127.0.0.1', 0), Handler)
+        self.origin = f'http://127.0.0.1:{self.server_port}'
+        self.start_token = secrets.token_urlsafe()
+        self.session = None
+        self.stop = False
+        self.deadline = time.monotonic()+120
+        self.guard = threading.Lock()
+        self.operation = threading.Lock()
+        self.observer = threading.Lock()
+        self.sandbox = tempfile.TemporaryDirectory() if smoke else None
+        self.desk = Desk(smoke, Path(self.sandbox.name).resolve()/'state' if smoke else None)
+
+    def server_close(self):
+        self.desk.installer.cancel()
+        if self.desk.installer.thread:
+            self.desk.installer.thread.join()
+        super().server_close()
+        if getattr(self, 'sandbox', None):
+            self.sandbox.cleanup()
+
+    def run(self):
+        while not self.stop and (self.operation.locked() or time.monotonic() < self.deadline):
+            self.handle_request()
+
+    def handle_error(self, request, client_address):
+        # Never log URLs, session headers, local paths or request bodies.
+        pass
+
+
+class Handler(BaseHTTPRequestHandler):
+    timeout = 5
+
+    def log_message(self, *args):
+        pass
+
+    def send_data(self, status, content, mime='application/json'):
+        if not isinstance(content, bytes):
+            content = json.dumps(content, ensure_ascii=False).encode('utf-8')
+        self.send_response(status)
+        self.send_header('Content-Type', mime if mime == 'image/png' else mime+'; charset=utf-8')
+        self.send_header('Content-Length', str(len(content)))
+        self.send_header('Cache-Control', 'no-store')
+        # Keep the launch query out of Referer, while allowing a non-null Origin on POST.
+        self.send_header('Referrer-Policy', 'strict-origin')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('Cross-Origin-Resource-Policy', 'same-origin')
+        self.send_header('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; "
+                         "connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+        self.end_headers()
+        self.wfile.write(content)
+
+    def local(self):
+        return (self.headers.get_all('Host') == [self.server.origin[7:]] and
+                self.headers.get('Sec-Fetch-Site', 'none') in ('same-origin', 'none'))
+
+    def do_GET(self):
+        path = self.path.partition('?')[0]
+        if not self.local():
+            return self.send_data(404, {})
+        if path == '/icon/manifest.json':
+            return self.send_data(200, PUBLIC_INDEX)
+        if path in ASSETS or path in PUBLIC_ICONS:
+            icon = ASSETS.get(path) or PUBLIC_ICONS[path]
+            try:
+                if icon.resolve(strict=True) != icon or not icon.is_file() or icon.stat().st_nlink != 1:
+                    return self.send_data(404, {})
+                data = icon.read_bytes()
+            except (OSError, RuntimeError):
+                return self.send_data(404, {})
+            if not data.startswith(b'\x89PNG\r\n\x1a\n'):
+                return self.send_data(404, {})
+            return self.send_data(200, data, 'image/png')
+        if path not in FILES:
+            return self.send_data(404, {})
+        filename, mime = FILES[path]
+        self.send_data(200, (ROOT/'ui'/filename).read_bytes(), mime)
+
+    def do_POST(self):
+        srv = self.server
+        if (not self.local() or self.headers.get_all('Origin') != [srv.origin] or
+                not self.path.startswith('/api/') or self.headers.get_content_type() != 'application/json'
+                or 'Transfer-Encoding' in self.headers or len(self.headers.get_all('Content-Length', [])) != 1):
+            return self.send_data(403, {})
+        name = self.path[5:]
+        with srv.guard:
+            key = srv.start_token if name == 'start' else srv.session
+            if not key or self.headers.get_all('X-Desk-Key') != [key] or srv.stop:
+                return self.send_data(403, {})
+            if name == 'start':
+                srv.start_token = None
+                srv.session = secrets.token_urlsafe()
+            srv.deadline = time.monotonic() + (10 if name == 'leave' else 180)
+        try:
+            length = int(self.headers['Content-Length'])
+            limit = {'import':2*offline.MAX_BYTES+128, 'good':2*good.MAX_BYTES+128}.get(name, 65536)
+            if limit < length <= limit+65536:
+                # Drain bounded excess so Windows can deliver the error before closing the socket.
+                self.rfile.read(length)
+            require(0 < length <= limit)
+            raw = self.rfile.read(length)
+            require(len(raw) == length)
+            body = json.loads(raw.decode('utf-8'), object_pairs_hook=offline.unique_keys)
+            require(isinstance(body, dict))
+            if name in ('start', 'ping', 'leave') and not body:
+                return self.send_data(200, dict(session=srv.session) if name == 'start' else {})
+            if name == 'progress' and not srv.desk.smoke:
+                require(body.keys() == {'manual'} and type(body['manual']) is bool)
+                if srv.operation.locked():
+                    return self.send_data(200, dict(status='busy'))
+                return self.send_data(200, srv.desk.poll_progress(body['manual']))
+            if name=='observe' and not body and not srv.desk.smoke:
+                # Read-only sampling must not invalidate a plan or block a click.
+                if not srv.observer.acquire(False):
+                    return self.send_data(409,dict(code='BUSY'))
+                try:
+                    return self.send_data(200,dict(env=srv.desk.setup_health()))
+                finally:
+                    srv.observer.release()
+            # A keepalive draft can race the previous save or recalculation on close.
+            # Queue it under the same operation lock. Execution still fails fast when busy.
+            if not srv.operation.acquire(timeout=10 if name in ('workspace','info') else 0):
+                return self.send_data(409, dict(code='BUSY',error='上次操作尚未结束，请稍候。'))
+            try:
+                require(not srv.stop)
+                if name == 'exit' and not body:
+                    srv.stop = True
+                    result = {}
+                else:
+                    result = srv.desk.action(name, body)
+            finally:
+                srv.operation.release()
+            self.send_data(200, result)
+        except (UnicodeError, RecursionError, json.JSONDecodeError):
+            self.send_data(400, dict(code='INVALID_JSON',error='请检查 JSON 格式和 UTF-8 编码。'))
+        except ai_planner.PlannerError as exc:
+            self.send_data(400, dict(code=exc.code,error=str(exc),fallback=name=='parse_nl'))
+        except service.Failure as exc:
+            self.send_data(400, dict(code=exc.code,requestId=exc.request_id,error=str(exc)[:500]))
+        except ValueError as exc:
+            self.send_data(400, dict(code='INVALID_REQUEST',error=str(exc)[:500]))
+        except OSError:
+            self.send_data(500, dict(code='IO_FAILURE',error=service.ERRORS['IO_FAILURE']))
+        except Exception:
+            self.send_data(500, dict(code='OPERATION_FAILED',error=service.ERRORS['OPERATION_FAILED']))
+
+
+def launch(url):
+    for relative in ('Microsoft/Edge/Application/msedge.exe', 'Google/Chrome/Application/chrome.exe'):
+        for env in ('ProgramFiles(x86)', 'ProgramFiles', 'LOCALAPPDATA'):
+            folder = os.getenv(env)
+            if folder and (exe := Path(folder)/relative).is_file():
+                try:
+                    subprocess.Popen([str(exe), '--app='+url, '--window-size=1180,840', '--no-first-run'])
+                    return
+                except OSError:
+                    continue
+    if not webbrowser.open(url):
+        raise RuntimeError('无法打开浏览器，请使用 --tk 启动备用窗口。')
+
+
+def request(server, path, key=None, body=None, **headers):
+    """Offline loopback probe, shared with tests. No proxy or external requests."""
+    conn = HTTPConnection('127.0.0.1', server.server_port, timeout=12)
+    try:
+        if key is not None:
+            headers.setdefault('Origin', server.origin)
+            headers.setdefault('Content-Type', 'application/json')
+            headers['X-Desk-Key'] = key
+            payload = body if isinstance(body, bytes) else json.dumps(body or {}).encode()
+            conn.request('POST', '/api/'+path, payload, headers)
+        else:
+            conn.request('GET', path, headers=headers)
+        response = conn.getresponse()
+        data = response.read()
+        return response.status, json.loads(data) if key is not None else data
+    finally:
+        conn.close()
+
+
+def smoke(server):
+    thread = threading.Thread(target=server.run)
+    thread.start()
+    try:
+        for path in FILES:
+            status, data = request(server, path)
+            require(status == 200 and data)
+        start = server.start_token
+        status, auth = request(server, 'start', start)
+        require(status == 200 and request(server, 'start', start)[0] == 403)
+        key = auth['session']
+        require(request(server, 'info', key, Origin='null')[0] == 403)
+        info = request(server, 'info', key)[1]
+        require(len(info['schedules']) == 3 and not info['mhy']['hasCookie']
+                and info['install']['stage'] == 'idle' and info['workspace']['accountChars'] == {})
+        for endpoint in ('install_start', 'mhy_sync', 'mhy_clear', 'sync_undo'):
+            require(request(server, endpoint, key)[0] == 400)
+        require(request(server, 'template', key)[1]['projects'][0]['status'] == 'Disabled')
+        status, result = request(server, 'preview', key, dict(text=EXAMPLE, owned={}, roster={}, condensed=False, inspect=False))
+        require(status == 200 and result['plan']['gaps'] and result['plan']['resin'] == 'original')
+        require(request(server, 'execute', key)[0] == 400)
+        require(server.desk.workspace.path.parent == Path(server.sandbox.name).resolve()/'state')
+        require(offline.Workspace(server.desk.workspace.path.parent).data['goals'])
+        print('Web smoke OK · 静态资源、同源校验、一次性令牌、排期、禁用模板与离线规划均通过')
+    finally:
+        server.stop = True
+        thread.join()
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--smoke', action='store_true')
+    args = parser.parse_args()
+    with Server(args.smoke) as server:
+        if args.smoke:
+            smoke(server)
+        else:
+            launch(server.origin+'/?token='+server.start_token)
+            print('BGI Compass 已在本机启动。请从右上角退出，或关闭窗口后等待服务自动结束。')
+            server.run()

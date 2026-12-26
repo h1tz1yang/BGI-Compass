@@ -1,0 +1,516 @@
+﻿"""Windows checks, one-shot deployment and corroborated reports."""
+import ctypes, json, os, re, shutil, subprocess, threading, time, uuid, winreg
+from ctypes import wintypes
+from datetime import datetime, timezone
+from pathlib import Path
+from build import ROOT, load, save, build
+import offline
+import onboarding
+
+PRO = ROOT/'Pro'
+HIDDEN = subprocess.CREATE_NO_WINDOW
+
+
+ERRORS = {
+    'STOPPED':'已按 F12 暂停，后续步骤已取消。',
+    'ROUTE_CHANGED':'采集路线已变化，请重新核对。',
+    'PIPE_DISCONNECTED':'BetterGI-MCP 管道已断开，请打开增强版并核对任务状态。',
+    'PIPE_REJECTED':'BetterGI-MCP 拒绝请求，请检查当前操作权限。',
+    'PIPE_TIMEOUT':'等待管道响应超时，请到 BetterGI 核对任务状态。',
+    'PIPE_PROTOCOL':'管道回包格式异常，请检查 BetterGI-MCP 版本。',
+    'REQUEST_MISMATCH':'回复编号与本次请求不符，请核对 BetterGI 任务记录。',
+    'REQUEST_INVALID':'单次请求无效或已使用，请重新预览。',
+    'ENGINE_TIMEOUT':'本地引擎超时，请检查 Node.js 运行环境。',
+    'ENGINE_FAILURE':'本地引擎响应异常，请检查 Node.js 与 BGI Compass 文件。',
+    'WINDOW_MINIMIZED':'游戏窗口已最小化，请还原窗口后重新体检。',
+    'RESOLUTION_INVALID':'请打开游戏，确保实际客户区为 16∶9 且至少 1920×1080。',
+    'PLAN_MISMATCH':'计划或配置已变化，请重新预览并确认。',
+    'APPROVAL_INVALID':'确认已失效，请重新预览并核对任务和树脂。',
+    'PARAM_MISMATCH':'消费参数回读不一致，已阻止执行，请检查 BetterGI 版本。',
+    'RESIN_LOW':'当前树脂不足，请检查所选树脂。',
+    'OCR_BEFORE':'执行前未能识别四类树脂，已阻止执行，请检查画面和语言。',
+    'OCR_AFTER':'执行后树脂识别失败，请手动核对树脂与掉落。',
+    'DISPATCH_FAILED':'执行器拒绝或中断，请检查 BetterGI 任务记录。',
+    'RESIN_REGEN_POSSIBLE':'原粹差额可能受自然恢复影响，未确认消耗，请手动核对树脂与掉落。',
+    'SPEND_MISMATCH':'树脂变化与授权不符，请核对四类树脂和实际掉落。',
+    'JOB_INVALID':'未收到有效的任务编号，请查看 BetterGI 当前任务。',
+    'JOB_CHANGED':'进程或任务编号已变化，请核对 BetterGI 任务记录。',
+    'JOB_FAILED':'BetterGI 未确认脚本正常结束，请检查任务记录。',
+    'JOB_TIMEOUT':'等待任务超时，请到 BetterGI 检查任务是否仍在运行。',
+    'REPORT_INVALID':'缺少本次树脂核验凭据，请手动核对树脂与掉落。',
+    'REPORT_WRITE':'报告写入失败，请检查磁盘空间与目录权限。',
+    'CLEANUP_FAILED':'单次任务文件清理失败，请检查 BetterGI 脚本目录及任务状态。',
+    'IO_FAILURE':'本地文件操作失败，请检查目录权限与可用空间。',
+    'OPERATION_FAILED':'本地操作异常，请检查运行环境和任务记录。',
+}
+
+
+class Failure(ValueError):
+    def __init__(self, code, message=None, request_id=None):
+        self.code = code
+        self.request_id = request_id
+        super().__init__(message or ERRORS[code])
+
+
+def command(args, text=None, timeout=8):
+    p = subprocess.run(args, input=text, encoding='utf8', errors='replace',
+                       capture_output=True, creationflags=HIDDEN, timeout=timeout, cwd=ROOT)
+    return p.stdout.strip()
+
+
+def engine(**request):
+    if not shutil.which('node'):
+        raise Failure('ENGINE_FAILURE','未找到 Node.js，请安装 22 或更新版本再启动。')
+    if not PRO.exists():
+        build(PRO)
+    if request.get('op')!='ipc':
+        request['schedules']=offline.overrides()
+    ipc = request.get('op') == 'ipc'
+    try:
+        raw = command(['node', 'engine.js'], json.dumps(request,ensure_ascii=False))
+        result = json.loads(raw, object_pairs_hook=offline.unique_keys)
+    except subprocess.TimeoutExpired as exc:
+        raise Failure('PIPE_TIMEOUT' if ipc else 'ENGINE_TIMEOUT') from exc
+    except (OSError, ValueError, RecursionError) as exc:
+        raise Failure('ENGINE_FAILURE') from exc
+    if not isinstance(result,dict):
+        raise Failure('ENGINE_FAILURE')
+    if 'error' in result:
+        code = result.get('code')
+        if isinstance(code,str) and code in ERRORS:
+            raise Failure(code)
+        if ipc or code != 'INVALID_PLAN':
+            raise Failure('ENGINE_FAILURE')
+        raise Failure('INVALID_PLAN',result['error'])
+    if request.get('schedules'):
+        result['schedules']=request['schedules']
+    return result
+
+
+def process_image(pid):
+    # PowerShell's Process.Path can be empty for an elevated process.
+    kernel = ctypes.WinDLL('kernel32')
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return None
+    try:
+        path = ctypes.create_unicode_buffer(32768)
+        size = wintypes.DWORD(len(path))
+        if kernel.QueryFullProcessImageNameW(wintypes.HANDLE(handle), 0, path, ctypes.byref(size)):
+            return path.value
+    finally:
+        kernel.CloseHandle(wintypes.HANDLE(handle))
+
+
+def windows():
+    script = r"""
+[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+$u=[Security.Principal.WindowsIdentity]::GetCurrent()
+$p=Get-Process BetterGI -ErrorAction SilentlyContinue | Select-Object -First 1
+$g=Get-Process YuanShen,GenshinImpact -ErrorAction SilentlyContinue | Where-Object MainWindowHandle | Select-Object -First 1
+$paths=@($p.Path)
+foreach($d in @($env:BETTERGI_ROOT,'E:\BetterGI-MCP-Compass','D:\BetterGI-MCP-Compass','E:\BetterGI-MCP','D:\BetterGI-MCP','D:\BetterGI','E:\BetterGI','C:\BetterGI',"$env:LOCALAPPDATA\BetterGI-MCP","$env:LOCALAPPDATA\BetterGI","$env:ProgramFiles\BetterGI","$env:USERPROFILE\Desktop\BetterGI")) {
+ if($d){$paths+=Join-Path $d 'BetterGI.exe'}
+}
+$installs=@($paths | Where-Object {$_ -and (Test-Path -LiteralPath $_ -PathType Leaf)} | Select-Object -Unique)
+$exe=$installs | Select-Object -First 1
+$v=if($exe){(Get-Item -LiteralPath $exe).VersionInfo.ProductVersion}
+@{sid=$u.User.Value;installs=$installs;exe=$exe;version=$v;pid=$p.Id;bgiHwnd=[long]$p.MainWindowHandle;runningPath=$p.Path;hwnd=[long]$g.MainWindowHandle}|ConvertTo-Json -Compress
+"""
+    info = json.loads(command(['powershell.exe','-NoProfile','-NonInteractive','-Command',script]))
+    if info.get('pid') and not info.get('runningPath'):
+        info['runningPath'] = process_image(info['pid'])
+    try:
+        marker = offline.local_dir('state')/'mcp-install.json'
+        if marker.is_file() and marker.resolve() == marker:
+            root = onboarding.checked(Path(offline.read_json(marker)['path']))
+            exe = root/'BetterGI.exe'
+            if onboarding.installations(dict(installs=[str(exe)]))[0] and str(exe) not in info['installs']:
+                info['installs'].insert(0, str(exe))
+                if not info.get('pid'):
+                    info.update(exe=str(exe), version='MCP')
+    except (ValueError, KeyError, TypeError, OSError, RuntimeError):
+        pass
+    return info
+
+
+def focus_bettergi():
+    info = windows()
+    pid, handle = info.get('pid'), info.get('bgiHwnd')
+    path = info.get('runningPath')
+    if not pid or not handle or not path or Path(path).name.lower() != 'bettergi.exe':
+        raise ValueError('请先从托盘打开 BetterGI 主窗口。')
+    user = ctypes.windll.user32
+    hwnd, owner = wintypes.HWND(handle), wintypes.DWORD()
+    image = process_image(pid)
+    if (not image or Path(image) != Path(path) or not user.GetWindowThreadProcessId(hwnd,ctypes.byref(owner))
+            or owner.value != pid or not user.IsWindowVisible(hwnd)):
+        raise ValueError('窗口已变化，请从托盘打开 BetterGI。')
+    if user.IsIconic(hwnd):
+        user.ShowWindowAsync(hwnd,9)
+    if not user.SetForegroundWindow(hwnd):
+        user.FlashWindow(hwnd, True)
+        raise ValueError('Windows 限制自动切换管理员窗口，请点任务栏闪烁的 BetterGI。')
+    return dict(message='已切到 BetterGI')
+
+
+def pipe_available(sid):
+    # Availability only. health() still verifies the IPC reply, process and path.
+    if not isinstance(sid, str) or not re.fullmatch(r'S-1-[0-9]+(?:-[0-9]+)*', sid):
+        return False
+    return bool(ctypes.windll.kernel32.WaitNamedPipeW(
+        rf'\\.\pipe\BetterGI.v2.user-{sid}.control', 1))
+
+
+def game_info(hwnd):
+    size,lang=None,None
+    for key in (r'Software\miHoYo\原神',r'Software\miHoYo\Genshin Impact'):
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,key) as k:
+                get=lambda name:winreg.QueryValueEx(k,name)[0]
+                m=re.search(rb'"deviceLanguageType"\s*:\s*(\d+)',get('GENERAL_DATA_h2389025596'))
+                lang=int(m[1]) if m else None
+                size=(get('Screenmanager Resolution Width_h182942802'),get('Screenmanager Resolution Height_h2627697771'))
+                break
+        except OSError:
+            continue
+    if hwnd:
+        user32 = ctypes.windll.user32
+        try:
+            user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+        except (AttributeError, OSError):
+            try:
+                user32.SetProcessDPIAware()
+            except (AttributeError, OSError):
+                pass
+        rect=wintypes.RECT()
+        size=None
+        if ctypes.windll.user32.GetClientRect(wintypes.HWND(hwnd),ctypes.byref(rect)):
+            size=(rect.right,rect.bottom)
+    return size,lang
+
+
+def valid_client(hwnd,size):
+    if not hwnd or not size:
+        return False
+    w,h=size
+    return w>=1920 and h>=1080 and w*9==h*16
+
+
+def check_resources(root,add):
+    for name in ('地方特产','敌人与魔物'):
+        folder=Path('User/AutoPathing')/name
+        count=sum(p.is_file() for p in (root/folder).rglob('*.json')) if root else 0
+        add(count,f'{name}路线 {count} 条（未核验具体材料覆盖）',
+            f'缺少{name}路线。请在脚本仓库订阅“{name}”，检查 {folder} 下的 JSON。仅影响对应采集。',False,
+            item=name+'路线',value=f'{count} 条',tip='请核对路线覆盖的材料。' if count else '可在脚本仓库订阅，仅影响对应采集。')
+    fights=sum(p.is_file() for p in (root/'User/AutoFight').rglob('*.txt')) if root else 0
+    add(fights,f'已找到 {fights} 个战斗策略，请核对当前队伍',
+        '缺少战斗策略。请在 BetterGI 添加匹配当前队伍的策略（User/AutoFight 下的 TXT），否则不能执行战斗。',
+        item='战斗策略',value=f'{fights} 个',tip='请核对当前队伍。' if fights else '请在 BetterGI 添加与队伍匹配的策略。')
+
+
+def period(rows,now):
+    parse=datetime.fromisoformat
+    if any(parse(x['Begin'])<=now<parse(x['End']) for x in rows):
+        return '有效'
+    if any(parse(x['Begin'])>now for x in rows):
+        return '尚未开放，请等待活动开始'
+    return '已过期（'+max((x['End'][:10] for x in rows),default='无数据')+'），请更新公开排期'
+
+
+def health():
+    info=windows()
+    root=Path(info['exe']).parent if info['exe'] else None
+    lines,blocks,checks=[],[],[]
+    def add(ok,good,bad,required=True,*,item,value=None,tip=None):
+        checks.append(dict(item=item,required=required,state='ok' if ok else 'block' if required else 'warn',
+                           value=value or (good if ok else '未通过'),tip=tip or ('—' if ok else bad)))
+        lines.append(('✓ '+good) if ok else ('• '+bad))
+        if not ok and required:
+            blocks.append(bad)
+    import platform
+    node=command(['node','-v']) if shutil.which('node') else ''
+    dotnet=command(['dotnet','--list-runtimes']) if shutil.which('dotnet') else ''
+    lines.append(f'Windows {platform.release()}  ·  Python {platform.python_version()}  ·  Node {node or "未安装"}')
+    checks.append(dict(item='本机环境',required=False,state='ok',value=lines[0],tip='—'))
+    add(bool(node) and int(node[1:].split('.')[0])>=22,'本地规划引擎可用','请安装 Node.js 22 或更新版本',item='规划引擎',value=node or '未安装')
+    add('Microsoft.WindowsDesktop.App 8.' in dotnet,'.NET 8 桌面运行时可用','未检测到 .NET 8 桌面运行时，请检查 BetterGI 能否启动',False,item='.NET 8 桌面运行时')
+    add(root,f'BetterGI {info["version"]}  ·  {root}','未找到 BetterGI，请先安装并打开它',item='BetterGI',value=info['version'] if root else '未找到')
+    marker=root and any((root/p).is_file() for p in ['接入AI客户端.cmd','BetterGI-MCP.exe','使用说明.html'])
+    try:
+        state=engine(op='ipc',sid=info['sid'])
+        pipe_code='PIPE_DISCONNECTED'
+    except (ValueError,OSError,subprocess.TimeoutExpired) as exc:
+        state={}
+        pipe_code=getattr(exc,'code','PIPE_DISCONNECTED')
+    connected=bool(state and state.get('processId') and state['processId']==info['pid'] and
+                   info['runningPath'] and info['runningPath']==info['exe'])
+    add(connected,'BetterGI-MCP 控制管道已连接',
+        ('发现安装标记' if marker else '未确认已安装增强版')+'，BetterGI-MCP 未连接。请打开增强版并连接游戏',
+        item='BetterGI-MCP',value='已连接' if connected else '未连接',tip=None if connected else '请打开增强版并连接游戏。')
+    if not connected:
+        checks[-1].update(code=pipe_code,tip=ERRORS[pipe_code])
+    if connected:
+        add(state.get('gameAttached') is True,'已连接游戏','请在 BetterGI 首页启动截图器',item='游戏连接')
+        add(state.get('elevated') is True and state.get('inputBlocked') is False,
+            'BetterGI 权限正常','请以管理员身份重新打开 BetterGI',item='管理员权限')
+        add(state.get('taskRunning') is False,'当前空闲','请等待正在运行的任务结束',item='任务状态')
+        add(state.get('actionsAllowed') is True and state.get('accessLevel') in ('partial','full'),
+            '当前允许操作','请在 BetterGI 确认允许操作及树脂消费权限',item='操作权限')
+    else:
+        lines.append('• BetterGI 管理员权限待连接后核验')
+        for item in ('操作权限','游戏连接'):
+            checks.append(dict(item=item,required=False,state='warn',value='待连接',tip='连接后自动检查。'))
+        checks.append(dict(item='管理员权限',required=False,state='warn',value='待核验',tip='连接后请刷新体检。'))
+    size,lang=game_info(info['hwnd'])
+    desc=('×'.join(map(str,size)) if size else '未知')+('（实际窗口）' if info['hwnd'] else '（上次设置）')
+    minimized=bool(info['hwnd'] and ctypes.windll.user32.IsIconic(wintypes.HWND(info['hwnd'])))
+    valid=not minimized and valid_client(info['hwnd'],size)
+    add(valid,'游戏客户区 '+desc,'分辨率 '+desc+'，请打开游戏，确保实际客户区为 16:9 且至少 1920×1080',
+        item='游戏客户区',value=desc,tip=('建议无边框全屏，首次请验证捕获、OCR 和点击位置。' if valid and size[1]>1080
+                                    else '—' if valid else '打开游戏，确保实际客户区为 16∶9 且至少 1920×1080。'))
+    if not valid:
+        code='WINDOW_MINIMIZED' if minimized else 'RESOLUTION_INVALID'
+        checks[-1].update(code=code,tip=ERRORS[code])
+        if minimized:
+            blocks[-1]=ERRORS[code]
+            lines[-1]='• '+blocks[-1]
+    if valid and size[1]>1080:
+        lines.append('• 高分辨率兼容性提示：建议无边框全屏，首次请实机验证画面捕获、OCR 和点击位置。')
+    add(lang==2,'游戏语言设置为简体中文','语言未确认，请将游戏及 BetterGI 设为简体中文',item='游戏语言',value='简体中文' if lang==2 else '未确认')
+    check_resources(root,add)
+    if PRO.exists():
+        db=load(PRO/'catalog.json')
+        db.update(offline.overrides(lines))
+        for name,key in [('剧诗','theater'),('幽境赛季','hard'),('幽境爆发期','windows')]:
+            lines.append(name+' · '+period(db[key],datetime.now(timezone.utc)))
+    return dict(lines=lines,blocks=blocks,checks=checks,root=root,sid=info['sid'],pid=info['pid'],
+                setup=onboarding.options(info))
+
+
+def read_frame():
+    info = windows()
+    target, _ = onboarding.installations(info)
+    if not target or not info.get('pid') or not info.get('runningPath') or Path(info['runningPath']) != target/'BetterGI.exe':
+        raise Failure('PIPE_DISCONNECTED', '未连接 BetterGI-MCP。')
+    state = engine(op='ipc', sid=info['sid'])
+    if state.get('processId') != info['pid'] or state.get('gameAttached') is not True:
+        raise Failure('PIPE_DISCONNECTED', '未连接游戏，请在 BetterGI 启动截图器。')
+    size, _ = game_info(info['hwnd'])
+    if not valid_client(info['hwnd'], size):
+        raise Failure('RESOLUTION_INVALID')
+    if ctypes.windll.user32.IsIconic(wintypes.HWND(info['hwnd'])):
+        raise Failure('WINDOW_MINIMIZED')
+    return engine(op='ipc', sid=info['sid'], frame=True)
+
+
+def record(report):
+    path=offline.local_dir('reports')
+    path.mkdir(exist_ok=True)
+    save(path/(report['id']+'.json'), report)
+
+
+def save_plan(preview):
+    try:
+        current=engine(input=preview['input'])
+        if current['report']['plan']!=preview['report']['plan'] or current['cfg']!=preview['cfg']:
+            raise ValueError('计划已变化，请重新预览。')
+    except Exception:
+        record(dict(id=uuid.uuid4().hex,action='plan-only',status='failed',stage='readback',dispatched=False))
+        raise
+    record(current['report'])
+
+
+def validate_result(report,job,run_id,request):
+    if (not isinstance(job,dict) or type(run_id) is not int or run_id<1 or type(job.get('id')) is not int
+            or job['id']!=run_id or job.get('kind')!='javascript' or job.get('running') is not False):
+        raise Failure('JOB_CHANGED')
+    if not isinstance(report,dict) or report.get('id')!=request['id'] or report.get('action')!='single':
+        raise Failure('REQUEST_MISMATCH')
+    if report.get('status')=='failed':
+        code=report.get('code')
+        raise Failure(code if isinstance(code,str) and code in ERRORS else 'JOB_FAILED')
+    if not (job.get('cancelled') is False and job.get('problem') is False
+            and job.get('results')==[{'status':'succeeded'}]):
+        raise Failure('JOB_FAILED')
+    collect=request['task'].get('kind')=='collection'
+    condensed=not collect and request['input'].get('condensed',False)
+    if not (report.get('id')==request['id'] and report.get('action')=='single'
+            and report.get('status')=='verified-spend' and report.get('stage')=='done'
+            and report.get('dispatched') is True and report.get('task')==request['task']
+            and report.get('resin')==('none' if collect else 'condensed' if condensed else 'original')
+            and isinstance(report.get('delta'),dict) and all(type(v) is int for v in report['delta'].values())
+            and report.get('delta')==dict(original=0 if condensed or collect else 20,condensed=1 if condensed else 0,
+                                          fragile=0,transient=0)):
+        raise Failure('REPORT_INVALID')
+    return {k:report[k] for k in ('id','action','task','resin','delta','status','stage','dispatched')}
+
+
+def run_steps(data,index,rounds,routes,*,on_step=None):
+    plan = data['report']['plan']
+    if (type(rounds) is not int or rounds not in (1,2,4,6)
+            or (plan['resin']=='condensed' and rounds!=1)
+            or (plan['mode']!='grow' and (rounds!=1 or routes))):
+        raise Failure('APPROVAL_INVALID')
+    stopped, done = threading.Event(), threading.Event()
+    def watch():
+        while not done.is_set():
+            if ctypes.windll.user32.GetAsyncKeyState(0x7B) & 0x8000:
+                stopped.set()
+                return
+            done.wait(.02)
+    listener = threading.Thread(target=watch,daemon=True)
+    listener.start()
+    try:
+        steps = [None]*rounds + list(routes)
+        ids = []
+        for i, route in enumerate(steps,1):
+            try:
+                if stopped.is_set():
+                    raise Failure('STOPPED')
+                report = single(data,index,route=route,stop=stopped)
+                if not isinstance(report,dict) or report.get('status')!='verified-spend' or not report.get('id'):
+                    raise Failure('REPORT_INVALID')
+                ids.append(report['id'])
+                if on_step:
+                    on_step()
+            except Failure as exc:
+                raise Failure(exc.code,f'第 {i}/{len(steps)} 步暂停 · {exc}',exc.request_id) from exc
+        return dict(requestId=ids[-1],requestIds=ids,message=f'今日计划已完成 · {len(ids)} 步树脂变化均已核验。')
+    finally:
+        done.set()
+        listener.join()
+
+
+def single(preview,index,*,route=None,stop=None):
+    ident=uuid.uuid4().hex
+    report=dict(id=ident,action='single',status='blocked',stage='preflight',dispatched=False)
+    folder=None
+    failure=None
+    try:
+        env=health()
+        if env['blocks']:
+            code=next((r['code'] for r in env.get('checks',[]) if r.get('code') and r['state']=='block'),'PREFLIGHT')
+            raise Failure(code, ERRORS.get(code) or '；'.join(env['blocks']))
+        current=engine(input=preview['input'])
+        plan=current['report']['plan']
+        if current['cfg']!=preview['cfg'] or plan!=preview['report']['plan'] or type(index) is not int or not 0<=index<len(plan['tasks']):
+            raise Failure('PLAN_MISMATCH')
+        request=dict(id=ident,input=current['input'],action='single',approved=True,approvedResin=plan['resin'],
+                     expires=int(time.time()*1000)+120000,task=plan['tasks'][index])
+        if route is not None:
+            if (plan['mode']!='grow' or onboarding.needs(plan).get(route['material']) != route['category']
+                    or route not in onboarding.select_routes(env['root'],plan)[0]):
+                raise Failure('ROUTE_CHANGED')
+            digest, payload = onboarding.route_data(env['root'],Path(route['file']))
+            if digest!=route['digest']:
+                raise Failure('ROUTE_CHANGED')
+            request.update(task=route,approvedResin='none')
+        name='GIManager_'+ident
+        if onboarding.protected(env['root']):
+            raise Failure('IO_FAILURE','请切换到 BetterGI-MCP 安装目录。')
+        path=env['root']/'User/JsScript'/name
+        if path.resolve()!=path.absolute():
+            raise Failure('IO_FAILURE')
+        path.mkdir()
+        folder=path
+        # Copy only the restricted entry and OCR images. No legacy script, settings or runtime files.
+        manifest=load(PRO/'manifest.json')
+        manifest.update(saved_files=[],http_allowed_urls=[])
+        save(path/'manifest.json',manifest)
+        shutil.copyfile(PRO/'manager.js',path/'manager.js')
+        db=load(PRO/'catalog.json')
+        if request['task']['kind']=='stygian':
+            for key in ('hard','windows'):
+                if key in current.get('schedules',{}):
+                    db[key]=current['schedules'][key]
+        save(path/'catalog.json',db)
+        from build import PUBLIC
+        for p in PUBLIC:
+            if p.startswith('assets/resin_inventory/'):
+                (path/p).parent.mkdir(parents=True,exist_ok=True)
+                shutil.copyfile(PRO/p,path/p)
+        save(path/'effective.json',current['cfg'])
+        if load(path/'effective.json')!=current['cfg']:
+            raise Failure('PLAN_MISMATCH')
+        if route is not None:
+            save(path/'collection.json',payload)
+        save(path/'request.json',request)
+        report.update(stage='dispatch',status='unconfirmed',dispatched=None,task=request['task'])
+        try:
+            record(report)
+        except (ValueError,OSError) as exc:
+            report.update(stage='preflight',status='blocked',dispatched=False)
+            raise Failure('REPORT_WRITE') from exc
+        if stop is not None and stop.is_set():
+            report.update(dispatched=False)
+            raise Failure('STOPPED')
+        start=engine(op='ipc',sid=env['sid'],script=name)
+        job=start.get('job')
+        run_id=job.get('id') if isinstance(job,dict) else None
+        if type(run_id) is not int or not 0<run_id<=2**53-1 or job.get('kind','javascript')!='javascript':
+            raise Failure('JOB_INVALID')
+        report.update(runId=run_id,stage='waiting')
+        deadline=time.monotonic()+900
+        while time.monotonic()<deadline:
+            time.sleep(2)
+            state=engine(op='ipc',sid=env['sid'])
+            job=state.get('job')
+            if time.monotonic()>=deadline:
+                break
+            if (state.get('processId')!=env['pid'] or not isinstance(job,dict)
+                    or type(job.get('id')) is not int or job['id']!=run_id):
+                raise Failure('JOB_CHANGED')
+            if type(job.get('running')) is not bool:
+                raise Failure('PIPE_PROTOCOL')
+            if not job['running']:
+                report['stage']='evidence'
+                try:
+                    result=offline.read_json(path/'report.json')
+                except (OSError,ValueError,RecursionError) as exc:
+                    raise Failure('REPORT_INVALID') from exc
+                if isinstance(result,dict) and result.get('id')==ident and result.get('action')=='single':
+                    if result.get('stage') in ('request','readback','approval','before','recheck','dispatch','evidence','done'):
+                        report['stage']=result['stage']
+                    if type(result.get('dispatched')) is bool:
+                        report['dispatched']=result['dispatched']
+                    delta=result.get('delta')
+                    if isinstance(delta,dict) and delta.keys()=={'original','condensed','fragile','transient'} and all(type(n) is int for n in delta.values()):
+                        report['delta']=delta
+                report=validate_result(result,job,run_id,request)
+                report['runId']=run_id
+                return report
+        raise Failure('JOB_TIMEOUT')
+    except Exception as exc:
+        code=exc.code if isinstance(exc,Failure) else ('IO_FAILURE' if isinstance(exc,OSError) else 'OPERATION_FAILED')
+        report['code']=code
+        message=str(exc) if isinstance(exc,Failure) else ERRORS[code]
+        if report['dispatched'] is not False:
+            message+=' 请勿重复提交。'
+        failure=Failure(code,message,ident)
+        raise failure from exc
+    finally:
+        issues=[]
+        if folder:
+            try:
+                if folder.name!='GIManager_'+ident or folder.resolve()!=folder.absolute():
+                    raise Failure('CLEANUP_FAILED')
+                (folder/'request.json').unlink(missing_ok=True)
+                shutil.rmtree(folder)
+            except (ValueError,OSError,RuntimeError):
+                issues.append('CLEANUP_FAILED')
+                report['cleanup']='failed'
+        try:
+            record(report)
+        except (ValueError,OSError):
+            issues.append('REPORT_WRITE')
+        if issues:
+            # Preserve the primary failure and correlation ID even if report writing also fails.
+            extra=' '.join(ERRORS[k] for k in issues if not failure or k!=failure.code)
+            if failure:
+                failure.args=((str(failure)+' '+extra).strip(),)
+            else:
+                raise Failure(issues[0],extra+' 请核对游戏状态，切勿重复提交。',ident)
+

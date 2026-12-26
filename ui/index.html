@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BGI Compass</title>
+<link rel="icon" href="/asset/resin_inventory/original_resin.png">
+<link rel="stylesheet" href="/desk.css">
+<script src="/desk.js" defer></script>
+</head>
+<body>
+<header hidden><div class="wrap">
+  <div class="brand"><span><img alt="" src="/asset/resin_inventory/original_resin.png"></span>BGI Compass</div>
+  <nav class="segment"><button data-page="planner" aria-pressed="true">养成</button><button data-page="activity">活动</button><button data-page="setup">准备</button></nav>
+  <div class="actions"><button id="theme" class="round" aria-label="切换主题"></button><button id="live" title="查看准备进度"><i></i><span>检查中</span></button><button id="exit">退出</button></div>
+</div></header>
+<main><div class="wrap">
+<section id="wizard" class="card" aria-labelledby="wizardTitle" hidden>
+  <div class="wizardBar">
+    <div id="wizardTheme"></div><strong>BGI Compass</strong>
+    <div class="wizardSteps"><span id="stepCount">1 / 5</span><i></i><i></i><i></i><i></i><i></i></div>
+    <button class="link" id="skipWizard">跳过</button>
+  </div>
+  <div class="wizardIntro">
+    <div class="wizardMark" aria-hidden="true">
+      <svg viewBox="0 0 48 48"><path d="M6 23h10l5-7M27 32l5-7h10M18 30l12-12"/><circle cx="6" cy="23" r="3"/><circle cx="42" cy="25" r="3"/><rect x="7" y="24" width="20" height="11" rx="5.5" transform="rotate(-45 17 29.5)"/><rect x="21" y="13" width="20" height="11" rx="5.5" transform="rotate(-45 31 18.5)"/></svg>
+      <svg viewBox="0 0 48 48"><rect x="5" y="8" width="38" height="26" rx="4"/><path d="M24 34v6m-8 0h16M16 21l5 5 11-11"/></svg>
+      <svg viewBox="0 0 48 48"><path d="M21 8Q23 25 38 26Q23 28 21 43Q19 28 5 26Q19 24 21 8ZM36 4Q37 12 44 13Q37 14 36 21Q35 14 28 13Q35 12 36 4Z"/></svg>
+      <svg viewBox="0 0 48 48"><path d="M7 20a18 18 0 0 1 31-8l3 4m0-10v10H31M41 28A18 18 0 0 1 10 36l-3-4m0 10V32h10"/><circle cx="24" cy="20" r="4.5"/><path d="M15.5 32c1.5-8 15.5-8 17 0"/></svg>
+      <svg viewBox="0 0 48 48"><path d="M24 3l5 14 14 7-14 6-5 15-6-15-13-6 13-7Z"/><path d="M24 15l3 9-3 9-3-9Z"/></svg>
+    </div>
+    <h1 id="wizardTitle" tabindex="-1"></h1><p id="wizardSubtitle"></p>
+  </div>
+  <div id="wizardBody" aria-live="polite"></div>
+  <div class="wizardFoot">
+    <button id="wizardBack" class="soft">上一步</button>
+    <button id="wizardRefresh" class="link">重新检测</button>
+    <button id="wizardNext" class="primary">继续</button>
+  </div>
+</section>
+<section id="planner" hidden>
+  <div class="command">
+    <div class="search"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+      <input id="goal" maxlength="2048" placeholder="一句话设定目标，如「雷神从70级升到90级，天赋166到199」" aria-label="一句话设定目标" aria-keyshortcuts="Control+k /">
+      <button id="preview" title="预览目标" aria-label="预览目标">↵</button>
+    </div>
+    <button id="add" class="primary">＋ 添加角色</button>
+  </div>
+  <div class="progressActions">
+    <small id="syncTime" role="status"></small>
+    <button id="refreshProgress" class="link">刷新进度</button>
+  </div>
+  <div id="interpretation" hidden>
+    <div>
+      <div role="status"><span id="aiSummary"></span><small id="aiQuestions"></small></div>
+      <div id="followUp" hidden>
+        <input id="answer" maxlength="500" aria-label="补充回答" aria-describedby="aiQuestions" placeholder="补充后按回车" autocomplete="off">
+        <button id="reply" class="link" aria-label="提交补充">↵</button>
+      </div>
+    </div>
+    <button class="link" id="aiEdit">修改原话</button><button class="link" id="aiFallback">回退规则解析</button>
+  </div>
+  <div id="empty"><h1>选一个想练的角色开始</h1><div id="popular"></div></div>
+  <div id="heroes"></div>
+  <div id="bento" hidden>
+    <article class="card materials" id="materials">
+      <div class="heading"><h2>材料清单</h2><small id="total"></small><small id="budget"></small><input type="file" id="bagFile" accept=".json" hidden><button class="link" id="latestBag" title="在下载、桌面和文档中查找，只导入本计划所需材料及角色">导入最新 GOOD</button><button class="link" id="importBag" title="选择 GOOD JSON，或拖入材料清单">导入背包</button><button class="link" id="clearStock">清空库存</button></div>
+      <div id="categories" role="group" aria-label="筛选材料"></div>
+      <div class="line labels"><span>材料</span><span>需求</span><span>已有</span><span>缺口</span></div>
+      <div id="rows"></div>
+    </article>
+    <aside>
+      <article class="card"><div class="heading"><h2>今日可刷</h2><small id="today"></small></div><div id="domains"></div></article>
+      <button class="card" id="mini"><span class="heading"><strong>活动</strong><span>›</span></span><span id="summary"></span></button>
+    </aside>
+  </div>
+</section>
+<section id="activity" hidden>
+  <div class="title"><h1>活动</h1><div class="importTools"><small>可将 JSON 拖入下方卡片</small><button class="link" id="refreshDates">刷新排期</button><button class="soft import">导入排期</button></div><input type="file" id="file" accept=".json" hidden></div>
+  <div id="dates"></div>
+  <div class="title"><h2>剧诗备战</h2><small id="period"></small></div>
+  <div class="stage">
+    <article class="card"><div class="heading"><h3>我的角色池</h3><button id="poolSync" class="link">同步账号</button><button id="poolAdd" class="link">＋ 添加角色</button></div><div id="pool"></div></article>
+    <article class="card" id="groups"></article>
+  </div>
+  <article class="card" id="hard"></article>
+</section>
+<section id="setup" hidden>
+  <div class="title"><h1>准备</h1></div>
+  <article class="card overview"><div class="meter" id="progress"></div><div><h2 id="ready">正在检查环境…</h2><small id="count"></small></div><button id="refresh" class="soft">重新检查</button></article>
+  <div id="checks"></div>
+  <div id="accountHome"><article class="card" id="account">
+    <div class="syncLine"><div><h2>账号角色同步</h2><small id="accountHint"></small></div>
+      <input type="file" id="accountFile" accept=".json" hidden>
+      <button id="latestAccount" class="soft" title="只读查找下载、桌面和文档中的 GOOD 文件">导入最新 GOOD</button>
+      <button id="accountGood" class="soft">导入 GOOD 文件</button>
+      <button id="accountMhy" class="primary" aria-expanded="false" aria-controls="login">米游社同步</button>
+      <button id="clearMhy" class="link" hidden>清除凭据</button>
+    </div>
+    <div class="syncLine" id="login" hidden>
+      <input id="cookie" type="password" aria-label="米游社 Cookie" placeholder="粘贴米游社 Cookie" maxlength="8192" autocomplete="off" spellcheck="false">
+      <small>仅在本机加密保存</small><button class="primary" id="syncMhy">只读同步</button>
+    </div>
+  </article></div>
+  <div id="aiHome"><article class="card" id="aiSettings">
+    <div class="aiRow">
+      <div><h2>AI 自然语言规划</h2><small id="aiHint"></small></div>
+      <div id="aiModes" class="segment" role="group" aria-label="规划方式">
+        <button data-provider="off">关闭</button><button data-provider="openai">在线模型</button><button data-provider="ollama">本地模型</button>
+      </div>
+    </div>
+    <div id="aiFields" hidden>
+      <label id="presetLabel">服务商<select id="preset">
+        <option value="deepseek">DeepSeek</option><option value="qwen">通义千问（国内）</option>
+        <option value="glm">智谱 GLM</option><option value="kimi">Kimi（Moonshot）</option>
+        <option value="silicon">硅基流动</option><option value="ark">火山方舟（豆包）</option>
+        <option value="custom">自定义</option>
+      </select></label>
+      <label>接口地址 · Base URL<input id="aiBase" type="url" maxlength="512" autocomplete="off" spellcheck="false"></label>
+      <div class="modelField"><label for="aiModel">模型</label>
+        <input id="aiModel" maxlength="180" autocomplete="off" spellcheck="false">
+        <span class="modelMenu"><select id="modelList" aria-label="选择全部候选模型"></select></span>
+      </div>
+      <label id="aiSecret">API Key<input id="aiKey" type="password" maxlength="4096" autocomplete="off" spellcheck="false"></label>
+    </div>
+    <div class="aiRow" id="aiActions">
+      <small id="aiStatus" role="status"></small>
+      <button id="aiClear" class="link">清除 Key</button>
+      <button id="aiDetect" class="soft">检测本地模型</button>
+      <button id="aiTest" class="soft" title="发送一次简短测试，不更改已保存的设置">测试连接</button>
+      <button id="aiSave" class="primary">保存设置</button>
+    </div>
+  </article></div>
+  <details class="card" id="template"><summary>配置组模板</summary><div class="templateBody"><button id="export" class="soft">导出到 output</button><pre id="code"></pre></div></details>
+  <button class="soft" id="reopenWizard">重新打开引导</button>
+</section>
+</div></main>
+<dialog id="switchDialog">
+  <h2>切换到 BetterGI-MCP</h2>
+  <p id="switchMessage"></p>
+  <div class="dialogActions"><button class="soft" id="cancelSwitch">取消</button><button class="primary" id="retrySwitch">已退出，继续启动</button></div>
+</dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<footer id="dock" hidden><div class="wrap">
+  <strong class="todayTitle">今日计划</strong>
+  <div class="segment" id="resins">
+    <button id="original" aria-pressed="true"><img src="/asset/resin_inventory/original_resin.png" alt="">1 次 · 20 原粹</button>
+    <button id="condensed" aria-pressed="false"><img src="/asset/resin_inventory/condensed_resin.png" alt="">1 浓缩</button>
+    <button data-rounds="2" aria-pressed="false">2 次 · 40</button>
+    <button data-rounds="4" aria-pressed="false">4 次 · 80</button>
+    <button data-rounds="6" aria-pressed="false">6 次 · 120</button>
+  </div>
+  <label class="gather"><input type="checkbox" id="collect">刷完后跑 0 体力缺口采集</label>
+  <button id="setupLink" class="link">去完成准备 ›</button>
+  <button id="save" disabled>保存报告</button><select id="task" aria-label="选择任务" disabled><option>暂无任务</option></select><button class="primary" id="run" disabled>开始刷一次</button>
+</div></footer>
+<dialog id="resourceDialog" class="compact" aria-labelledby="resourceTitle">
+  <div class="heading"><h2 id="resourceTitle">从其他 BetterGI 导入</h2></div>
+  <small id="importPaths"></small>
+  <div id="counts"></div>
+  <div class="dialogActions"><button id="cancelImport">取消</button><button id="confirmImport" class="primary">确认导入</button></div>
+</dialog>
+<dialog id="scheduleDialog" class="compact" aria-labelledby="scheduleTitle">
+  <div class="heading"><h2 id="scheduleTitle">刷新排期</h2></div>
+  <small>暂无已验证的官方排期源。可填写 JSON 直链，或导入本地排期。</small>
+  <input id="scheduleUrl" type="url" aria-label="排期 JSON 地址" autocomplete="off" maxlength="2048" placeholder="HTTP 或 HTTPS 排期地址">
+  <div class="dialogActions"><button id="cancelDates">取消</button><button class="link" id="chooseLocal">导入排期</button><button class="primary" id="fetchDates">刷新</button></div>
+</dialog>
+<dialog id="frameDialog" aria-labelledby="frameTitle">
+  <div class="heading"><h2 id="frameTitle">游戏画面 · 核对树脂</h2><button class="round close" id="closeFrame" aria-label="关闭画面">×</button></div>
+  <img id="gameFrame" alt="本次读取的游戏画面">
+</dialog>
+<dialog id="installDialog" aria-labelledby="installTitle">
+  <h2 id="installTitle">安装 BetterGI-MCP</h2>
+  <label>安装到新文件夹<input id="destination" maxlength="240" spellcheck="false" autocomplete="off"></label>
+  <small>下载约 523 MiB，建议预留 1.6 GB。</small>
+  <div class="dialogActions"><button id="installBack" class="soft">取消</button><button id="installOK" class="primary">确认安装</button></div>
+</dialog>
+<dialog id="picker" aria-labelledby="pickerTitle">
+  <div class="heading"><h2 id="pickerTitle">添加角色</h2><button class="round close" aria-label="关闭">×</button></div>
+  <div id="browse">
+    <input id="find" type="search" placeholder="搜索角色" aria-label="搜索角色">
+    <div id="filters"></div><div id="grid"></div>
+  </div>
+  <div id="editor" hidden></div>
+  <div class="error" id="pickerError" role="alert"></div>
+</dialog>
+<dialog id="review" aria-labelledby="reviewTitle">
+  <h2 id="reviewTitle">BGI Compass · 确认今日计划</h2>
+  <div id="reviewTask"></div><div id="reviewCost"></div>
+  <ol id="reviewSteps"></ol><small id="missingRoutes"></small><p>每步核验树脂变化，失败即暂停。按 F12 随时急停。</p>
+  <label><input id="agree" type="checkbox"> 已核对任务与树脂用量</label>
+  <div class="dialogActions"><button id="cancel" autofocus>取消</button><button id="approve" class="primary" disabled>确认执行</button></div>
+</dialog>
+<template id="ring"><span class="ring"><svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="21"/><circle cx="24" cy="24" r="21" pathLength="100"/></svg><b></b></span></template>
+<template id="symbols">
+  <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="3"/><path d="M8 21h8M12 18v3"/></svg>
+  <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.5 1.5m13 13L20 20M4 20l1.5-1.5m13-13L20 4"/></svg>
+  <svg viewBox="0 0 24 24"><path d="M21 14A9.6 9.6 0 0 1 10 3a9.4 9.4 0 1 0 11 11Z"/></svg>
+  <svg viewBox="0 0 24 24"><path d="M3 5q9-5 18 0c0 9-4 15-9 16C7 20 3 14 3 5ZM7 10l3 1m4 0 3-1M9 15q3 3 6 0"/></svg>
+  <svg viewBox="0 0 24 24"><path d="m4 3 4 1 12 14-2 2L4 7zM13 19l6-6M4 20l5-5M15 8l5-5-1 5-2 2M5 13l6 6"/></svg>
+  <svg viewBox="0 0 24 24"><path d="m14 2-11 12h8l-1 8 11-13h-8z"/></svg>
+</template>
+</body></html>

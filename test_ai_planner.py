@@ -1,0 +1,299 @@
+"""Isolated loopback tests. No external services, real credentials or game bindings."""
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+import ai_planner
+import desktop
+import offline
+import service
+
+KEY = 'synthetic-only-47cf-credential'
+TEXT = '雷神 70 级，行秋 60 级。先把雷神拉到 90，天赋 166 升 199，再把行秋练到 80，天赋 144 升 188。'
+GOAL = {'name':'雷神', 'from':70, 'to':90, 'currentTalents':[1,6,6], 'talents':[1,9,9]}
+INTENT = dict(mode='grow', goals=[GOAL, {'name':'行秋','from':60,'to':80,
+              'currentTalents':[1,4,4],'talents':[1,8,8]}],
+              summary='先把经验书和摩拉留给雷电将军冲 90 级，剩余材料再分给行秋。')
+
+
+class MockModel(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        self.respond(None)
+
+    def do_POST(self):
+        self.respond(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
+
+    def respond(self, body):
+        srv = self.server
+        srv.calls.append((self.path, self.headers.get('Authorization'), body))
+        if srv.delay:
+            time.sleep(srv.delay)
+        if self.path == '/v1/models':
+            answer = dict(data=[dict(id='model-a'),dict(id='model-b'),dict(id=KEY),dict(id=7)])
+        elif self.path == '/api/tags':
+            answer = dict(models=[dict(name='qwen3:8b'),dict(name='gemma3:4b')])
+        else:
+            value = srv.answer
+            if body and len(body['messages'])==1:
+                value = dict(ok=True)
+            elif callable(value):
+                payload = json.loads(body['messages'][1]['content'])
+                value = value(payload['text'], payload.get('replies', []))
+            message = dict(content=value if type(value) is str else json.dumps(value))
+            answer = dict(message=message) if self.path=='/api/chat' else dict(choices=[dict(message=message)])
+        raw = json.dumps(answer).encode()
+        try:
+            self.send_response(srv.status)
+            self.send_header('Content-Type','application/json')
+            if srv.status==302:
+                self.send_header('Location', '/unexpected')
+            self.send_header('Content-Length',str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+        except OSError:
+            pass  # The timeout test deliberately closes its socket.
+
+
+class PlannerTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(patch.object(Path, 'home', return_value=self.root))
+        self.enterContext(patch.object(offline, 'local_dir', side_effect=lambda name:self.root/name))
+        self.enterContext(patch.object(service, 'single', side_effect=AssertionError('no execution')))
+        self.enterContext(patch.object(service, 'record', side_effect=AssertionError('no reports')))
+        checks = [dict(item=item, state='ok') for item in
+                  ('BetterGI-MCP','管理员权限','游戏客户区','游戏语言','地方特产路线','战斗策略')]
+        self.enterContext(patch.object(service, 'health', return_value=dict(checks=checks,blocks=[])))
+        self.mock = self.enterContext(ThreadingHTTPServer(('127.0.0.1',0), MockModel))
+        self.mock.calls, self.mock.answer, self.mock.status, self.mock.delay = [], INTENT, 200, 0
+        self.base = f'http://127.0.0.1:{self.mock.server_port}'
+        threading.Thread(target=self.mock.serve_forever,args=(.03,),daemon=True).start()
+        self.addCleanup(self.mock.shutdown)
+        self.srv = self.enterContext(desktop.Server())
+        self.srv.timeout = .03
+        self.thread = threading.Thread(target=self.srv.run)
+        self.thread.start()
+        self.addCleanup(self.stop)
+        if self._testMethodName != 'capture':
+            self.session = desktop.request(self.srv,'start',self.srv.start_token)[1]['session']
+        self.openai = dict(provider='openai',baseUrl=self.base+'/v1',model='test-model',apiKey=KEY)
+
+    def stop(self):
+        self.srv.stop = True
+        self.thread.join(4)
+
+    def capture(self):
+        def reply(text, replies):
+            if text=='香菱80级':
+                return 'not JSON'
+            if '剧诗' in text:
+                goal = {'name':'行秋','to':70}
+                if replies == [dict(questions=['行秋现在是多少级？'], answer='60 级')]:
+                    goal['from'] = 60
+                return dict(mode='theater',goals=[goal],summary='优先补练行秋。')
+            return INTENT
+        self.mock.answer = reply
+        self.srv.desk.workspace.update(onboardingDone=True,owned={'摩拉':800000,'天光·紫色':16,'黄金·蓝色':24,
+                                              '雷霆数珠':18,'天云草实':108,'大英雄的经验':115})
+        data = dict(url=self.srv.origin+'/?token='+self.srv.start_token,base=self.base,text=TEXT,
+                    shots='--preview' in sys.argv)
+        subprocess.run(['node','test_ai_ui.js'],cwd=desktop.ROOT,input=json.dumps(data),
+                       text=True,check=True,timeout=60)
+
+    def api(self, path, body=None, status=200):
+        code, result = desktop.request(self.srv,path,self.session,body)
+        self.assertNotIn(KEY,str(result))
+        self.assertEqual(code,status,result)
+        return result
+
+    def test_config_key_and_origin(self):
+        self.assertFalse(self.api('info')['ai']['ready'])
+        self.api('parse_nl',dict(text=TEXT),400)
+        self.assertFalse(self.mock.calls)
+        cfg = self.api('ai_save',self.openai)
+        self.assertTrue(cfg['ready'] and cfg['hasKey'] and cfg['mask'])
+        self.api('theme',dict(value='dark'))
+        folder = self.root/'state'
+        for p in folder.iterdir():
+            self.assertNotIn(KEY.encode(),p.read_bytes())
+        self.assertNotIn('apiKey',(folder/'workspace.json').read_text('utf8'))
+        if os.name=='nt':
+            blob = (folder/'ai-key.dpapi').read_bytes()
+            self.assertEqual(json.loads(ai_planner._dpapi(blob,True))['key'],KEY)
+            self.srv.desk = desktop.Desk()
+            self.assertEqual(self.api('ai_config'),cfg)
+        self.api('ai_test')
+        self.assertEqual(self.mock.calls[-1][:2],('/v1/chat/completions','Bearer '+KEY))
+        other = self.api('ai_save',dict(self.openai,baseUrl=self.base+'/other',apiKey=''))
+        self.assertFalse(other['ready'])
+        self.api('ai_test',status=400)
+        self.assertEqual(len(self.mock.calls),1)
+        self.assertFalse(self.api('ai_clear')['hasKey'])
+        self.assertFalse((folder/'ai-key.dpapi').exists())
+
+    def test_free_speech_and_public_context(self):
+        self.api('ai_save',self.openai)
+        self.api('workspace',dict(roster={'行秋':60},owned={'摩拉':10000}))
+        self.api('preview',dict(text='香菱80级',owned={},roster={'行秋':60},inspect=False,condensed=False))
+        now=datetime.now(timezone.utc).replace(microsecond=0)
+        row=dict(desktop.load(service.PRO/'catalog.json')['hard'][-1], Name='private-import-label',
+                 Begin=(now-timedelta(hours=1)).isoformat(),End=(now+timedelta(hours=1)).isoformat())
+        self.api('import',dict(content=json.dumps([row])))
+        self.mock.answer=dict(INTENT, goals=[dict(GOAL,weapon={'name':'「渔获」','from':60,'to':90}),INTENT['goals'][1]])
+        result=self.api('parse_nl',dict(text=TEXT+'渔获60升90'))
+        plan=result['plan']
+        self.assertEqual(plan['resin'],'original')
+        self.assertEqual([g['characterName'] for g in plan['goals']],['雷电将军','行秋'])
+        self.assertEqual(plan['goals'][0]['weapon']['levelFrom'],60)
+        self.assertTrue(plan['gaps'] and result['breakdown'])
+        self.assertEqual(result['summary'],INTENT['summary'])
+        body=self.mock.calls[0][2]
+        context=json.loads(body['messages'][1]['content'])['context']
+        self.assertEqual(set(context),{'date','weekday','roster','owned','goals','characters','weapons','schedules'})
+        self.assertEqual(context['goals'][0]['name'],'香菱')
+        self.assertEqual(context['roster'],{'行秋':60})
+        self.assertEqual(context['owned'],{'摩拉':10000})
+        self.assertIn('幽境赛季',str(context['schedules']))
+        for private in [KEY,self.session,'private-import-label',str(self.root)]:
+            self.assertNotIn(private,str(body))
+            self.assertNotIn(private,str(self.srv.desk.data['report']))
+        self.api('prepare',dict(ticket=result['ticket'],index=0),400)
+        self.assertEqual(self.api('restore')['plan'],plan)
+        self.assertEqual(len(self.mock.calls),1)
+
+    def test_ollama(self):
+        self.api('ai_save',self.openai)
+        cfg=self.api('ai_save',dict(provider='ollama',model='qwen3:8b'))
+        self.assertEqual(cfg['baseUrl'],ai_planner.OLLAMA)
+        self.api('ai_save',dict(provider='ollama',baseUrl=self.base,model='qwen3:8b'))
+        models=self.api('ai_models',dict(baseUrl=self.base))
+        self.assertEqual(models['models'],['qwen3:8b','gemma3:4b'])
+        self.api('ai_test')
+        self.mock.answer=dict(mode='stygian',goals=[],summary='按本期幽境困难排期核对开放时间。')
+        result=self.api('parse_nl',dict(text='今天能打幽境吗'))
+        self.assertEqual(result['plan']['mode'],'stygian')
+        self.assertEqual([c[0] for c in self.mock.calls],['/api/tags','/api/chat','/api/chat'])
+        self.assertTrue(all(c[1] is None for c in self.mock.calls))
+
+    def test_probe_without_saving_and_local_reinspection(self):
+        self.api('ai_test', self.openai)
+        self.assertFalse(self.api('ai_config')['hasKey'])
+        self.assertFalse((self.root/'state/ai-settings.json').exists())
+        self.api('ai_save', self.openai)
+        goal=dict(GOAL, currentTalents=[1,10,9],talents=[1,10,10],
+                  weapon={'name':'渔获','from':60,'to':90})
+        self.mock.answer=dict(INTENT,goals=[goal])
+        result=self.api('parse_nl',dict(text='雷神战技已满，爆发从9升10，渔获从60升90'))
+        recheck=self.api('preview',dict(text='雷电将军从70→90天赋1/10/9到1/10/10武器「渔获」从60→90',
+                                        owned={},roster={},inspect=True,condensed=False))
+        self.assertEqual(recheck['plan'],result['plan'])
+        self.assertEqual(len(self.mock.calls),2)
+        self.assertTrue(self.api('ai_save',dict(provider='off'))['hasKey'])
+        self.assertFalse(self.api('ai_config')['ready'])
+        self.api('parse_nl',dict(text=TEXT),400)
+        self.assertEqual(len(self.mock.calls),2)
+
+    def test_invalid_intent_and_engine_rejection(self):
+        self.api('ai_save',self.openai)
+        invalid=[dict(INTENT,condensed=True),dict(INTENT,execute=True),dict(INTENT,questions=[1]),
+                 dict(INTENT,summary=KEY),dict(INTENT,mode='farm'),dict(INTENT,goals=[GOAL,GOAL])]
+        for fields in [dict(name='不在名录里'),dict(talents=[1,1,1]),dict(to=75),
+                       {'from':True},dict(artifact=True),dict(fragile=1),dict(talents=[1,10,11]),
+                       dict(weapon=dict(name='渔获',to=90,condensed=True))]:
+            invalid.append(dict(INTENT,goals=[dict(GOAL,**fields)]))
+        for value in invalid:
+            self.mock.answer=value
+            error=self.api('parse_nl',dict(text=TEXT),400)
+            self.assertTrue(error['fallback'])
+        self.mock.answer=dict(INTENT,goals=[dict(GOAL,weapon=dict(name='西风剑',to=90))])
+        self.assertEqual(self.api('parse_nl',dict(text=TEXT),400)['code'],'AI_PLAN')
+        self.assertIsNone(self.srv.desk.ticket)
+        self.assertFalse(self.api('info')['workspace']['goals'])
+
+    def test_unknown_theater_level(self):
+        self.api('ai_save',self.openai)
+        for goal in [{'name':'行秋','to':70},{'name':'行秋','from':1,'to':70}]:
+            self.mock.answer=dict(mode='theater',goals=[goal],summary='先核对行秋的等级。')
+            result=self.api('parse_nl',dict(text='这期剧诗把行秋补到70'))
+            self.assertNotIn('plan',result)
+            self.assertTrue(result['questions'])
+            self.assertFalse(self.api('info')['workspace']['roster'])
+        self.api('workspace',dict(roster={'行秋':65}))
+        self.mock.answer=dict(mode='theater',goals=[{'name':'行秋','to':70}],summary='行秋还差 5 级。')
+        plan=self.api('parse_nl',dict(text='剧诗补到70'))['plan']
+        self.assertEqual(plan['goals'][0]['levelFrom'],65)
+        self.assertFalse(plan['tasks'])
+        self.mock.answer=dict(mode='grow',goals=[],summary='需要补充角色信息。',questions=['想练谁？'])
+        self.assertNotIn('ticket',self.api('parse_nl',dict(text='想练个人')))
+
+    def test_follow_up_level_requires_user_evidence(self):
+        self.api('ai_save',self.openai)
+        text = '剧诗把行秋补到70级'
+        self.mock.answer = dict(mode='theater',goals=[{'name':'行秋','from':60,'to':70}],summary='先练行秋。')
+        questions = self.api('parse_nl',dict(text=text))['questions']
+        replies = [dict(questions=questions, answer='60 级')]
+        result = self.api('parse_nl',dict(text=text,replies=replies))
+        self.assertEqual(result['plan']['goals'][0]['levelFrom'],60)
+        payload = json.loads(self.mock.calls[-1][2]['messages'][1]['content'])
+        self.assertEqual((payload['text'],payload['replies']),(text,replies))
+        self.assertFalse(self.api('info')['workspace']['roster'])
+        for q,a in [('行秋60级对吗？','不对'),('行秋现在是多少级？','50'),('行秋、香菱现在分别是多少级？','60')]:
+            result = self.api('parse_nl',dict(text=text,replies=[dict(questions=[q],answer=a)]))
+            self.assertNotIn('ticket',result)
+            self.assertEqual(result['questions'],questions)
+        calls = len(self.mock.calls)
+        for invalid in [[], [{}], [dict(questions=[],answer='60')], [dict(replies[0],answer=' ')],
+                        [dict(replies[0],execute=True)], replies*13]:
+            self.api('parse_nl',dict(text=text,replies=invalid),400)
+        self.assertEqual(len(self.mock.calls),calls)
+
+    def test_online_models(self):
+        body = dict(self.openai)
+        del body['model']
+        self.assertEqual(self.api('ai_models',body)['models'],['model-a','model-b'])
+        self.assertEqual(self.mock.calls[-1],('/v1/models','Bearer '+KEY,None))
+        self.api('ai_save',self.openai)
+        body['apiKey']=''
+        self.assertEqual(self.api('ai_models',body)['models'],['model-a','model-b'])
+        self.api('ai_models',dict(body,baseUrl=self.base+'/other'),400)
+        self.api('ai_models',dict(body,unknown='x'),400)
+        self.assertEqual(len(self.mock.calls),2)
+
+    def test_failures_and_no_retry(self):
+        for bad in ['file:///x','ftp://localhost','http://user@localhost','http://localhost?key=x',
+                    'http://localhost#x','https://127.0.0.1:99999','http://127.0.0.1/\n']:
+            self.api('ai_save',dict(self.openai,baseUrl=bad),400)
+        self.api('ai_models',dict(baseUrl='http://invalid.example'),400)
+        self.api('ai_save',self.openai)
+        for value in ['not json','{"mode":"grow","mode":"theater"}','{"mode":NaN}']:
+            self.mock.answer=value
+            self.assertEqual(self.api('parse_nl',dict(text=TEXT),400)['code'],'AI_JSON')
+        self.mock.answer=KEY
+        for status,code in [(302,'AI_REDIRECT'),(401,'AI_AUTH'),(500,'AI_HTTP')]:
+            self.mock.status=status
+            self.assertEqual(self.api('parse_nl',dict(text=TEXT),400)['code'],code)
+        self.mock.status=200
+        self.mock.delay=.25
+        with patch.object(ai_planner,'TIMEOUT',.05):
+            self.assertEqual(self.api('parse_nl',dict(text=TEXT),400)['code'],'AI_TIMEOUT')
+        self.assertEqual(len(self.mock.calls),7)
+        self.assertTrue(all(path=='/v1/chat/completions' for path,_,_ in self.mock.calls))
+
+
+if __name__=='__main__':
+    if sys.argv[1:] in (['--preview'], ['--browser']):
+        result=unittest.TextTestRunner().run(PlannerTest('capture'))
+        sys.exit(not result.wasSuccessful())
+    unittest.main()

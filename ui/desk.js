@@ -1,0 +1,1949 @@
+'use strict';
+const $ = id => document.getElementById(id);
+const all = selector => [...document.querySelectorAll(selector)];
+const el = (tag, cls, ...children) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  e.append(...children);
+  return e;
+};
+const span = (...args) => el('span', ...args);
+const small = text => el('small', '', text);
+const strong = text => el('b', '', text);
+const button = (label, action, cls = '') => {
+  const b = el('button', cls, label);
+  b.onclick = action;
+  return b;
+};
+const pressed = (b, yes) => b.setAttribute('aria-pressed', String(yes));
+const symbol = i => $('symbols').content.children[i].cloneNode(true);
+const number = n => n.toLocaleString('zh-CN');
+const asset = path => '/asset/' + path;
+const icon = data => data?.file ? '/icon/' + data.file : '';
+const resinIcon = key => asset('resin_inventory/' + key + '_resin.png');
+const domains = ['忘却之峡','塞西莉亚苗圃','太山府','震雷连山密宫','堇色之庭','砂流之庭','昏识塔','有顶塔','苍白的遗荣','深潮的余响','蕴火的幽墟','深古瞭望所','无光的深都','失落的月庭'];
+const countries = ['蒙德','璃月','稻妻','须弥','枫丹','纳塔','挪德卡莱'];
+const categories = {'talent-book':'天赋书',boss:'首领','local-specialty':'特产',enemy:'魔物','weekly-boss':'周本首领','talent-crown':'天赋素材','weapon-material':'武器突破','character-exp':'角色经验',mora:'通用货币'};
+const topPicks = ['哥伦比娅','兹白','玛薇卡','丝柯克','芙宁娜','雷电将军'];
+const levels = [50,60,70,80,90];
+const media = matchMedia('(prefers-color-scheme: dark)');
+const themes = ['system','light','dark'];
+let mode = 'system', session, heartbeat, ended = false, busy = false, focusAfterWork;
+let info, icons, env, dates, current, ticket, approval, condensed = false, command = '', changed = false;
+let rounds = 1;
+let savedGrowth = [], removalOrder, timer, selection = '', filter = '', poolMode, editing, manual = false;
+let pending = Promise.resolve(), revision = 0, dirty = false;
+let materialFilter = '', refreshStock = false, dragged = null;
+let aiMode = 'off', aiSource = '';
+let followUp = null, connectionWatch = null;
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const owned = Object.create(null), roster = Object.create(null);
+const tiles = new Map();
+
+async function api(name, body = {}, key = session) {
+  let response;
+  try {
+    response = await fetch('/api/' + name, {
+      method:'POST', credentials:'omit', mode:'same-origin', keepalive:name === 'leave' || name === 'workspace',
+      headers:{'Content-Type':'application/json','X-Desk-Key':key}, body:JSON.stringify(body)
+    });
+  } catch {
+    throw Error('本地服务未响应，请重新打开 BGI Compass。');
+  }
+  const data = await response.json();
+  if (!response.ok) throw Object.assign(Error(data.error || '连接已失效，请重新启动 BGI Compass。'),
+    {code:data.code,requestId:data.requestId});
+  return data;
+}
+function explain(err) {
+  const hints = {
+    ...info?.errorHints,
+    BUSY:'请稍候再试。', INVALID_PLAN:'请核对角色、等级和天赋。',
+    INVALID_REQUEST:'请核对输入后重试。', INVALID_JSON:'请选择 UTF-8 编码的 JSON 文件。',
+    STALE_PREVIEW:'请重新预览目标。', HEALTH_FAILED:'请在准备页重新检查。'
+  };
+  const hint = hints[err.code];
+  const message = err.message || hint || '操作未完成，请稍后重试。';
+  return message + (hint && !message.includes(hint) && !message.includes('请') ? ' '+hint : '') +
+    (err.requestId ? ' · 请求号 '+err.requestId.slice(0,8) : '');
+}
+function toast(text, action, label='撤回', error=false) {
+  const host = $('toast');
+  host.querySelector('.brief')?.remove();
+  const long = error && text.length>52;
+  const item = el('div','notice'+(!action && !long?' brief':''));
+  if (long) {
+    item.append(el('details','',el('summary','',text.slice(0,32)+'…'),span('',text)));
+    const close = button('×',()=>item.remove(),'round');
+    close.setAttribute('aria-label','关闭提示'); item.append(close);
+  } else {
+    item.append(span('',text));
+    if (action) {
+      const deadline = Date.now()+5000;
+      item.append(button(label,()=>{
+        if (busy || ended || Date.now()>=deadline) return;
+        item.remove(); action();
+      }));
+    }
+    setTimeout(()=>item.remove(),action?5000:error?4800:2800);
+  }
+  host.append(item);
+  host.scrollTop = host.scrollHeight;
+  return item;
+}
+function report(err,prefix='') {
+  const message = prefix+explain(err);
+  if ($('picker').open) $('pickerError').textContent = message;
+  else toast(message,null,'',true);
+}
+async function work(fn, commandStatus = '', quiet = false) {
+  if (busy || ended) return;
+  busy = true;
+  const prior = document.activeElement;
+  $('pickerError').textContent = '';
+  let notice;
+  if (commandStatus) {
+    $('goal').setAttribute('aria-busy','true');
+    $('preview').disabled = $('reply').disabled = true;
+    $('preview').textContent = commandStatus;
+  }
+  const wait = commandStatus || quiet ? null : setTimeout(()=>{ if (!$('picker').open) notice = toast('正在处理…'); },900);
+  for (const e of all('main,header,footer,dialog')) e.inert = true;
+  try {
+    clearTimeout(timer);
+    await pending;
+    if (dirty || refreshStock) await writeDraft();
+    await fn();
+  } catch (err) {
+    report(err);
+  } finally {
+    clearTimeout(wait); notice?.remove();
+    if (commandStatus) {
+      $('goal').removeAttribute('aria-busy');
+      $('preview').disabled = $('reply').disabled = false;
+      $('preview').textContent = '↵';
+    }
+    busy = false;
+    for (const e of all('main,header,footer,dialog')) e.inert = ended;
+    controls();
+    const target = $('review').open ? $('cancel') : focusAfterWork || prior;
+    focusAfterWork = null;
+    if (!quiet && !ended && target?.isConnected) target.focus({preventScroll:true});
+  }
+}
+function theme() {
+  document.documentElement.dataset.theme = mode === 'system' ? (media.matches ? 'dark' : 'light') : mode;
+  const pos = themes.indexOf(mode);
+  $('theme').replaceChildren(symbol(pos));
+  $('theme').title = ['跟随系统','浅色','深色'][pos] + ' · 切换到' + ['浅色','深色','跟随系统'][pos];
+  $('theme').setAttribute('aria-label',$('theme').title);
+}
+function art(src, label, rank, cls = '') {
+  const box = span('art ' + cls);
+  if (rank) box.dataset.rank = rank;
+  box.title = label;
+  const fallback = span('fallback', Array.from(label)[0] || '✦');
+  box.append(fallback);
+  if (src) {
+    const img = new Image();
+    img.alt = ''; img.draggable = false;
+    img.onload = () => { fallback.remove(); img.classList.add('loaded'); };
+    img.onerror = () => img.remove();
+    img.src = src;
+    box.append(img);
+  }
+  return box;
+}
+function portrait(name) {
+  const a = icons.avatars[name];
+  const box = art(icon(a),name,a?.rank,'avatar');
+  box.dataset.el = a?.element || '';
+  return box;
+}
+function element(key) {
+  const box = art(icon(icons.elements[key]), key);
+  box.dataset.el = key;
+  return box;
+}
+function ring(value = 0) {
+  const e = $('ring').content.firstElementChild.cloneNode(true);
+  setRing(e, value);
+  return e;
+}
+function setRing(e, value) {
+  const arc = e.querySelector('circle+circle');
+  arc.setAttribute('stroke-dasharray',value+' 100');
+  arc.style.opacity = value ? '1' : '0';
+  e.querySelector('b').textContent = value+'%';
+}
+function step(label, initial, min, max, update) {
+  const input = el('input');
+  input.type = 'number'; input.min = min; input.max = max; input.value = initial;
+  input.setAttribute('aria-label',label);
+  function apply(n) {
+    const value = Math.min(max,Math.max(min,Math.floor(Number(n) || 0)));
+    if (input.valueAsNumber!==value) input.value = value;
+    update(value);
+  }
+  input.oninput = () => {
+    if (!input.value) return;
+    apply(input.valueAsNumber);
+  };
+  input.onblur = () => { if (!input.value) apply(min); };
+  const adjust = (event,direction) => apply(+input.value+direction*(event.shiftKey?10:1));
+  input.onkeydown = event=>{
+    if (event.key!=='ArrowUp' && event.key!=='ArrowDown') return;
+    event.preventDefault(); adjust(event,event.key==='ArrowUp'?1:-1);
+  };
+  const minus = button('−',e=>adjust(e,-1));
+  const plus = button('+',e=>adjust(e,1));
+  minus.title = plus.title = input.title = '按住 Shift 每次调整 10';
+  minus.setAttribute('aria-label','减少'+label); plus.setAttribute('aria-label','增加'+label);
+  return span('step',minus,input,plus);
+}
+function materialTitle(group,category,rank) {
+  if (category === 'talent-book') return '「'+group+'」的'+['','','教导','指引','哲学'][rank];
+  if (category === 'weapon-material') return Object.keys(icons.materials).find(n =>
+    n.startsWith(group) && icons.materials[n].category==='武器突破素材' && icons.materials[n].rank===rank);
+}
+function bossArt() {
+  return art(asset('boss/wolf.png'),'幽境困难',5);
+}
+function domainLabel(t) {
+  const i = domains.indexOf(t.domain);
+  const region = countries[Math.floor(i/2)];
+  const category = i%2 ? 'weapon-material' : 'talent-book';
+  const ranks = category==='weapon-material' ? [5,4,3,2] : [4,3,2];
+  const title = ranks.map(rank=>materialTitle(t.group,category,rank)).find(n=>icons.materials[n]?.file);
+  const item = icons.materials[title];
+  const image = art(icon(item),title || t.group,item?.rank,'domainArt');
+  return span('material',image,span('',t.domain,small([region,t.group].filter(Boolean).join(' · '))));
+}
+function material(row) {
+  const {group,name,category} = row;
+  const rank = ['','','绿色','蓝色','紫色','金色'].indexOf(name.split('·').at(-1));
+  const title = materialTitle(group,category,rank) || name;
+  const item = icons.materials[title], boss = info.bosses[name];
+  const src = icon(item) || (boss ? asset('boss/'+boss+'.png') : '');
+  const img = art(src, title, item?.rank || (rank > 0 ? rank : 3));
+  const desc = categories[category] || '养成素材';
+  const label = span('',title,small(boss ? desc+' · '+boss : desc));
+  return span('material',img,label);
+}
+function goalText(g) {
+  const from = g.talentFrom.join(g.talentFrom.includes(10)?'/':'');
+  let text = g.characterName+'从'+g.levelFrom+'→'+g.levelTo+'天赋'+from+'到'+g.talentTo.join('/');
+  if (g.weapon) text += '武器'+g.weapon.weaponName+(g.weapon.levelFrom>1?'从'+g.weapon.levelFrom+'→':'')+g.weapon.levelTo;
+  return text;
+}
+function goalList() {
+  return savedGrowth;
+}
+function hero(g, i) {
+  const name = g.characterName, a = icons.avatars[name];
+  const w = g.weapon, weapon = w && icons.weapons[w.weaponName.replace(/[「」]/g,'')];
+  const meta = span('who',span('affinity',element(a.element),span('',a.element+'元素')),span('separator'));
+  if (w) meta.append(span('equipment',art(icon(weapon),w.weaponName,null,'weapon'),w.weaponName+' '+w.levelTo));
+  else meta.append(info.profiles[name].weapon);
+  const identity = el('div','identity',el('h2','',name),span('stars','★'.repeat(a.rank)),meta);
+  const stat = (label,from,to,cls) => el('div','stat '+cls,small(label),el('b','',from,span('arrow','→'),to));
+  const tools = el('div','heroTools',button('编辑',()=>picker(false,i)),button('移除',()=>removeGoal(i),'remove'));
+  if (goalList().length > 1) {
+    const move = (label,offset) => {
+      const b = button(label,()=>reorder(i,i+offset),'move');
+      b.dataset.edge = String(i+offset<0 || i+offset>=goalList().length);
+      b.setAttribute('aria-label',label+name);
+      return b;
+    };
+    tools.prepend(move('上移',-1),move('下移',1));
+  }
+  const card = el('article','hero',portrait(name),identity,stat('等级',g.levelFrom,g.levelTo,'level'),
+    stat('天赋',g.talentFrom.join('/'),g.talentTo.join('/'),'talent'),tools,span('readiness',ring(),small('备齐度')));
+  card.dataset.el = a.element;
+  card.dataset.name = name;
+  if (current.plan.mode==='theater') {
+    tools.replaceChildren(button('剧诗备战',()=>openPage('activity')));
+  } else if (goalList().length>1) {
+    card.prepend(span('grip',span('dots'),small(String(i+1))));
+    card.draggable = true;
+    let onTool = false;
+    card.onpointerdown = e=>{ onTool = !!e.target.closest('button'); };
+    card.ondragstart = e=>{
+      if (changed || busy || onTool) { e.preventDefault(); return; }
+      dragged = i;
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain',name);
+      card.classList.add('dragging');
+    };
+    card.ondragover = e=>{
+      if (dragged===null || dragged===i) return;
+      e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+      const marker = dragged<i?'insertAfter':'insertBefore';
+      if (!card.classList.contains(marker)) {
+        for (const c of all('#heroes .insertBefore,#heroes .insertAfter')) c.classList.remove('insertAfter','insertBefore');
+        card.classList.add(marker);
+      }
+    };
+    card.ondragleave = e=>{ if (!card.contains(e.relatedTarget)) card.classList.remove('insertAfter','insertBefore'); };
+    card.ondragend = stopDragging;
+    card.ondrop = e=>{
+      if (dragged===null) return;
+      e.preventDefault();
+      const from = dragged;
+      stopDragging(); reorder(from,i);
+    };
+  }
+  return card;
+}
+function stopDragging() {
+  dragged = null;
+  for (const c of all('#heroes .hero')) c.classList.remove('dragging','insertAfter','insertBefore');
+}
+function reorder(from,to) {
+  if (from===to || changed || to<0 || to>=goalList().length) return;
+  work(async()=>{
+    const order = goalList().map(g=>g.characterName);
+    const [name] = order.splice(from,1);
+    order.splice(to,0,name);
+    const before = new Map(all('#heroes .hero').map(c=>[c.dataset.name,c.getBoundingClientRect().top]));
+    resume(await api('reorder',{order}));
+    for (const c of all('#heroes .hero')) {
+      const offset = before.get(c.dataset.name)-c.getBoundingClientRect().top;
+      if (offset && !reducedMotion.matches)
+        c.animate([{transform:'translateY('+offset+'px)'},{transform:'none'}],{duration:190,easing:'cubic-bezier(.2,.8,.2,1)'});
+      if (c.dataset.name===name) {
+        const moves = c.querySelectorAll('.move');
+        const next = moves[to>from?1:0];
+        focusAfterWork = next.disabled ? c.querySelector('.move:enabled') : next;
+      }
+    }
+  });
+}
+function removeGoal(i) {
+  const list = [...goalList()];
+  // Consecutive removals share the order before the first deletion, even for FIFO undo.
+  const order = removalOrder || list.map(g=>g.characterName);
+  const [removed] = list.splice(i,1);
+  work(async()=>{
+    if (list.length) await preview(list.map(goalText).join('；'),false,false);
+    else { await api('clear'); resetPlan(); }
+    removalOrder = order;
+    toast('已移除',()=>work(async()=>{
+      const goals = [...goalList()];
+      if (goals.some(g=>g.characterName===removed.characterName)) return toast('该角色已在计划中');
+      const rank = order.indexOf(removed.characterName);
+      const next = goals.findIndex(g=>order.indexOf(g.characterName)>rank);
+      const consecutive = removalOrder===order;
+      goals.splice(consecutive ? (next<0 ? goals.length : next) : i,0,removed);
+      await preview(goals.map(goalText).join('；'),false,false);
+      if (consecutive) removalOrder = order;
+      openPage('planner');
+    }));
+  });
+}
+function clearPlan() {
+  work(async()=>{
+    await api('clear');
+    resetPlan();
+  });
+}
+function resetPlan() {
+  dismissAI();
+  removalOrder = null;
+  manual = false; materialFilter = '';
+  current = ticket = null; condensed = changed = false;
+  savedGrowth = [];
+  $('goal').value = command = '';
+  renderPlan(); controls();
+}
+function progress() {
+  const plan = current.plan;
+  const available = {...owned};
+  const blocks = plan.goals.map(()=>[]);
+  for (const x of plan.gaps) {
+    const perGoal = new Map();
+    for (const a of x.allocations) {
+      const used = Math.min(a.need,available[x.name] || 0);
+      available[x.name] = (available[x.name] || 0)-used;
+      for (const i of a.roles) {
+        if (!a.need) continue;
+        const row = perGoal.get(i) || {need:0,used:0};
+        row.need+=a.need; row.used+=used;
+        perGoal.set(i,row);
+      }
+    }
+    for (const [i,v] of perGoal) blocks[i].push(v);
+  }
+  all('.hero .ring').forEach((r,i) => {
+    const rows = blocks[i];
+    let sum = 0;
+    for (const x of rows) {
+      sum += x.used/x.need;
+    }
+    setRing(r,sum===rows.length ? 100 : Math.min(99,Math.round(100*sum/rows.length)));
+  });
+  const items = new Map(plan.gaps.map(x=>[x.name,x]));
+  let count = 0;
+  for (const row of all('#rows .line')) {
+    const item = items.get(row.dataset.name);
+    if (item.category==='character-exp' && row.children[1].textContent!==number(item.need))
+      row.children[1].textContent = number(item.need);
+    const gap = Math.max(0,item.need-(owned[item.name] || 0));
+    const tag = row.querySelector('.amount');
+    const label = gap ? number(gap) : '已齐';
+    if (tag.textContent!==label) {
+      tag.textContent = label;
+      tag.className = 'amount '+(gap ? 'gap' : 'ok');
+    }
+    row.querySelector('.bar').style.width = (gap ? 1-gap/item.need : 1)*100+'%';
+    if (!gap) count++;
+  }
+  $('total').textContent = '已齐 '+count+' / '+plan.gaps.length+' 项';
+  $('clearStock').disabled = !Object.values(owned).some(Boolean);
+  filterRows();
+}
+function filterRows() {
+  let visible = 0;
+  for (const row of all('#rows .line')) {
+    const match = !materialFilter || (materialFilter==='missing' ?
+      !!row.querySelector('.gap') || row.matches(':focus-within') : row.dataset.category===materialFilter);
+    if (row.hidden===match) row.hidden = !match;
+    if (match) visible++;
+  }
+  $('rows').querySelector('.emptyNote').hidden = !!visible;
+}
+function filters(rows) {
+  const options = [['','全部'],['missing','仅缺口'],...Object.entries(categories).filter(([key])=>rows.some(r=>r.category===key))];
+  if (!options.some(([key])=>key===materialFilter)) materialFilter = '';
+  $('categories').replaceChildren(...options.map(([key,title])=>{
+    const b = button(title,()=>{
+      if (materialFilter===key) return;
+      materialFilter = key;
+      for (const item of $('categories').children) pressed(item,item===b);
+      filterRows();
+    });
+    pressed(b,key===materialFilter);
+    return b;
+  }));
+}
+async function writeDraft() {
+  const version = revision;
+  if (dirty) {
+    await api('workspace',{owned,roster,revision});
+    if (version!==revision) return;
+    dirty = false;
+  }
+  if (!refreshStock || ended) return;
+  const result = await api('restore');
+  if (version!==revision) return;
+  refreshStock = false;
+  current = result;
+  ticket = changed ? null : result.ticket;
+  progress(); renderTasks(); controls();
+}
+function persist(stockChanged=false) {
+  ticket = null; dirty = true; revision++; rounds = 1; $('collect').checked = false;
+  if (condensed) {
+    condensed = false;
+    $('budget').removeAttribute('title');
+    controls();
+  }
+  if (stockChanged) {
+    refreshStock = true;
+    progress(); controls();
+    $('budget').setAttribute('aria-busy','true');
+  }
+  clearTimeout(timer);
+  timer = setTimeout(()=>{
+    pending = pending.then(writeDraft).catch(err=>{
+      if (refreshStock) $('budget').textContent = '预算待更新';
+      report(err,dirty?'草稿未保存。':'重算失败。');
+    });
+  },240);
+}
+function resume(result) {
+  dismissAI();
+  removalOrder = null;
+  condensed = changed = manual = false; rounds = 1; $('collect').checked = false;
+  current = result; ticket = result.ticket;
+  savedGrowth = current.plan.goals;
+  $('goal').value = command = goalList().map(goalText).join('；');
+  dates = result.schedules;
+  renderPlan(); activities(); controls();
+}
+function stock(row,n) {
+  if ((owned[row.name] || 0)===n) return;
+  if (n) owned[row.name] = n; else delete owned[row.name];
+  persist(true);
+}
+function syncStock() {
+  if (current?.plan.mode==='grow') {
+    for (const row of all('#rows .line')) row.querySelector('input').value = owned[row.dataset.name] || 0;
+  }
+  persist(current?.plan.mode==='grow');
+}
+let bagNotice;
+function accountNames() {
+  return Object.keys(info.workspace.accountChars).sort((a,b)=>
+    info.workspace.accountChars[b].level-info.workspace.accountChars[a].level ||
+    icons.avatars[b].rank-icons.avatars[a].rank || info.names.indexOf(b)-info.names.indexOf(a));
+}
+function picks() {
+  const names = accountNames();
+  return names.length ? names.slice(0,6) : topPicks;
+}
+function initialGoal(name) {
+  const c = info.workspace.accountChars[name];
+  if (!c) return null;
+  const g = {characterName:name,levelFrom:c.level,levelTo:90,talentFrom:c.talents,
+    talentTo:c.talents.map((v,i)=>Math.max(v,[1,8,8][i]))};
+  if (c.weapon) g.weapon = {weaponName:c.weapon.name,levelFrom:c.weapon.level,levelTo:90};
+  return g;
+}
+function quickGoal(name) {
+  const g = initialGoal(name);
+  return g ? goalText(g) : name+'从1级升到90级，天赋1/8/8';
+}
+function pickLabel(b,name) {
+  b.append(name);
+  const c = info.workspace.accountChars[name];
+  if (c) b.append(small('Lv. '+c.level));
+  return b;
+}
+function renderAccount() {
+  const count = accountNames().length;
+  $('accountHint').textContent = (count ? '已同步 '+count+' 名角色' : '从文件导入角色与材料，或只读同步角色与装备') +
+    (info.mhy.hasCookie ? '　·　米游社 '+info.mhy.uid : '');
+  $('clearMhy').hidden = !info.mhy.hasCookie;
+  $('cookie').placeholder = info.mhy.hasCookie ? '已保存 Cookie，留空即可同步' : '粘贴米游社 Cookie';
+  $('empty').querySelector('h1').textContent = count ? '从你的角色中选择养成目标' : '选一个想练的角色开始';
+  $('popular').replaceChildren(...picks().map(name=>pickLabel(
+    button(portrait(name),()=>work(()=>preview(quickGoal(name),false,false)),'popular'),name)));
+}
+async function acceptSync(result, plan=false, silent=false) {
+  info.workspace.lastSync = result.lastSync;
+  syncLabel();
+  revision = result.revision;
+  ticket = null; condensed = false; rounds = 1; $('collect').checked = false;
+  info.workspace.accountChars = result.accountChars;
+  info.mhy = result.mhy;
+  for (const [dest,source] of [[roster,result.roster],[owned,result.owned]]) {
+    for (const k of Object.keys(dest)) delete dest[k];
+    Object.assign(dest,source);
+  }
+  renderAccount(); activities();
+  if (wizardStep===4 || wizardStep===5) renderWizard();
+  bagNotice?.remove();
+  if (result.undo) {
+    const parts = [];
+    if (result.characterCount) parts.push(result.characterCount+' 名角色');
+    if (result.materialCount) parts.push(result.materialCount+' 项材料');
+    const msg = (plan && !result.characterCount?'已导入 ':'已同步 ')+parts.join('、')+
+      (result.skipped?'，另有 '+result.skipped+' 名未匹配':'');
+    bagNotice = toast(msg,()=>work(async()=>acceptSync(await api('sync_undo',{token:result.undo}))));
+  } else if (!silent) toast('已撤回同步');
+  if (current?.plan.mode==='grow') {
+    for (const row of all('#rows .line')) row.querySelector('input').value = owned[row.dataset.name] || 0;
+    if (result.goalsChanged) {
+      const restored = await api('restore');
+      if (!changed) resume(restored);
+      else {
+        current = restored;
+        savedGrowth = current.plan.goals;
+        renderPlan();
+      }
+    } else {
+      refreshStock = true;
+      await writeDraft();
+    }
+  }
+}
+function importBag(files, account=false) {
+  work(async()=>{
+    if (!account && current?.plan.mode!=='grow') throw Error('请先预览养成目标。');
+    const [file] = files;
+    if (files.length!==1 || !/\.json$/i.test(file.name)) throw Error('请选择一个 GOOD JSON。');
+    if (file.size>2097152) throw Error('文件不能超过 2 MiB。');
+    let content;
+    try {
+      content = new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());
+      JSON.parse(content);
+    } catch { throw Error('无法读取文件，请检查 JSON 格式和 UTF-8 编码。'); }
+    const scope = account?'account':current.plan.gaps.map(x=>x.name);
+    const result = await api('good',{content,scope,modified:file.lastModified});
+    if (account) loginOpen(false);
+    await acceptSync(result,!account);
+  });
+}
+let scanTimer, checking = false, notifiedStamp = 0, labelTimer;
+function syncLabel(message='') {
+  clearTimeout(labelTimer);
+  const last = info.workspace.lastSync;
+  const minutes = Math.max(0,Math.floor((Date.now()-last)/60000));
+  const age = minutes<1 ? '刚刚' : minutes<60 ? minutes+' 分钟前' :
+    minutes<1440 ? Math.floor(minutes/60)+' 小时前' : Math.floor(minutes/1440)+' 天前';
+  $('syncTime').textContent = message || (last ? '上次同步 · '+age : '尚未同步');
+  labelTimer = setTimeout(()=>syncLabel(),message ? 8000 : 60000);
+}
+function importLatest(account) {
+  return work(async()=>{
+    const scope = account ? 'account' : current.plan.gaps.map(x=>x.name);
+    const result = await api('good_latest',{scope});
+    if (account) loginOpen(false);
+    await acceptSync(result,!account);
+  });
+}
+function queueProgress(delay=250) {
+  clearTimeout(scanTimer);
+  scanTimer = setTimeout(()=>refreshProgress(),delay);
+}
+async function refreshProgress(manual=false) {
+  if (ended || document.querySelector('dialog[open]')) return;
+  if (busy || checking || dirty || refreshStock) {
+    if (busy || checking) queueProgress(800);
+    return;
+  }
+  const version = revision;
+  checking = true;
+  $('refreshProgress').disabled = true;
+  if (manual) syncLabel('正在刷新…');
+  try {
+    const result = await api('progress',{manual});
+    if (ended) return;
+    if (result.status==='busy') return queueProgress(800);
+    if (result.available && result.stamp!==notifiedStamp && !document.hidden && version===revision) {
+      notifiedStamp = result.stamp;
+      toast('发现更新的 GOOD 文件',()=>importLatest(true),'一键同步');
+    }
+    if (result.status==='failed') return syncLabel('角色同步暂不可用');
+    if (busy || dirty || version!==revision || document.querySelector('dialog[open]')) return;
+    if (result.refresh) {
+      await work(async()=>{
+        try {
+          const synced = await api('progress_apply',{refresh:result.refresh,revision});
+          if (synced.unchanged) {
+            info.workspace.lastSync = synced.lastSync;
+            syncLabel();
+          } else await acceptSync(synced,false,true);
+        } catch { syncLabel('进度暂未更新'); }
+      },'',true);
+    } else {
+      if (current?.plan.mode==='grow') progress();
+      syncLabel(manual ? (result.stamp ? '本地进度已刷新' : '已刷新 · 未找到 GOOD 文件') : '');
+    }
+  } catch { syncLabel('进度暂未更新'); }
+  finally { checking = false; $('refreshProgress').disabled = false; }
+}
+function loginOpen(show) {
+  $('login').hidden = !show;
+  $('accountMhy').setAttribute('aria-expanded', String(show));
+  if (show) $('cookie').focus(); else $('cookie').value = '';
+}
+function bindAccount() {
+  $('refreshProgress').onclick = ()=>refreshProgress(true);
+  $('latestBag').onclick = ()=>importLatest(false);
+  $('latestAccount').onclick = ()=>importLatest(true);
+  syncLabel();
+  renderAccount();
+  $('poolSync').onclick = ()=>{
+    openPage('setup');
+    $('account').scrollIntoView({block:'nearest'});
+    $('accountGood').focus({preventScroll:true});
+  };
+  $('accountGood').onclick = ()=>$('accountFile').click();
+  $('accountFile').onchange = ()=>{
+    const files = [...$('accountFile').files]; $('accountFile').value = '';
+    if (files.length) importBag(files,true);
+  };
+  $('accountMhy').onclick = ()=>loginOpen($('login').hidden);
+  $('syncMhy').onclick = ()=>work(async()=>{
+    const cookie = $('cookie').value.trim();
+    $('cookie').value = '';
+    if (!cookie && !info.mhy.hasCookie) throw Error('请先粘贴米游社 Cookie。');
+    const result = await api('mhy_sync',{cookie});
+    loginOpen(false);
+    await acceptSync(result);
+  });
+  $('clearMhy').onclick = ()=>work(async()=>{
+    info.mhy = await api('mhy_clear');
+    loginOpen(false); renderAccount(); toast('已清除米游社凭据');
+  });
+}
+function clearStock() {
+  const snapshot = {...owned};
+  for (const key of Object.keys(owned)) delete owned[key];
+  syncStock();
+  toast('已清空库存',()=>{
+    for (const [key,n] of Object.entries(snapshot)) owned[key] ??= n;
+    syncStock();
+  });
+}
+function renderPlan() {
+  $('empty').hidden = !!current;
+  const theater = current?.plan.mode==='theater';
+  const show = current?.plan.mode==='grow' || theater;
+  $('bento').hidden = !show || !current.plan.goals.length;
+  $('latestBag').hidden = $('importBag').hidden = $('clearStock').hidden = theater;
+  $('heroes').replaceChildren(...(show ? current.plan.goals.map(hero) : []));
+  if (show) {
+    if (theater && !current.plan.goals.length)
+      $('heroes').append(el('article','hero',el('h2','','剧诗备战'),button('查看角色池',()=>openPage('activity'),'soft')));
+    const rows = [...current.plan.gaps].sort((a,b)=>Object.keys(categories).indexOf(a.category)-Object.keys(categories).indexOf(b.category));
+    $('rows').replaceChildren(...rows.map(x=>{
+      const mat = material(x);
+      const quantity = theater ? span('',number(owned[x.name] || 0)) :
+        step(x.name+'已有',owned[x.name] || 0,0,Number.MAX_SAFE_INTEGER,n=>stock(x,n));
+      const line = el('div','line',mat,span('',number(x.need)),quantity,span('amount'),span('bar'));
+      line.dataset.category = x.category; line.dataset.name = x.name; line.dataset.rank = mat.firstChild.dataset.rank;
+      return line;
+    }));
+    $('rows').append(el('div','emptyNote',rows.length?'材料已备齐':'目标已达成'));
+    filters(rows);
+    progress();
+  } else if (current?.plan.mode === 'stygian') {
+    $('heroes').append(el('article','hero',bossArt(),el('h2','','幽境困难'),span('muted',current.tasks[0] || '当前未开放'),
+      button('返回养成计划',()=>savedGrowth.length ? work(async()=>resume(await api('restore'))) : clearPlan(),'soft')));
+  }
+  renderTasks();
+}
+function renderTasks() {
+  const plan = current?.plan;
+  const day = new Date(Date.now()+4*3600000).getUTCDay() || 7;
+  $('today').textContent = '星期'+'一二三四五六日'[day-1];
+  const previousCards = new Map(all('.domain').map(card=>[card.dataset.key,card]));
+  const nextCards = [];
+  $('task').replaceChildren();
+  const budget = plan?.budget;
+  $('budget').removeAttribute('aria-busy');
+  const total = budget?.total;
+  $('budget').textContent = !total ? '' : !total.resin && budget.excluded.length ?
+    '剩余材料暂无体力估算' : !total.resin ? '已备齐' :
+    '≈ '+number(total.resin)+' 体力 · 约 '+number(Math.ceil(total.days))+' 天'+(budget.excluded.length?'（部分材料）':'');
+  $('budget').title = budget ? [total?.resin?'折合 '+number(total.days)+' 天':'','世界等级 '+budget.worldLevel+' · 每日恢复 '+budget.dailyResin+' 点',
+    budget.round?'本轮折合 '+budget.round.resin+' 原粹':'',
+    budget.excluded.length?'未计入 '+budget.excluded.join('、'):'',
+    ...plan.notes.filter(n=>n.includes('共用'))].filter(Boolean).join('\n') : '';
+  (plan?.tasks || []).forEach((t,index)=>{
+    if (t.kind === 'domain' && !plan.gaps.some(x=>x.group===t.group && x.need>(owned[x.name]||0))) return;
+    $('task').add(new Option(t.kind==='domain'?t.domain+' · '+t.group:current.tasks[index],String(index)));
+    if (t.kind !== 'domain') return;
+    const key = day+'-'+t.domain+'-'+t.group;
+    let card = previousCards.get(key);
+    if (!card) {
+      const days = span('days',...Array.from('一二三四五六日',(label,i)=>{
+        const d = i+1;
+        return span(d===day?'now':d===7||d===t.row||d===t.row+3?'open':'',label);
+      }));
+      card = button(domainLabel(t),()=>{
+        manual = true; $('task').value = card.dataset.index; chooseTask();
+      },'domain');
+      card.dataset.key = key;
+      card.append(el('small','reason'),days);
+    }
+    const reasons = t.reasons.filter(r=>r!=='今日开放').map(r=>r.replace(' 名角色',' 人'));
+    const why = card.querySelector('.reason');
+    why.textContent = reasons.join(' · ');
+    if (t.priority===1) why.prepend(span('badge','首选'));
+    card.title = (t.priority===1?'今日最推荐先刷 · ':'')+t.reasons.join(' · ');
+    card.dataset.index = index;
+    nextCards.push(card);
+  });
+  const list = $('domains');
+  if (list.children.length!==nextCards.length || nextCards.some((card,i)=>card!==list.children[i]))
+    list.replaceChildren(...nextCards);
+  const options = [...$('task').options];
+  if (!options.length) {
+    $('task').add(new Option('暂无任务',''));
+    $('domains').append(el('div','emptyNote','今天没有待刷秘境'));
+    manual = false;
+  } else {
+    const selected = manual && options.find(o=>o.text===selection);
+    if (!selected) manual = false;
+    $('task').value = (selected || options[0]).value;
+  }
+  chooseTask();
+}
+function chooseTask() {
+  selection = $('task').selectedOptions[0]?.text || '';
+  for (const b of all('.domain')) {
+    const active = b.dataset.index === $('task').value;
+    b.classList.toggle('selected',active); pressed(b,active);
+  }
+}
+function controls() {
+  const ready = env && !env.reason;
+  $('live').classList.toggle('ok',!!ready);
+  $('live').lastElementChild.textContent = ready ? '已就绪' : env ? '未就绪' : '待检查';
+  $('setupLink').hidden = !!ready;
+  for (const b of all('.move')) b.disabled = changed || b.dataset.edge==='true';
+  $('condensed').disabled = !current || changed || current.plan.mode==='theater';
+  $('save').disabled = !current || changed || (current.plan.mode==='theater' && !ticket);
+  $('task').disabled = !$('task').value || changed;
+  $('run').disabled = !ready || $('task').disabled || !current || refreshStock;
+  const grow = current?.plan.mode==='grow' && !changed;
+  if (!grow || condensed) rounds = 1;
+  const gaps = grow ? current.plan.gaps.filter(x=>['local-specialty','enemy'].includes(x.category) && x.gap>0) : [];
+  $('collect').disabled = !gaps.length || refreshStock;
+  if ($('collect').disabled) $('collect').checked = false;
+  $('collect').parentNode.title = gaps.length?'仅采集 '+gaps.map(x=>x.name).join('、'):'当前没有采集缺口';
+  pressed($('original'),!condensed && rounds===1); pressed($('condensed'),condensed);
+  for (const b of all('#resins [data-rounds]')) {
+    b.disabled = !grow;
+    pressed(b,Number(b.dataset.rounds)===rounds);
+  }
+  $('run').textContent = rounds>1 || $('collect').checked?'核对计划':'开始刷一次';
+}
+async function preview(text, inspect = false, resin = condensed) {
+  ticket = null;
+  const theater = /^(幻想真境)?剧诗/.test(text.trim());
+  if (theater || text!==command) { resin = false; rounds = 1; $('collect').checked = false; }
+  const body = {text,roster,owned:{},inspect:inspect || resin,condensed:resin};
+  const result = await api('preview',body);
+  if (text!==command || !aiSource) dismissAI();
+  if (text!==command) manual = false;
+  dates = result.schedules;
+  if (result.env) { env = result.env; renderChecks(); }
+  if (result.plan.mode === 'theater') {
+    condensed = false;
+    for (const g of result.plan.goals) if (g.levelSource==='manual') roster[g.characterName] = g.levelFrom;
+    $('goal').value = command; changed = false; openPage('activity'); return;
+  }
+  const sameGrowth = result.plan.mode==='grow' && current?.plan.mode==='grow' && text===command;
+  current = result; ticket = result.ticket; condensed = resin;
+  command = text; $('goal').value = aiSource || text; changed = false;
+  if (result.plan.mode === 'grow') {
+    savedGrowth = result.plan.goals;
+    removalOrder = null;
+  }
+  if (sameGrowth) renderTasks(); else renderPlan();
+  activities(); controls();
+}
+
+function picker(pool = false, index = -1) {
+  poolMode = pool; editing = index; filter = '';
+  $('pickerError').textContent = $('find').value = '';
+  $('pickerTitle').textContent = pool ? '加入角色池' : '添加角色';
+  $('editor').hidden = true; $('browse').hidden = false;
+  if (index >= 0) edit(goalList()[index].characterName, goalList()[index]);
+  else grid();
+  if (!$('picker').open) $('picker').showModal();
+  (index < 0 ? $('find') : $('editor').querySelector('input')).focus({preventScroll:true});
+  $('picker').scrollTop = 0;
+}
+function grid() {
+  $('filters').replaceChildren(...['',...'火水风雷草冰岩'].map(key=>{
+    const b = button(key || '全部',()=>{ filter = key; grid(); $('filters').querySelector('[aria-pressed=true]').focus(); });
+    if (key) b.prepend(element(key));
+    pressed(b,key===filter);
+    return b;
+  }));
+  const names = [...new Set([...accountNames(),...topPicks,...info.names])].filter(name=>
+    (!filter || icons.avatars[name].element===filter) && name.includes($('find').value.trim()));
+  $('grid').replaceChildren(...names.map(n=>{
+    if (!tiles.has(n)) {
+      const b = button(portrait(n),()=>choose(n),'tile');
+      b.append(span('',n)); tiles.set(n,b);
+    }
+    return tiles.get(n);
+  }));
+  $('grid').scrollTop = 0;
+  if (!names.length) $('grid').append(el('div','emptyNote','未找到角色'));
+}
+function choose(name) {
+  if (poolMode) {
+    roster[name] ??= info.workspace.accountChars[name]?.level || goalList().find(g=>g.characterName===name)?.levelFrom || 1;
+    persist(); $('picker').close(); renderPool();
+    all('#pool input').find(input=>input.getAttribute('aria-label')===name+'等级')?.select();
+    return;
+  }
+  editing = goalList().findIndex(g=>g.characterName===name);
+  edit(name,goalList()[editing]);
+  $('editor').querySelector('input').focus({preventScroll:true});
+  $('picker').scrollTop = 0;
+}
+function edit(name,g) {
+  $('browse').hidden = true; $('editor').hidden = false;
+  $('pickerTitle').textContent = g ? '编辑目标' : '设定目标';
+  const a = icons.avatars[name];
+  const preset = g || initialGoal(name);
+  const draft = {characterName:name,levelFrom:preset?.levelFrom || 1,levelTo:preset?.levelTo || 90,
+    talentFrom:[...(preset?.talentFrom || [1,1,1])],talentTo:[...(preset?.talentTo || [1,8,8])]};
+  const field = (label, ...items) => el('div','field',span('',label),...items);
+  function chips(items, initial, fn) {
+    const group = span('chips');
+    items.forEach(item=>{
+      const b = button(item,()=>{
+        for (const option of group.children) pressed(option,option===b);
+        fn(item);
+      });
+      pressed(b,item===initial); group.append(b);
+    });
+    return group;
+  }
+  const talents = key => [0,1,2].map(i=>{
+    const select = el('select');
+    select.setAttribute('aria-label',(key==='talentFrom'?'当前':'目标')+['普通攻击','元素战技','元素爆发'][i]);
+    for (let n=1;n<=10;n++) select.add(new Option(n,n));
+    select.value = draft[key][i];
+    select.onchange = () => {
+      draft[key][i] = +select.value;
+      if (key==='talentTo') for (const b of presets.children) pressed(b,b.textContent===draft.talentTo.join('/'));
+    };
+    return select;
+  });
+  const target = talents('talentTo');
+  const presets = chips(['1/1/1','1/6/6','1/8/8','1/9/9','1/10/10'],draft.talentTo.join('/'),v=>{
+    draft.talentTo = v.split('/').map(Number);
+    target.forEach((select,i)=>select.value=draft.talentTo[i]);
+  });
+  const weapons = el('select');
+  weapons.setAttribute('aria-label','选择武器');
+  weapons.add(new Option('暂不添加',''));
+  for (const [key,w] of Object.entries(icons.weapons).filter(([,w])=>w.type===a.weapon).sort((x,y)=>y[1].rank-x[1].rank))
+    weapons.add(new Option(w.name+' · '+w.rank+'★',key));
+  weapons.value = preset?.weapon?.weaponName.replace(/[「」]/g,'') || '';
+  let wLevel = preset?.weapon?.levelTo || 90;
+  const wField = field('武器目标',chips(levels,wLevel,n=>wLevel=n));
+  const wIcon = span('');
+  const wCurrent = small('');
+  weapons.onchange = () => {
+    wField.hidden = !weapons.value;
+    const w = icons.weapons[weapons.value];
+    wCurrent.textContent = w && weapons.value===preset?.weapon?.weaponName.replace(/[「」]/g,'') ? 'Lv. '+preset.weapon.levelFrom : '';
+    wIcon.replaceChildren(...(w ? [art(icon(w),w.name,w.rank)] : []));
+  };
+  weapons.onchange();
+  const submit = () => work(async()=>{
+    if (weapons.value) draft.weapon = {weaponName:weapons.value,levelTo:wLevel,
+      levelFrom:weapons.value===preset?.weapon?.weaponName.replace(/[「」]/g,'') ? preset.weapon.levelFrom : 1};
+    else delete draft.weapon;
+    const list = [...goalList()];
+    if (editing>=0) list[editing]=draft; else list.push(draft);
+    await preview(list.map(goalText).join('；'),false,false);
+    $('picker').close();
+    focusAfterWork = $('heroes').children[editing>=0?editing:list.length-1].querySelector('.heroTools button:not(.move)');
+    focusAfterWork.scrollIntoView({block:'nearest'});
+  });
+  const who = el('div','hero',portrait(name),el('div','identity',el('h2','',name),span('stars','★'.repeat(a.rank)),span('who',element(a.element),a.element+'元素 · '+info.profiles[name].weapon)));
+  who.dataset.el = a.element;
+  $('editor').replaceChildren(who,
+    field('当前等级',step('当前等级',draft.levelFrom,1,90,n=>draft.levelFrom=n)),
+    field('目标等级',chips(levels,draft.levelTo,n=>draft.levelTo=n)),
+    field('当前天赋',...talents('talentFrom')),
+    field('快捷档',presets),field('目标天赋',...target),
+    field('武器',weapons,wIcon,wCurrent),wField,
+    el('div','dialogActions',button(g?'取消':'重选角色',()=>g?$('picker').close():picker()),button(g?'保存修改':'加入计划',submit,'primary')));
+}
+function dateLabel(s) {
+  if (!s) return '暂无日期';
+  return s.slice(0,10).replaceAll('-','.');
+}
+function countdown(d) {
+  const now = Date.now(), end = Date.parse(d.end), begin = Date.parse(d.begin);
+  if (!end) return '等待排期';
+  const days = Math.abs((now-(begin>now?begin:end))/86400000);
+  if (now>=end) return days<1?'今日结束':'已结束 '+Math.floor(days)+' 天';
+  return (begin>now?'距开放 ':'剩余 ')+(days<1?Math.ceil(days*24)+' 小时':Math.ceil(days)+' 天');
+}
+function active(d) {
+  return Date.parse(d.begin)<=Date.now() && Date.now()<Date.parse(d.end);
+}
+function activities() {
+  $('summary').replaceChildren(...dates.slice(0,2).map((d,i)=>{
+    const upcoming = Date.now()<Date.parse(d.begin);
+    const label = active(d)?'截止':upcoming?'开放':'已结束';
+    return span('',i?'幽境':'剧诗',small(dateLabel(upcoming?d.begin:d.end).slice(5)+' '+label));
+  }));
+  if ($('activity').hidden) return;
+  $('dates').replaceChildren(...dates.map((d,i)=>{
+    const card = el('article','date',el('h3','',['幻想真境剧诗','幽境赛季','紊乱爆发期'][i]),symbol(i+3),
+      strong(countdown(d)),small(dateLabel(d.begin)+' – '+dateLabel(d.end)));
+    card.dataset.el = ['雷','水','岩'][i];
+    return card;
+  }));
+  const hard = dates[1], outbreak = dates[2];
+  const end = Math.min(Date.parse(hard.end),Date.parse(outbreak.end));
+  const canRun = active(hard) && active(outbreak) && end>Date.now()+900000;
+  const desc = canRun ? '首领 1 · '+dateLabel(hard.end < outbreak.end ? hard.end : outbreak.end)+' 截止' :
+    !active(hard) ? dateLabel(hard.end)+(Date.now()>=Date.parse(hard.end)?' 已结束':' 赛季未开放') :
+    active(outbreak)?'本期即将结束':'等待紊乱爆发期';
+  const hardButton = canRun ? button('排入单次任务',()=>work(async()=>{
+    await preview('幽境困难一轮',true,false);
+    if (current.plan.tasks.length) openPage('planner'); else toast('本期任务已结束');
+  }),'primary') : button('导入排期',()=>$('file').click(),'link');
+  $('hard').replaceChildren(canRun?bossArt():symbol(4),el('div','',el('h3','','幽境困难'),small(desc)),hardButton);
+  renderPool();
+}
+function renderPool() {
+  const d = dates[0], valid = active(d);
+  const list = Object.entries(roster);
+  $('pool').replaceChildren(...list.map(([name,level])=>{
+    const del = button('×',()=>{ delete roster[name]; persist(); renderPool(); },'round');
+    del.setAttribute('aria-label','移除'+name);
+    return el('div','poolRow',portrait(name),span('',name),step(name+'等级',level,1,90,n=>{roster[name]=n; persist(); groups();}),del);
+  }));
+  if (!list.length) $('pool').append(el('div','emptyNote','添加角色，填写当前等级'));
+  $('period').textContent = (valid?'本期':Date.now()<Date.parse(d.begin)?'下期':'上期')+' · '+(d.elements || []).join(' / ');
+  groups();
+}
+let tier = 0, poolVersion = 0, poolTimer;
+function groups() {
+  const version = ++poolVersion;
+  clearTimeout(poolTimer);
+  const host = $('groups');
+  host.replaceChildren(el('p','muted','正在核对角色与库存…'));
+  poolTimer = setTimeout(()=>{
+    pending = pending.then(async()=>{
+      if (version!==poolVersion || $('activity').hidden) return;
+      if (dirty) await writeDraft();
+      const result = await api('theater_budget',{roster,target:tier});
+      if (version===poolVersion) renderBudget(result);
+    }).catch(err=>{ if (version===poolVersion) host.replaceChildren(el('p','warn',explain(err))); });
+  },100);
+}
+function addTraining(rows) {
+  return work(async()=>{
+    const before = goalList().map(goalText);
+    const additions = rows.filter(x=>!goalList().some(g=>g.characterName===x.name));
+    if (!additions.length) return toast('推荐角色已在养成计划中');
+    const next = [...before,...additions.map(x=>x.name+'从'+x.from+'级升到70级')];
+    await preview(next.join('；'),false,false);
+    const added = new Map(goalList().slice(before.length).map(g=>[g.characterName,goalText(g)]));
+    openPage('planner');
+    toast('已将 '+added.size+' 人加入养成计划',()=>work(async()=>{
+      const keep = goalList().filter(g=>added.get(g.characterName)!==goalText(g));
+      if (keep.length) await preview(keep.map(goalText).join('；'),false,false);
+      else { await api('clear'); resetPlan(); }
+      openPage('activity');
+    }));
+  });
+}
+function renderBudget({period:d,count,target,gap,shortage,candidates,ready}) {
+  const valid = active(d);
+  const prefix = valid?'本期':Date.now()<Date.parse(d.begin)?'下期':'上期';
+  $('period').textContent = (valid?'本期':'暂无有效本期排期 · '+prefix+'参考预演')+' · '+d.elements.join(' / ');
+  const choices = el('div','tierSwitch');
+  [10,14,18,22].forEach((value,i)=>{
+    const b = button(['轻简','普通','困难','卓越'][i]+' '+value,()=>{tier=value; groups();});
+    pressed(b,value===target); choices.append(b);
+  });
+  const picks = candidates.slice(0,gap);
+  const planned = name=>goalList().some(g=>g.characterName===name);
+  const add = button('一键将推荐 '+picks.length+' 人加入养成',()=>addTraining(picks),'primary');
+  add.disabled = picks.every(x=>planned(x.name));
+  const header = el('div','heading',el('h3','','最省资源优先练'));
+  if (picks.length) header.append(add);
+  const host = $('groups');
+  host.replaceChildren(choices, el('div','theaterCount',el('strong','','当前 '+count+' / '+target+' 人 · '+(gap?'还差 '+gap+' 人':'已达标')),
+    small('开幕试用 '+d.opening.length+' 人 + 自有达标 '+ready.length+' 人 · 70 级备战线')),header);
+  if (shortage) host.append(el('p','warn','全部补练后仍差 '+shortage+' 人，请补充符合条件的角色。'));
+  if (candidates.length) host.append(small('按单人扣除现有库存估算，合并计划后共享材料只抵扣一次。'));
+  candidates.forEach((x,i)=>{
+    const cost = x.resin?'≈ '+number(x.resin)+' 体力':x.missing.length?'0 体力 · 缺采集':'材料够直拉';
+    const b = button(planned(x.name)?'已加入':'＋ 加入养成',()=>addTraining([x]),'link');
+    b.disabled = planned(x.name);
+    const row = el('div','training'+(i<gap?' pick':''),portrait(x.name),
+      el('div','',strong(x.name),small(x.from+' 级 → 70'+(d.special.includes(x.name)?' · 特邀':''))),
+      span('cost',cost),i<gap?span('rank','推荐 #'+(i+1)):span(''),b);
+    if (x.missing.length) row.title = '另缺 '+x.missing.join('、');
+    host.append(row);
+  });
+  for (const [title,names] of [[prefix+'开幕',d.opening],['自有达标',ready],[prefix+'特邀',d.special]]) {
+    const members = names.map(name=>{ const m=span('member',portrait(name)); m.title=name; return m; });
+    host.append(el('div','groupRow',strong(title),el('div','',...(members.length?members:[small('暂无')]))));
+  }
+}
+let wizardStep = 0;
+function connectionHint() {
+  if (!env?.setup?.installed) return '安装后即可启动并检测连接。';
+  if (env.setup.running && !env.setup.runningTarget) return '请先从系统托盘退出当前的 BetterGI。';
+  return env.setup.runningTarget ? '请在增强版中确认控制服务已开启。' : '启动增强版后会自动检测连接。';
+}
+function wizardRow(ok,title,detail,value) {
+  return el('div','wizardRow',span(ok?'ok':'warn',ok?'✓':'!'),
+    el('div','',strong(title),small(detail)),span(ok?'ok':'muted',value));
+}
+const instructions = {
+  '操作权限':'切到 BetterGI → 左侧 MCP → 权限选「部分访问」',
+  '游戏连接':'切到 BetterGI → 点首页「启动」'
+};
+function focusButton() {
+  return button('切到 BetterGI',()=>work(async()=>{ await api('mcp_focus'); }),'soft');
+}
+function fillButton(category) {
+  return button('自动备齐',()=>work(async()=>{
+    const result = await api('route_fill',{category});
+    await refresh();
+    toast(result.message,null,'',!!result.missing.length);
+  }),'soft');
+}
+function wizardChecks(box) {
+  for (const [name,tip] of Object.entries(instructions)) {
+    const ok = env?.checks.some(r=>r.item===name && r.state==='ok');
+    const row = wizardRow(ok,name,ok?'':tip,ok?'已就绪':'待设置');
+    if (!ok) row.lastChild.replaceWith(focusButton());
+    box.append(row);
+  }
+}
+let observeTimer, observeVersion = 0;
+function observeSetup() {
+  clearTimeout(observeTimer);
+  const version = ++observeVersion;
+  const visible = ()=>!ended && version===observeVersion &&
+    (wizardStep===1 || wizardStep===2 || !$('setup').hidden);
+  if (!visible() || !env?.setup || !env.reason) return;
+  observeTimer = setTimeout(async()=>{
+    if (!visible()) return;
+    if (!busy && !connectionWatch && !document.querySelector('dialog[open]')) {
+      try {
+        const result = await api('observe');
+        if (!visible() || busy || connectionWatch || document.querySelector('dialog[open]')) return;
+        if (JSON.stringify(env.checks)!==JSON.stringify(result.env.checks) ||
+            JSON.stringify(env.setup)!==JSON.stringify(result.env.setup)) {
+          env = result.env;
+          renderChecks(); controls();
+          if (wizardStep) renderWizard();
+        }
+      } catch { /* The next quiet interval will probe again. */ }
+      finally { if (visible()) observeSetup(); }
+    } else observeSetup();
+  },4000);
+}
+function renderWizard() {
+  const body = $('wizardBody'), step = wizardStep;
+  const get = name=>env?.checks.find(r=>r.item===name);
+  const connected = mcpConnected(), setup = env?.setup;
+  const size = get('游戏客户区');
+  const names = accountNames(), synced = names.length>0;
+  const titles = ['连接 BetterGI-MCP','确认游戏环境','AI 自然语言规划','同步你的角色资料','从你的角色中开始'];
+  const subtitles = ['连接后，BGI Compass 就能检查游戏状态并执行计划。','没准备好也可以继续，稍后在「准备」中完成设置。',
+    '可选 · 用一句话描述目标，让模型帮你整理养成计划。',
+    '按角色当前的等级、天赋和武器，计算还需要的养成材料。',
+    synced?'已同步 '+names.length+' 名角色，点选头像查看养成材料。':'点选头像，查看升到 90 级、天赋 1/8/8 需要的材料。'];
+  $('wizard').dataset.step = step;
+  $('wizardTitle').textContent = titles[step-1];
+  $('wizardSubtitle').textContent = subtitles[step-1];
+  $('stepCount').textContent = step+' / '+titles.length;
+  all('.wizardSteps i').forEach((e,i)=>e.classList.toggle('filled',i<step));
+  $('wizardBack').hidden = step===1;
+  $('wizardRefresh').hidden = step>2;
+  const deferSync = step===4 && !synced;
+  $('wizardNext').textContent = step===5?'进入主页':deferSync?'稍后再同步':step===3?'跳过这一步':'继续';
+  $('wizardNext').className = step===1 && !connected || step===3 || deferSync ? 'soft':'primary';
+  if (step===4) {
+    $('accountMhy').textContent = synced?'重新同步':'米游社同步';
+    $('accountMhy').className = synced?'soft':'primary';
+    $('account').classList.toggle('synced',synced);
+    body.replaceChildren($('account'));
+    return;
+  }
+  body.replaceChildren();
+  if (step===1) {
+    if (!setup) {
+      body.append(el('p','wizardSummary',env?.reason || '正在检测 BetterGI-MCP…'));
+      return;
+    }
+    const box = el('div','wizardBox',
+      wizardRow(setup.installed,'BetterGI-MCP',setup.target || '未检测到增强版',setup.installed?'已安装':'待安装'),
+      wizardRow(connected,'控制连接',connected?'已核验增强版进程与连接。':connectionHint(),connected?'已连接':'未连接'));
+    wizardChecks(box);
+    body.append(box);
+    const action = connectionAction();
+    if (action) { action.id = 'wizardLaunch'; body.append(action); }
+    if (get('.NET 8 桌面运行时')?.state==='warn')
+      body.append(el('div','runtimeTip',small('缺少 .NET 8 桌面运行时'),externalLink('微软官方下载 ↗',info.dotnetUrl)));
+    if (setup.canImport) {
+      const b = button('导入路线与策略',()=>work(previewResources),'soft');
+      b.title = '预览来自 '+(setup.source || '其他 BetterGI')+' 的路线与策略';
+      body.append(el('div','wizardImport',b,small('来自 '+(setup.source || '其他 BetterGI')+' · 仅新增缺少的文件')));
+    }
+  } else if (step===2) {
+    const box = el('div','wizardBox');
+    wizardChecks(box);
+    for (const item of ['游戏客户区','游戏语言','战斗策略']) {
+      const row = get(item), ok = row?.state==='ok';
+      const tip = item==='游戏语言'?'请将游戏语言设为简体中文。':row?.tip || '请重新检测。';
+      box.append(wizardRow(ok,item,ok?'':tip,row?.value || '未检测'));
+    }
+    if (goalList().length) {
+      for (const [item,kind] of [['地方特产路线','specialty'],['敌人与魔物路线','enemy']]) {
+        const status = get(item);
+        if (!status || !['待补齐','已覆盖'].includes(status.value)) continue;
+        const row = wizardRow(status.state==='ok',item,status.tip,status.value);
+        if (status.state!=='ok') row.lastChild.replaceWith(fillButton(kind));
+        box.append(row);
+      }
+    }
+    body.append(box);
+  } else if (step===3) {
+    body.append($('aiSettings'));
+  } else {
+    const summary = [connected?'BetterGI-MCP 已连接':'BetterGI-MCP 未连接',
+      size?.state==='ok'?size.value?.split('（')[0] || '窗口已就绪':size?.value?.includes('上次设置')?'游戏未打开':'窗口待确认',info.ai.ready?'AI 已启用':'AI 已关闭'];
+    body.append(el('p','wizardSummary',summary.join('　·　')),el('div','wizardPicks',...(synced?names:topPicks).map(name=>{
+      const b = button(portrait(name),()=>work(()=>finishWizard(name)),'popular');
+      return pickLabel(b,name);
+    })));
+  }
+}
+function leaveWizardStep() {
+  if (wizardStep===3) {
+    $('aiHome').append($('aiSettings'));
+    aiFields(info.ai.provider);
+  } else if (wizardStep===4) {
+    loginOpen(false);
+    $('accountHome').append($('account'));
+    $('account').classList.remove('synced');
+    $('accountMhy').textContent = '米游社同步';
+    $('accountMhy').className = 'primary';
+  }
+}
+function goToStep(step) {
+  leaveWizardStep();
+  wizardStep = step;
+  if (step>2) stopWatching();
+  observeSetup(); renderWizard();
+  document.querySelector('main').scrollTo(0,0);
+  focusAfterWork = $('wizardTitle');
+}
+async function beginWizard() {
+  loginOpen(false);
+  stopWatching();
+  document.querySelector('header').hidden = $('dock').hidden = true;
+  for (const b of all('nav button')) $(b.dataset.page).hidden = true;
+  $('wizardTheme').append($('theme'));
+  $('wizard').hidden = false;
+  aiFields(info.ai.provider);
+  goToStep(1);
+  await refresh();
+}
+function showHome() {
+  wizardStep = 0;
+  $('wizard').hidden = true;
+  $('wizardBody').replaceChildren();
+  document.querySelector('.actions').prepend($('theme'));
+  document.querySelector('header').hidden = false;
+  openPage('planner');
+}
+async function finishWizard(name) {
+  if (name) {
+    const goals = goalList();
+    if (!goals.some(g=>g.characterName===name)) {
+      await preview([...goals.map(goalText),quickGoal(name)].join('；'),false,false);
+    } else if (current?.plan.mode!=='grow') resume(await api('restore'));
+  }
+  await api('workspace',{onboardingDone:true});
+  info.workspace.onboardingDone = true;
+  leaveWizardStep();
+  showHome();
+  if (name) all('#heroes h2').find(e=>e.textContent===name)?.scrollIntoView({block:'nearest'});
+}
+function bindWizard() {
+  window.addEventListener('focus',()=>{
+    if ((wizardStep===1 || wizardStep===2 || !$('setup').hidden) && !connectionWatch && !document.querySelector('dialog[open]')) work(refresh);
+  });
+  $('skipWizard').onclick = ()=>work(()=>finishWizard());
+  $('reopenWizard').onclick = ()=>work(beginWizard);
+  $('wizardBack').onclick = ()=>work(()=>goToStep(wizardStep-1));
+  $('wizardRefresh').onclick = ()=>work(refresh);
+  $('wizardNext').onclick = ()=>work(async()=>{
+    if (wizardStep===5) return finishWizard();
+    goToStep(wizardStep+1);
+    if (wizardStep===2) await refresh();
+  });
+  $('cancelSwitch').onclick = ()=>$('switchDialog').close();
+  $('retrySwitch').onclick = ()=>{
+    $('switchDialog').close();
+    work(launchMcp);
+  };
+}
+function mcpConnected() {
+  return env?.checks.some(r=>r.item==='BetterGI-MCP' && r.state==='ok');
+}
+async function launchMcp() {
+  ticket = null;
+  const result = await api('mcp_launch');
+  if (result.conflict) {
+    $('switchMessage').textContent = result.message;
+    $('switchDialog').showModal();
+    focusAfterWork = $('cancelSwitch');
+    return;
+  }
+  toast(result.message);
+  watchConnection();
+}
+function externalLink(text,url) {
+  const link = el('a','link download',text);
+  link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+  return link;
+}
+let installTimer;
+function pollInstall() {
+  clearTimeout(installTimer);
+  installTimer = setTimeout(async()=>{
+    if (ended) return;
+    if (busy) return pollInstall();
+    try {
+      info.install = await api('install_status');
+      if (info.install.running) {
+        drawInstall();
+        pollInstall();
+      } else {
+        toast(info.install.message,null,'',info.install.stage==='error');
+        await work(refresh);
+      }
+    } catch (err) {
+      if (err.code!=='BUSY') report(err);
+      pollInstall();
+    }
+  },450);
+}
+function drawInstall() {
+  const s = info.install;
+  for (const box of all('.installBox')) {
+    const label = box.querySelector('small');
+    const bar = box.querySelector('progress');
+    bar.hidden = !s.running;
+    bar.max = s.total; bar.value = s.downloaded;
+    label.textContent = s.running ? s.message+' · '+number(s.downloaded)+' / '+number(s.total)+' B · '+s.percent+'%' :
+      '安装位置　'+info.installPath;
+    const b = box.querySelector('button');
+    b.textContent = s.running ? '取消安装' : '一键安装 BetterGI-MCP';
+    b.className = s.running ? 'soft' : 'primary';
+  }
+}
+function bindInstall() {
+  $('installBack').onclick = ()=>$('installDialog').close();
+  $('installOK').onclick = ()=>{
+    const path = $('destination').value.trim();
+    $('installDialog').close();
+    work(async()=>{
+      info.install = await api('install_start',{path,confirmed:true});
+      info.installPath = path;
+      drawInstall(); pollInstall();
+    });
+  };
+  if (info.install.running) pollInstall();
+}
+function connectionAction() {
+  if (!env?.setup || mcpConnected()) return null;
+  if (!env.setup.installed) {
+    const b = button('一键安装 BetterGI-MCP',()=>{
+      if (info.install.running) return work(async()=>{
+        info.install = await api('install_cancel'); pollInstall();
+      });
+      $('destination').value = info.installPath;
+      $('installDialog').showModal();
+      $('installOK').focus();
+    },'primary');
+    const box = el('div','installBox',small(''),el('progress'),
+      el('div','installActions',b,externalLink('手动下载 ↗',info.releaseUrl)));
+    queueMicrotask(drawInstall);
+    return box;
+  }
+  const launch = button('启动 BetterGI-MCP',()=>work(launchMcp),'primary mcpStart');
+  launch.disabled = !!connectionWatch;
+  if (connectionWatch) launch.textContent = '正在等待连接…';
+  return launch;
+}
+function renderChecks() {
+  const rows = env.checks;
+  const required = rows.filter(r=>r.required ?? (r.state!=='warn'));
+  const count = required.filter(r=>r.state==='ok').length;
+  const blocks = required.length-count;
+  const routes = rows.filter(r=>r.item.endsWith('路线') && r.state==='warn').length;
+  $('ready').textContent = blocks?'还差 '+blocks+' 项必做检查':env.reason || '已准备就绪';
+  $('count').textContent = '必做检查已通过 '+count+' / '+required.length+
+    (routes?'　·　另有 '+routes+' 项可选路线未配置':'');
+  $('progress').replaceChildren(ring(Math.round(count*100/Math.max(1,required.length))));
+  const steps = ['BetterGI-MCP 与权限','游戏窗口与语言','路线与战斗策略'];
+  const cards = steps.map((name,i)=>el('article','card',el('div','heading',el('h3','',span('num',i+1),name))));
+  for (const r of rows) {
+    const group = /路线|战斗策略/.test(r.item)?2:/游戏/.test(r.item)?1:0;
+    const ok = r.state==='ok';
+    const label = el('div','checkLabel',span('',r.item));
+    const line = el('div','check',span(ok?'ok':'warn',ok?'✓':r.state==='block'?'!':'–'),label,
+      span('value',r.value || (ok?'已通过':'待检查')));
+    const action = r.item==='BetterGI-MCP' && connectionAction();
+    if (action) {
+      if (env.setup.installed) action.id = 'launchMcp';
+      line.append(action);
+    }
+    if (!ok) {
+      const tip = r.tip || info.errorHints?.[r.code] || '请重新检查';
+      line.dataset.state = r.state;
+      line.tabIndex = -1;
+      label.append(small(action?connectionHint():instructions[r.item] || tip));
+      if (instructions[r.item]) line.append(focusButton());
+    }
+    const category = {'地方特产路线':'specialty','敌人与魔物路线':'enemy'}[r.item];
+    if (category) {
+      line.append(fillButton(category));
+    }
+    if (!ok && r.item==='.NET 8 桌面运行时') line.append(externalLink('微软官方下载 ↗',info.dotnetUrl));
+    cards[group].append(line);
+  }
+  if (env.setup) {
+    cards[0].firstChild.append(button('查看画面核对树脂',()=>work(async()=>{
+      const frame = await api('mcp_frame');
+      $('gameFrame').src = 'data:'+frame.mimeType+';base64,'+frame.image;
+      try { await $('gameFrame').decode(); } catch { throw Error('未能读取游戏画面。'); }
+      $('frameDialog').showModal(); focusAfterWork = $('closeFrame');
+    }),'soft'));
+    if (env.setup.canImport) cards[2].firstChild.append(
+      button('从其他 BetterGI 导入',()=>work(previewResources),'soft'));
+  }
+  $('checks').replaceChildren(...cards);
+  observeSetup();
+}
+async function previewResources() {
+  const result = await api('resource_preview');
+  $('importPaths').textContent = '从 '+result.source+'\n到 '+result.target;
+  const row = (name,n)=>el('div','',span('',name),strong(n));
+  $('counts').replaceChildren(row('地方特产路线','新增 '+result.specialty+' 条'),
+    row('敌人与魔物路线','新增 '+result.enemy+' 条'),row('战斗策略','新增 '+result.fight+' 个 TXT'),
+    row('已有同名文件','跳过 '+result.skipped+' 项'));
+  $('confirmImport').disabled = !(result.specialty+result.enemy+result.fight);
+  $('confirmImport').onclick = ()=>{
+    $('resourceDialog').close();
+    work(async()=>{
+      ticket = null;
+      const done = await api('resource_import',{token:result.token,confirmed:true});
+      toast('已新增 '+done.copied+' 项，跳过 '+done.skipped+' 项');
+      await refresh();
+    });
+  };
+  $('resourceDialog').showModal(); focusAfterWork = $('cancelImport');
+}
+function locateCheck() {
+  const line = document.querySelector('.check[data-state=block]') || document.querySelector('.check[data-state=warn]');
+  if (!line) return;
+  if (busy) focusAfterWork = line;
+  else line.focus({preventScroll:true});
+  line.scrollIntoView({block:'nearest',behavior:reducedMotion.matches?'instant':'smooth'});
+}
+function stopWatching() {
+  if (!connectionWatch) return;
+  clearInterval(connectionWatch.interval);
+  clearTimeout(connectionWatch.timeout);
+  for (const launch of all('.mcpStart')) {
+    launch.disabled = false;
+    launch.textContent = '启动 BetterGI-MCP';
+  }
+  connectionWatch = null;
+}
+function watchConnection() {
+  stopWatching();
+  const watch = connectionWatch = {checking:false,deadline:Date.now()+30000};
+  for (const launch of all('.mcpStart')) {
+    launch.disabled = true;
+    launch.textContent = '正在等待连接…';
+  }
+  watch.interval = setInterval(async()=>{
+    if (watch!==connectionWatch) return;
+    if (ended || ($('setup').hidden && !wizardStep) || Date.now()>=watch.deadline) return stopWatching();
+    if (watch.checking || busy || document.querySelector('dialog[open]')) return;
+    watch.checking = true;
+    try {
+      const {available} = await api('mcp_status');
+      if (available && watch===connectionWatch && !busy && !document.querySelector('dialog[open]'))
+        await work(()=>refresh(watch));
+    } catch {
+      // A transient probe failure is retried silently until the deadline.
+    } finally { watch.checking = false; }
+  },2000);
+  watch.timeout = setTimeout(()=>{
+    stopWatching();
+    toast('暂未连上，请确认增强版已打开，再重新检测。');
+  },30000);
+}
+async function refresh(watch = connectionWatch) {
+  ticket = null;
+  const result = await api('health');
+  if (watch && watch!==connectionWatch) return;
+  env = result.env; dates = result.schedules;
+  renderChecks(); activities();
+  if (wizardStep && wizardStep!==3) renderWizard();
+  if (watch && mcpConnected()) {
+    stopWatching();
+    toast('BetterGI-MCP 已连接');
+  }
+}
+function openPage(name) {
+  if (name!=='setup') { stopWatching(); $('aiKey').value = ''; loginOpen(false); }
+  for (const [i,b] of all('nav button').entries()) {
+    const active = b.dataset.page===name;
+    $(b.dataset.page).hidden = !active; pressed(b,active);
+    if (active) b.parentNode.style.setProperty('--slide',i*100+'%');
+  }
+  $('dock').hidden = name!=='planner';
+  document.querySelector('main').scrollTo(0,0);
+  if (name==='setup' && (!env || env.setup?.target)) work(async()=>{ await refresh(); locateCheck(); });
+  if (name==='activity') activities();
+  observeSetup();
+}
+async function template() {
+  $('export').disabled = true;
+  const json = JSON.stringify(await api('template'),null,2);
+  const nodes = json.split(/("(?:\\.|[^"\\])*"|\b(?:true|false|null|\d+)\b)/g).map((part,i,parts)=>{
+    if (!(i%2)) return part;
+    return span(parts[i+1].startsWith(':')?'key':part.startsWith('"')?'string':'literal',part);
+  });
+  $('code').replaceChildren(...nodes);
+  $('export').disabled = false;
+}
+
+async function prepare() {
+  const expected = selection;
+  await preview(command,true);
+  if (env?.reason) { openPage('setup'); await refresh(); locateCheck(); return; }
+  if (current.reason || !$('task').value || selection!==expected) throw Error('今日任务有变化，请重新选择。');
+  const index = current.tasks.indexOf(expected);
+  if (index<0) throw Error('今日任务有变化，请重新选择。');
+  const collect = $('collect').checked;
+  approval = await api('prepare',{ticket,index,rounds,collect});
+  if (approval.rounds!==rounds || approval.collect!==collect ||
+      approval.resin!==(condensed?'condensed':'original') || approval.limit!==(condensed?1:20*rounds))
+    throw Error('本次上限已变化，请重新核对。');
+  const task = current.plan.tasks[index];
+  if (task.kind==='domain') {
+    if (approval.task!==task.domain+' · '+task.group) throw Error('今日任务有变化，请重新选择。');
+    $('reviewTask').replaceChildren(domainLabel(task));
+  } else $('reviewTask').replaceChildren(bossArt(),approval.task);
+  const label = '本次上限 · '+(approval.resin==='condensed'?'1 个浓缩树脂':approval.limit+' 点原粹树脂');
+  $('reviewSteps').replaceChildren(...approval.steps.map((step,i)=>el('li','',step+
+    (i<rounds?(condensed?' · 1 浓缩':' · 20 原粹'):''))));
+  $('missingRoutes').textContent = approval.missing.length?'缺少路线，已跳过 '+approval.missing.join('、'):'';
+  $('reviewCost').replaceChildren(art(resinIcon(approval.resin),label),label);
+  $('agree').checked = false; $('approve').disabled = true;
+  $('review').showModal();
+}
+function execute() {
+  if (!approval || !$('agree').checked || !$('review').open || busy) return;
+  const {task,...review} = approval;
+  const body = {ticket,...review,confirmed:true};
+  $('review').close();
+  approval = ticket = null;
+  condensed = false; rounds = 1; $('collect').checked = false; env = null; controls();
+  $('budget').removeAttribute('title');
+  work(async()=>{
+    try {
+      const result = await api('execute',body);
+      toast(result.message);
+    } catch (err) {
+      report(err,'请先核对游戏状态。');
+    } finally {
+      queueProgress(0);
+    }
+  });
+}
+function importSchedule(files) {
+  work(async()=>{
+    const [file] = files;
+    if (files.length!==1 || !/\.json$/i.test(file.name)) throw Error('请一次选择一个 JSON 排期文件。');
+    if (file.size>524288) throw Error('文件不能超过 512 KiB，请精简排期后再导入。');
+    let content;
+    try {
+      content = new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());
+      JSON.parse(content);
+    } catch {
+      throw Error('无法读取排期，请检查 JSON 格式和 UTF-8 编码。');
+    }
+    ticket = null;
+    const result = await api('import',{content});
+    dates = result.schedules; activities();
+    if (current?.plan.mode==='stygian') await preview(command,true,false);
+    toast('排期已更新');
+  });
+}
+function dismissAI() {
+  aiSource = '';
+  followUp = null;
+  $('answer').value = '';
+  $('followUp').hidden = true;
+  $('interpretation').hidden = true;
+}
+function interpretation(summary, questions=[], error=false) {
+  $('aiSummary').textContent = summary;
+  $('aiQuestions').textContent = questions.join(' ');
+  $('followUp').hidden = !questions.length;
+  $('interpretation').dataset.error = error;
+  $('interpretation').hidden = false;
+}
+async function submitCommand(text, answer = '') {
+  if (!info.ai.ready || !text) {
+    dismissAI();
+    return preview(text);
+  }
+  if (!answer) dismissAI();
+  const replies = answer ? [...followUp.replies,{questions:followUp.questions,answer}] : [];
+  ticket = null; changed = true;
+  try {
+    const result = await api('parse_nl',replies.length ? {text,replies} : {text});
+    interpretation(result.summary,result.questions);
+    $('answer').value = '';
+    if (!result.plan) {
+      followUp = {text,replies,questions:result.questions};
+      focusAfterWork = $('answer');
+      return;
+    }
+    if (followUp) focusAfterWork = $('goal');
+    followUp = null;
+    aiSource = $('goal').value = text;
+    current = result; ticket = result.ticket; dates = result.schedules;
+    changed = manual = condensed = false; rounds = 1; $('collect').checked = false;
+    removalOrder = null;
+    // The original words are display-only. Re-inspection uses canonical goals locally.
+    if (result.plan.mode==='grow') {
+      savedGrowth = result.plan.goals;
+      command = savedGrowth.map(goalText).join('；');
+    } else command = result.plan.mode==='stygian' ? '幽境困难一轮' : '剧诗备战';
+    renderPlan(); activities();
+  } catch (err) {
+    interpretation(explain(err),followUp?.questions,true);
+    if (followUp) focusAfterWork = $('answer');
+  }
+}
+function aiStatus(message,error=false) {
+  $('aiStatus').textContent = message;
+  $('aiStatus').dataset.error = error;
+  if (wizardStep===3 && message==='保存后生效') {
+    $('wizardNext').textContent = '跳过这一步';
+    $('wizardNext').className = 'soft';
+  }
+}
+function modelChoices(names) {
+  const menu = $('modelList');
+  menu.replaceChildren(...names.map(n=>new Option(n,n)));
+  menu.selectedIndex = -1;
+  menu.parentElement.hidden = !names.length;
+}
+function selectPreset(id) {
+  const [base='',...models] = info.presets[id] || [];
+  $('preset').value = id;
+  $('aiBase').value = base;
+  $('aiModel').value = models[0] || '';
+  modelChoices(models);
+}
+function aiFields(provider) {
+  aiMode = provider;
+  const cfg = info.ai, local = provider==='ollama', off = provider==='off';
+  const same = cfg.provider===provider;
+  for (const [i,b] of all('#aiModes button').entries()) {
+    pressed(b,b.dataset.provider===provider);
+    if (b.dataset.provider===provider) $('aiModes').style.setProperty('--slide',i*100+'%');
+  }
+  $('aiHint').textContent = off ? '使用本地规则解析短句' :
+    local ? '通过本机 Ollama 生成计划' : '原话、目标、角色池、库存和排期将发送至所选服务商（支持 /chat/completions）';
+  $('aiBase').value = same ? cfg.baseUrl : local ? cfg.ollamaDefault : '';
+  $('aiBase').placeholder = local ? cfg.ollamaDefault : '填写完整接口地址，含版本路径';
+  $('aiModel').value = same ? cfg.model : '';
+  $('aiModel').placeholder = local ? '检测或输入模型名' : '填写服务商提供的模型名';
+  modelChoices([]);
+  $('aiKey').value = '';
+  $('aiKey').placeholder = cfg.keyMatches ? cfg.mask+'  已保存' : '输入 API Key';
+  $('aiFields').hidden = $('aiTest').hidden = off;
+  $('aiDetect').hidden = off;
+  $('aiDetect').textContent = local?'检测本地模型':'获取模型';
+  $('presetLabel').hidden = provider!=='openai';
+  if (provider==='openai') {
+    const id = Object.keys(info.presets).find(k=>info.presets[k][0]===cfg.baseUrl);
+    if (!same) selectPreset('deepseek');
+    else {
+      $('preset').value = id || 'custom';
+      modelChoices(info.presets[id]?.slice(1) || []);
+    }
+  }
+  $('aiSecret').hidden = provider!=='openai';
+  $('aiClear').hidden = !cfg.hasKey;
+  $('aiActions').hidden = off && same && !cfg.hasKey;
+  $('aiSave').hidden = off && same;
+  aiStatus(!same ? '保存后生效' : off ? '已关闭，仍保留本机 Key' :
+    cfg.ready ? '已启用' : '设置未完成，暂用规则解析');
+}
+function aiOptions() {
+  const body = {provider:aiMode,baseUrl:$('aiBase').value.trim(),model:$('aiModel').value.trim()};
+  if (aiMode==='openai') body.apiKey = $('aiKey').value.trim();
+  return body;
+}
+async function saveAI() {
+  const body = aiOptions();
+  $('aiKey').value = '';
+  info.ai = await api('ai_save',body);
+  if (followUp) dismissAI();
+  aiFields(info.ai.provider);
+  if (wizardStep===3) {
+    $('wizardNext').textContent = '继续';
+    $('wizardNext').className = 'primary';
+  }
+}
+function bindAI() {
+  $('modelList').onchange = ()=>{
+    $('aiModel').value = $('modelList').value;
+    $('modelList').selectedIndex = -1;
+    aiStatus('保存后生效');
+  };
+  aiFields(info.ai.provider);
+  const action = fn=>()=>work(async()=>{
+    try { await fn(); } catch (err) {
+      if (aiMode==='ollama' && ['AI_NETWORK','AI_TIMEOUT'].includes(err.code)) {
+        $('aiDetect').textContent = '重新检测';
+        aiStatus('未连接 Ollama，请先在本机启动。',true);
+      } else aiStatus(explain(err),true);
+    }
+  });
+  for (const b of all('#aiModes button')) b.onclick = ()=>{
+    if (aiMode!==b.dataset.provider) aiFields(b.dataset.provider);
+  };
+  $('preset').onchange = ()=>{
+    selectPreset($('preset').value);
+    $('aiKey').value = '';
+    $('aiKey').placeholder = info.ai.keyMatches && info.ai.baseUrl===$('aiBase').value ? info.ai.mask+'  已保存' : '输入 API Key';
+    aiStatus('保存后生效');
+  };
+  $('aiFields').oninput = e=>{
+    if (e.target===$('aiBase')) {
+      modelChoices([]);
+      $('preset').value = 'custom';
+      $('aiKey').value = '';
+      $('aiKey').placeholder = '输入 API Key';
+    }
+    aiStatus('保存后生效');
+  };
+  $('aiSave').onclick = action(saveAI);
+  $('aiTest').onclick = action(async()=>{
+    aiStatus('正在测试连接…');
+    const options = aiOptions();
+    const pending = options.apiKey || ['provider','baseUrl','model'].some(k=>options[k]!==info.ai[k]);
+    const result = await api('ai_test',options);
+    aiStatus(result.message+(pending?'，保存后生效':''));
+  });
+  $('aiClear').onclick = action(async()=>{
+    info.ai = await api('ai_clear');
+    if (followUp) dismissAI();
+    $('aiKey').value = '';
+    $('aiKey').placeholder = '输入 API Key';
+    $('aiClear').hidden = true;
+    aiStatus('已清除本机 Key');
+  });
+  $('aiDetect').onclick = action(async()=>{
+    const online = aiMode==='openai';
+    const body = {baseUrl:$('aiBase').value.trim()};
+    if (online) Object.assign(body,{provider:aiMode,apiKey:$('aiKey').value.trim()});
+    const {models} = await api('ai_models',body);
+    $('aiDetect').textContent = online?'获取模型':'检测本地模型';
+    modelChoices(models);
+    if (models.length) {
+      if (!models.includes($('aiModel').value)) $('aiModel').value = models[0];
+    }
+    aiStatus(models.length ? '检测到 '+models.length+' 个模型，可在模型栏选择' : online?'未返回模型，请手动填写':'本机暂无模型');
+  });
+  $('aiEdit').onclick = ()=>{
+    const input = $('goal');
+    input.focus(); input.setSelectionRange(input.value.length,input.value.length);
+  };
+  $('reply').onclick = ()=>{
+    const answer = $('answer').value.trim();
+    if (!followUp || followUp.text!==$('goal').value.trim() || !answer) return;
+    work(()=>submitCommand(followUp.text,answer),'理解中…');
+  };
+  $('aiFallback').onclick = ()=>work(async()=>{
+    const text = $('goal').value.trim();
+    dismissAI();
+    changed = true;
+    try { await preview(text,false,false); }
+    catch (err) { interpretation(explain(err),[],true); }
+  },'预览中…');
+}
+function shortcuts(e) {
+  if (e.defaultPrevented || e.isComposing || e.altKey || e.metaKey || e.shiftKey ||
+      ended || busy || wizardStep || document.querySelector('dialog[open]')) return;
+  const editing = e.target.matches('input,textarea,select') || e.target.isContentEditable;
+  if (e.ctrlKey && e.key.toLowerCase()==='k' || !e.ctrlKey && e.key==='/' && !editing) {
+    e.preventDefault();
+    if ($('planner').hidden) openPage('planner');
+    $('goal').focus();
+  } else if (e.ctrlKey && ['1','2','3'].includes(e.key)) {
+    e.preventDefault();
+    openPage(['planner','activity','setup'][Number(e.key)-1]);
+  } else if (!e.ctrlKey && e.key==='Escape' && !$('planner').hidden && materialFilter && dragged===null) {
+    e.preventDefault();
+    $('categories').firstElementChild?.click();
+  }
+}
+function bind() {
+  document.addEventListener('keydown',shortcuts);
+  for (const b of all('nav button')) b.onclick = ()=>openPage(b.dataset.page);
+  $('live').onclick = $('setupLink').onclick = ()=>{
+    openPage('setup');
+    if (env) locateCheck();
+  };
+  $('mini').onclick = ()=>openPage('activity');
+  $('add').onclick = ()=>picker();
+  $('poolAdd').onclick = ()=>picker(true);
+  $('find').oninput = grid;
+  $('picker').querySelector('.close').onclick = ()=>$('picker').close();
+  bindAccount(); bindInstall();
+  $('goal').oninput = ()=>{
+    if (followUp) dismissAI();
+    changed = $('goal').value!==(aiSource || command); ticket = null;
+    $('interpretation').hidden = changed || !aiSource;
+    controls();
+  };
+  for (const [field,action] of [['goal','preview'],['answer','reply']]) {
+    $(field).onkeydown = e=>{
+      if (e.key!=='Enter' || e.isComposing) return;
+      e.preventDefault();
+      if (!e.repeat && !busy) $(action).click();
+    };
+  }
+  $('preview').onclick = ()=>{
+    if (followUp) { $('answer').focus(); return; }
+    const text = $('goal').value.trim();
+    work(()=>submitCommand(text),info.ai.ready && text?'理解中…':'预览中…');
+  };
+  $('collect').onchange = controls;
+  for (const b of all('#resins button')) b.onclick = ()=>{
+    const want = b===$('condensed');
+    if (changed) { toast('请先回车预览目标'); return; }
+    if (current) work(async()=>{
+      if (want!==condensed) await preview(command,true,want);
+      rounds = Number(b.dataset.rounds || 1);
+    });
+  };
+  $('clearStock').onclick = clearStock;
+  $('rows').addEventListener('focusout',()=>requestAnimationFrame(()=>{
+    if (materialFilter==='missing' && current?.plan.mode==='grow') filterRows();
+  }));
+  $('task').onchange = ()=>{ manual = true; chooseTask(); };
+  $('save').onclick = ()=>work(async()=>{
+    if (!ticket) await preview(command);
+    const result = await api('save',{ticket});
+    toast('报告已保存至 '+result.path);
+  });
+  $('run').onclick = ()=>work(prepare);
+  $('cancel').onclick = ()=>$('review').close();
+  $('review').onclose = ()=>{
+    approval = null; $('agree').checked = false; $('approve').disabled = true;
+    if (!busy) $('run').focus({preventScroll:true});
+  };
+  for (const dialog of all('dialog')) dialog.onkeydown = e=>{
+    if (e.isComposing) return;
+    if (e.key==='Escape') { e.preventDefault(); dialog.close(); }
+    if (dialog===$('review') && e.key==='Enter') {
+      e.preventDefault();
+      if (e.target===$('cancel')) dialog.close();
+    }
+    if (e.key==='Tab') {
+      const items = [...dialog.querySelectorAll('button:enabled, input:enabled, select:enabled')].filter(x=>x.getClientRects().length);
+      const first = items[0], last = items.at(-1);
+      if (e.shiftKey && e.target===first || !e.shiftKey && e.target===last) {
+        e.preventDefault(); (e.shiftKey?last:first).focus();
+      }
+    }
+  };
+  $('agree').onchange = ()=>$('approve').disabled = !$('agree').checked;
+  $('approve').onclick = execute;
+  $('refresh').onclick = ()=>work(refresh);
+  $('cancelImport').onclick = ()=>$('resourceDialog').close();
+  $('closeFrame').onclick = ()=>$('frameDialog').close();
+  $('frameDialog').onclose = ()=>$('gameFrame').removeAttribute('src');
+  $('refreshDates').onclick = ()=>{
+    $('scheduleDialog').showModal(); $('scheduleUrl').focus();
+  };
+  $('cancelDates').onclick = ()=>$('scheduleDialog').close();
+  $('chooseLocal').onclick = ()=>{ $('scheduleDialog').close(); $('file').click(); };
+  $('fetchDates').onclick = ()=>{
+    const url = $('scheduleUrl').value.trim();
+    if (!url) { $('scheduleUrl').focus(); return; }
+    $('scheduleDialog').close();
+    work(async()=>{
+      const result = await api('schedule_refresh',{url});
+      ticket = null; dates = result.schedules; activities();
+      if (current?.plan.mode==='stygian') await preview(command,true,false);
+      toast('排期已更新');
+    });
+  };
+  $('importBag').onclick = ()=>$('bagFile').click();
+  $('bagFile').onchange = ()=>{
+    const files = [...$('bagFile').files]; $('bagFile').value = '';
+    if (files.length) importBag(files);
+  };
+  $('template').ontoggle = ()=>{ if ($('template').open) work(template); };
+  $('export').onclick = ()=>work(async()=>toast('已导出至 '+(await api('export')).path));
+  for (const b of all('.import')) b.onclick = ()=>$('file').click();
+  $('file').onchange = ()=>{
+    const files = [...$('file').files]; $('file').value = '';
+    if (files.length) importSchedule(files);
+  };
+  for (const type of ['dragenter','dragover','drop']) document.addEventListener(type,e=>{
+    if (e.dataTransfer.types.includes('Files')) e.preventDefault();
+  });
+  for (const [zone,handle] of [[$('dates'),importSchedule],[$('materials'),importBag]]) {
+    zone.ondragenter = zone.ondragover = e=>{
+      if (!e.dataTransfer.types.includes('Files')) return;
+      e.preventDefault(); e.dataTransfer.dropEffect = 'copy';
+      zone.classList.add('dropTarget');
+    };
+    zone.ondragleave = e=>{ if (!zone.contains(e.relatedTarget)) zone.classList.remove('dropTarget'); };
+    zone.ondrop = e=>{
+      e.preventDefault(); zone.classList.remove('dropTarget');
+      if (e.dataTransfer.files.length) handle([...e.dataTransfer.files]);
+    };
+  }
+  $('theme').onclick = ()=>work(async()=>{
+    const value = themes[(themes.indexOf(mode)+1)%3];
+    await api('theme',{value});
+    mode = value;
+    theme();
+  });
+  media.onchange = theme;
+  $('exit').onclick = ()=>work(async()=>{
+    stopWatching();
+    await api('exit'); ended = true; clearInterval(heartbeat);
+    sessionStorage.removeItem('desk'); toast('已退出 BGI Compass'); window.close();
+  });
+}
+async function start() {
+  for (const img of all('.brand img, #resins img')) {
+    img.onerror = () => img.replaceWith(span('resinFallback','◒'));
+    if (img.complete && !img.naturalWidth) img.onerror();
+  }
+  const token = new URLSearchParams(location.search).get('token');
+  history.replaceState(null,'','/');
+  session = token ? (await api('start',{},token)).session : sessionStorage.getItem('desk');
+  if (!session) throw Error('请通过「启动 BGI Compass.cmd」打开窗口。');
+  sessionStorage.setItem('desk',session);
+  [info,icons] = await Promise.all([
+    api('info'),fetch('/icon/manifest.json',{mode:'same-origin'}).then(response=>response.json())
+  ]);
+  dates = info.schedules;
+  revision = info.workspaceRevision;
+  mode = info.theme;
+  Object.assign(owned,info.workspace.owned);
+  Object.assign(roster,info.workspace.roster);
+  theme(); bind(); bindAI(); bindWizard();
+  if (info.recovered) toast('本地草稿损坏，已安全打开空白计划。');
+  if (info.workspace.goals.length) {
+    try { resume(await api('restore')); }
+    catch (err) { report(err,'草稿恢复失败。'); }
+  }
+  if (!current) { renderPlan(); activities(); }
+  if (info.workspace.onboardingDone!==true) await beginWizard();
+  else showHome();
+  queueProgress(0);
+  window.addEventListener('focus',()=>queueProgress());
+  document.addEventListener('visibilitychange',()=>{ if (!document.hidden) queueProgress(); });
+  heartbeat = setInterval(()=>api('ping').catch(()=>{
+    clearInterval(heartbeat); stopWatching(); ended = true; env = null; controls();
+    toast('本地服务连接中断，请重新启动 BGI Compass。');
+  }),25000);
+  window.addEventListener('pagehide',e=>{
+    stopWatching();
+    if (ended || e.persisted) return;
+    clearTimeout(timer);
+    if (dirty) api('workspace',{owned,roster,revision}).catch(()=>{});
+    api('leave').catch(()=>{});
+  });
+}
+work(start);

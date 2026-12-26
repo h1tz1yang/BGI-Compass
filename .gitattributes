@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.png binary
+# The importer verifies the byte-for-byte checksum before opening any resource.
+allowlist.json -text whitespace=cr-at-eol
