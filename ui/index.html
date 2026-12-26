@@ -41,7 +41,7 @@
 <section id="planner" hidden>
   <div class="command">
     <div class="search"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
-      <input id="goal" maxlength="2048" placeholder="一句话设定目标，如「雷神从70级升到90级，天赋166到199」" aria-label="一句话设定目标" aria-keyshortcuts="Control+k /">
+      <input id="goal" maxlength="2048" placeholder="例如：雷神从 70 级升到 90 级，天赋 1/6/6 到 1/9/9" aria-label="一句话设定目标" aria-keyshortcuts="Control+k /">
       <button id="preview" title="预览目标" aria-label="预览目标">↵</button>
     </div>
     <button id="add" class="primary">＋ 添加角色</button>
@@ -72,7 +72,9 @@
   <div id="heroes"></div>
   <div id="bento" hidden>
     <article class="card materials" id="materials">
-      <div class="heading"><h2>材料清单</h2><small id="total"></small><small id="budget"></small><input type="file" id="bagFile" accept=".json" hidden><button class="link" id="latestBag" title="在下载、桌面和文档中查找，只导入本计划所需材料及角色">导入最新 GOOD</button><button class="link" id="importBag" title="选择 GOOD JSON，或拖入材料清单">导入背包</button><button class="link" id="clearStock">清空库存</button></div>
+      <div class="heading"><h2>材料清单</h2><small id="total"></small><small id="budget"></small><input type="file" id="bagFile" accept=".json" hidden>
+        <div class="stockActions"><button class="link" id="latestBag" title="在下载、桌面和文档中查找，只导入本计划所需材料及角色">导入最新 GOOD</button><button class="link" id="importBag" title="选择 GOOD JSON，或拖入材料清单">导入背包</button><button class="link" id="clearStock">清空库存</button></div>
+      </div>
       <div id="categories" role="group" aria-label="筛选材料"></div>
       <div class="line labels"><span>材料</span><span>需求</span><span>已有</span><span>缺口</span></div>
       <div id="rows"></div>
@@ -152,7 +154,7 @@
 </div></main>
 <dialog id="scanner" aria-labelledby="scanTitle">
   <h2 id="scanTitle">扫描游戏画面，生成 GOOD 文件</h2>
-  <p id="scanGuide">请在游戏中依次打开角色的属性、天赋和武器页，再到背包点选材料。每页停留约 3 秒，可连续扫描多名角色。</p>
+  <p id="scanGuide">请依次打开角色属性、天赋和武器页，再到背包点选材料。<br>每页停留约 3 秒，可连续扫描多名角色。</p>
   <small>仅识别当前简体中文画面 · 不操作游戏，不保存截图</small>
   <p id="scanStatus" role="status"></p>
   <small id="scanCount"></small>

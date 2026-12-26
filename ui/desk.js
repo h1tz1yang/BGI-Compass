@@ -235,11 +235,18 @@ function material(row) {
   const label = span('',title,small(boss ? desc+' · '+boss : desc));
   return span('material',img,label);
 }
-function goalText(g) {
-  const from = g.talentFrom.join(g.talentFrom.includes(10)?'/':'');
-  let text = g.characterName+'从'+g.levelFrom+'→'+g.levelTo+'天赋'+from+'到'+g.talentTo.join('/');
-  if (g.weapon) text += '武器'+g.weapon.weaponName+(g.weapon.levelFrom>1?'从'+g.weapon.levelFrom+'→':'')+g.weapon.levelTo;
+function goalText(g, compact = false) {
+  const space = compact ? '' : ' ';
+  const from = g.talentFrom.join(compact && !g.talentFrom.includes(10) ? '' : '/');
+  let text = g.characterName+'从'+g.levelFrom+'→'+g.levelTo+space+'天赋'+space+from+'→'+g.talentTo.join('/');
+  if (g.weapon) text += space+'武器'+g.weapon.weaponName+(g.weapon.levelFrom>1?'从'+g.weapon.levelFrom+'→':'')+g.weapon.levelTo;
   return text;
+}
+function goalCommand(goals, extra = '') {
+  const format = compact => [...goals.map(g=>goalText(g,compact)),extra].filter(Boolean).join('；');
+  const text = format(false);
+  // Keep long restored plans within the parser's 500-character limit.
+  return text.length>500 ? format(true) : text;
 }
 function goalList() {
   return savedGrowth;
@@ -330,7 +337,7 @@ function removeGoal(i) {
   const order = removalOrder || list.map(g=>g.characterName);
   const [removed] = list.splice(i,1);
   work(async()=>{
-    if (list.length) await preview(list.map(goalText).join('；'),false,false);
+    if (list.length) await preview(goalCommand(list),false,false);
     else { await api('clear'); resetPlan(); }
     removalOrder = order;
     toast('已移除',()=>work(async()=>{
@@ -340,7 +347,7 @@ function removeGoal(i) {
       const next = goals.findIndex(g=>order.indexOf(g.characterName)>rank);
       const consecutive = removalOrder===order;
       goals.splice(consecutive ? (next<0 ? goals.length : next) : i,0,removed);
-      await preview(goals.map(goalText).join('；'),false,false);
+      await preview(goalCommand(goals),false,false);
       if (consecutive) removalOrder = order;
       openPage('planner');
     }));
@@ -481,7 +488,7 @@ function resume(result) {
   condensed = changed = manual = false; rounds = 1; $('collect').checked = false;
   current = result; ticket = result.ticket;
   savedGrowth = current.plan.goals;
-  $('goal').value = command = goalList().map(goalText).join('；');
+  $('goal').value = command = goalCommand(goalList());
   dates = result.schedules;
   renderPlan(); activities(); controls();
 }
@@ -641,7 +648,7 @@ function importLatest(account) {
         return;
       }
       const host = account && !$('account').getClientRects().length ? document.querySelector('.progressActions') :
-        $(account?'latestAccount':'latestBag').parentElement;
+        account ? $('latestAccount').parentElement : $('latestBag').closest('.heading');
       focusAfterWork = goodMissing(account,host);
       focusAfterWork.scrollIntoView({block:'nearest'});
       return;
@@ -878,7 +885,7 @@ function startScan(previous) {
   readScan(state);
 }
 function reviewScan(state) {
-  pauseScan(state,'请补齐空白项，核对等级上限和扣除加成后的基础天赋。未扫描的角色和材料会保留。');
+  pauseScan(state,'请补齐空白项，核对等级上限和不含加成的基础天赋。未扫描的条目会保留。');
   $('scanReview').hidden = true;
   $('scanImport').hidden = false;
   $('scanRows').replaceChildren();
@@ -1321,7 +1328,7 @@ function edit(name,g) {
     else delete draft.weapon;
     const list = [...goalList()];
     if (editing>=0) list[editing]=draft; else list.push(draft);
-    await preview(list.map(goalText).join('；'),false,false);
+    await preview(goalCommand(list),false,false);
     $('picker').close();
     focusAfterWork = $('heroes').children[editing>=0?editing:list.length-1].querySelector('.heroTools button:not(.move)');
     focusAfterWork.scrollIntoView({block:'nearest'});
@@ -1696,7 +1703,7 @@ async function finishWizard(name) {
   if (name) {
     const goals = goalList();
     if (!goals.some(g=>g.characterName===name)) {
-      await preview([...goals.map(goalText),quickGoal(name)].join('；'),false,false);
+      await preview(goalCommand(goals,quickGoal(name)),false,false);
     } else if (current?.plan.mode!=='grow') resume(await api('restore'));
   }
   await api('workspace',{onboardingDone:true});
@@ -2197,7 +2204,7 @@ function displayIntent(result, text, replies=[]) {
   // Inspection reconstructs the canonical goals locally, without another model call.
   if (result.plan.mode==='grow') {
     savedGrowth = result.plan.goals;
-    command = savedGrowth.map(goalText).join('；');
+    command = goalCommand(savedGrowth);
   } else command = result.plan.mode==='stygian' ? '幽境困难一轮' : '剧诗备战';
   renderPlan(); activities();
   if (result.plan.mode==='theater' && (result.theaterTarget || !info.ai.ready && !replies.length)) {

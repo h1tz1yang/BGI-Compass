@@ -337,8 +337,18 @@ async function test() {
       await page.setViewportSize({width,height:850});
       assert(await page.evaluate(()=>['html','main','.hero','.heroTools','footer .wrap'].every(selector=>
         [...document.querySelectorAll(selector)].every(e=>e.scrollWidth<=e.clientWidth+1))),'overflow at '+width);
-      if (width>=760) assert(await page.evaluate(()=>[...document.querySelectorAll('footer button,.heroTools button')]
-        .every(e=>e.scrollWidth<=e.clientWidth+1 && e.offsetHeight<=40)),'wrapped control at '+width);
+      if (width>=760) {
+        assert(await page.evaluate(()=>[...document.querySelectorAll('footer button,.heroTools button')]
+          .every(e=>e.scrollWidth<=e.clientWidth+1 && e.offsetHeight<=40)),'wrapped control at '+width);
+        assert(await page.evaluate(()=>{
+          const tops = selector => [...document.querySelectorAll(selector)].filter(e=>e.offsetWidth)
+            .map(e=>Math.round(e.getBoundingClientRect().top));
+          const main = document.querySelector('main'), dock = document.querySelector('#dock');
+          return new Set(tops('.stockActions button')).size===1 &&
+            main.getBoundingClientRect().bottom<=dock.getBoundingClientRect().top &&
+            dock.getBoundingClientRect().bottom<=innerHeight+1;
+        }),'stock actions or dock misaligned at '+width);
+      }
     }
     const stock = $('#rows .line[data-name="'+key+'"] input');
     const recalculating = page.waitForRequest(req=>req.url().endsWith('/api/restore'));

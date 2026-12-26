@@ -176,7 +176,7 @@ async function run() {
       assert.match(await $('.wizardPicks button').innerText(),/芙宁娜\s*Lv\. 73/);
       await click('.wizardPicks button:has-text("芙宁娜")');
       assert(await $('#planner').isVisible() && await $('#wizard').isHidden());
-      assert.match(await $('#goal').inputValue(),/芙宁娜从73.*天赋467.*西风剑从60/);
+      assert.match(await $('#goal').inputValue(),/芙宁娜从73.*天赋 4\/6\/7→.*西风剑从60/);
       assert.equal(await $('#heroes h2').innerText(),'芙宁娜');
       assert(await $('#save').isEnabled());
       await page.reload(); await ready();
