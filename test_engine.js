@@ -217,11 +217,13 @@ async function fixture({condensed=false,hard=false,behavior='',before=100,stock=
     class Param {
         constructor(){this.FragileResinUseCount=5;this.AutoArtifactSalvage=true;}
         SetResinPriorityList(...v){this.priority=v;}
-        SetCombatStrategyPath(){return 'auto';}
+        SetCombatStrategyPath(name){this.strategy=name; return 'auto';}
     }
     async function dispatch(p) {
         calls.push(clone(p));
         if(behavior==='throw') throw Error('fake failure');
+        if(behavior==='stuck') throw Error('路线卡住');
+        if(behavior==='uncertain') throw Error('路线卡住且树脂差额不符');
         if(behavior==='false') return false;
     }
     const fake={Date:class extends Date {static now(){return now;}},log:{info(){},warn(){}},
@@ -258,6 +260,18 @@ for(const hard of [false,true]) for(const condensed of [false,true])
         await assert.rejects(f.run());
         assert.equal(f.calls.length,1);
     });
+test('only a strategy basename is passed to the native combat APIs',async()=>{
+    for (const hard of [false,true]) {
+        const f=await fixture({hard});
+        f.files['request.json'].strategy='Compass-行秋';
+        await f.run();
+        assert.equal(f.calls[0].strategy,'Compass-行秋');
+        const unsafe=await fixture({hard});
+        unsafe.files['request.json'].strategy='../outside';
+        await assert.rejects(unsafe.run());
+        assert.equal(unsafe.calls.length,0);
+    }
+});
 test('manual selection may run the second open domain without expanding consent',async()=>{
     const f=await fixture({group:'今昔剧画'});
     assert.equal(f.files['request.json'].task.priority,2);
@@ -385,6 +399,17 @@ test('theater counts six unique trials, eligibility, tiers, shortages and stock-
     assert.equal(result.candidates.find(x=>x.name==='北斗').resin,0);
     assert.equal(result.candidates.find(x=>x.name==='北斗').missing.length,0);
     await assert.rejects(calc(0,15));
+});
+test('only a zero-cost route with an unambiguous failure can signal PATH_STUCK',async()=>{
+    for (const behavior of ['stuck','uncertain']) {
+        const f=await fixture({behavior});
+        const req=f.files['request.json'];
+        req.approvedResin='none';
+        req.task={kind:'collection',material:'天云草实',category:'specialty'};
+        await assert.rejects(f.run());
+        assert.equal(f.files['report.json'].code,behavior==='stuck'?'PATH_STUCK':'SPEND_MISMATCH');
+        assert.deepEqual(f.calls,['collection.json']);
+    }
 });
 test('only a real gap may dispatch the fixed collection file and all four deltas must be zero',async()=>{
     for(const behavior of ['noop','unexpected','other']) {

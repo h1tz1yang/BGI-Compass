@@ -37,16 +37,20 @@ async function managedRun() {
             const locked={SpecifyResinUse:true,AutoArtifactSalvage:false,OriginalResinUseCount:0,
                 CondensedResinUseCount:condensed?1:0,TransientResinUseCount:0,FragileResinUseCount:0};
             if(!collect) {
+                const strategy=req.strategy ?? '根据队伍自动选择';
+                check(typeof strategy==='string' && strategy.length>0 && strategy.length<=100 &&
+                    strategy===strategy.trim() && !/[<>:"/\\|?*\x00-\x1f]|\.\.|\.$/.test(strategy),
+                    '战斗策略名无效','APPROVAL_INVALID');
                 if(domain) {
                     Object.assign(locked,{DomainRoundNum:1,OriginalResin20UseCount:0,
                         OriginalResin40UseCount:condensed?0:1,DomainName:task.domain,PartyName:'',
                         SundaySelectedValue:String(task.row),RewardRecognitionEnabled:true,
                         TrainingGuideCalculateRunsEnabled:false,TrainingTargetsJson:null});
-                    p.CombatStrategyPath=p.SetCombatStrategyPath('根据队伍自动选择');
+                    p.CombatStrategyPath=p.SetCombatStrategyPath(strategy);
                 } else {
                     check(task.kind==='stygian'&&task.boss===1,'不支持该任务');
                     Object.assign(locked,{BossNum:1,FightTeamName:'',OriginalResinUseCount:condensed?0:1});
-                    p.SetCombatStrategyPath('根据队伍自动选择');
+                    p.SetCombatStrategyPath(strategy);
                 }
                 for (const k of Object.keys(locked)) p[k]=locked[k];
                 p.SetResinPriorityList(condensed?'浓缩树脂':'原粹树脂');
@@ -88,7 +92,11 @@ async function managedRun() {
         return result;
     } catch(e) {
         result.status='failed';
-        result.code=e?.managerCode || ({request:'REQUEST_INVALID',readback:'PLAN_MISMATCH',
+        const detail=String(e?.message || e);
+        const uncertain=result.stage==='dispatch' && /树脂|原粹|体力|领奖|RESIN|SPEND|OCR_AFTER/i.test(detail);
+        const stuck=result.task?.kind==='collection' && result.stage==='dispatch' &&
+            /路径点执行超时|疑似卡死|路线卡住|传送失败|传送点未激活/.test(detail);
+        result.code=(uncertain?'SPEND_MISMATCH':stuck?'PATH_STUCK':e?.managerCode) || ({request:'REQUEST_INVALID',readback:'PLAN_MISMATCH',
             approval:'APPROVAL_INVALID',before:'OCR_BEFORE',recheck:'APPROVAL_INVALID',
             dispatch:'DISPATCH_FAILED',evidence:'OCR_AFTER',done:'REPORT_WRITE'})[result.stage];
         write('report.json',result);

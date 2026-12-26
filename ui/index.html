@@ -50,9 +50,12 @@
     <small id="syncTime" role="status"></small>
     <button id="refreshProgress" class="link">刷新进度</button>
   </div>
+  <article class="card diagnosis" id="runResult" role="status" hidden></article>
   <div id="interpretation" hidden>
     <div>
       <div role="status"><span id="aiSummary"></span><small id="aiQuestions"></small></div>
+      <div id="planOptions"></div>
+      <div id="quickReplies"></div>
       <div id="followUp" hidden>
         <input id="answer" maxlength="500" aria-label="补充回答" aria-describedby="aiQuestions" placeholder="补充后按回车" autocomplete="off">
         <button id="reply" class="link" aria-label="提交补充">↵</button>
@@ -88,6 +91,15 @@
 <section id="setup" hidden>
   <div class="title"><h1>准备</h1></div>
   <article class="card overview"><div class="meter" id="progress"></div><div><h2 id="ready">正在检查环境…</h2><small id="count"></small></div><button id="refresh" class="soft">重新检查</button></article>
+  <article class="card diagnosis" id="lastResult" hidden></article>
+  <article class="card" id="fight" hidden>
+    <div class="fightHead"><div><h2>战斗策略</h2><small id="fightName"></small></div><b id="fightStatus"></b></div>
+    <div class="fightHead"><div id="fightTeam"></div><button id="generateFight" class="soft">生成基础循环脚本</button></div>
+    <div id="fightDraft" hidden>
+      <strong id="draftName"></strong><small id="draftNote"></small><pre id="draftScript"></pre>
+      <div class="dialogActions"><button id="cancelFight">取消</button><button id="installFight" class="primary">确认添加策略</button></div>
+    </div>
+  </article>
   <div id="checks"></div>
   <div id="accountHome"><article class="card" id="account">
     <div class="syncLine"><div><h2>账号角色同步</h2><small id="accountHint"></small></div>
@@ -206,7 +218,7 @@
 </dialog>
 <dialog id="review" aria-labelledby="reviewTitle">
   <h2 id="reviewTitle">BGI Compass · 确认今日计划</h2>
-  <div id="reviewTask"></div><div id="reviewCost"></div>
+  <div id="reviewTask"></div><div id="reviewCost"></div><div id="reviewFight"></div>
   <ol id="reviewSteps"></ol><small id="missingRoutes"></small><p>每步核验树脂变化，失败即暂停。按 F12 随时急停。</p>
   <label><input id="agree" type="checkbox"> 已核对任务与树脂用量</label>
   <div class="dialogActions"><button id="cancel" autofocus>取消</button><button id="approve" class="primary" disabled>确认执行</button></div>

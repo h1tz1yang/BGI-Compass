@@ -15,6 +15,7 @@ import webbrowser
 from urllib.parse import quote
 
 import ai_planner
+import fight_config
 import good
 import good_import
 import installer
@@ -230,7 +231,16 @@ class Desk:
         self.resources = onboarding.Resources()
         self.launch_sid = None
         self.template = None
+        self.fight_preview = None
+        self.strategy = ''
+        self.reset_dialogue()
         self.reset()
+
+    def reset_dialogue(self):
+        self.choices = None
+        self.follow_up = None
+        self.history = []
+        self.intent = None
 
     def reset(self):
         self.data = self.ticket = self.approval = None
@@ -251,6 +261,9 @@ class Desk:
         data = service.engine(breakdown=True, text=body['text'], owned=body['owned'], roster=body['roster'],
                               inventory=self.workspace.data['owned'], condensed=body['condensed'])
         parsed = data['input']
+        if self.intent and (parsed['mode'] != self.intent['mode'] or
+                            parsed['goals'] != self.intent['goals']):
+            self.reset_dialogue()
         if parsed['mode'] == 'grow':
             self.workspace.update(goals=parsed['goals'], roster=body['roster'],
                                   owned={**self.workspace.data['owned'], **body['owned']})
@@ -268,28 +281,69 @@ class Desk:
         elif env:
             self.reason = env['reason']
         self.data = data
+        self.fight_root = (env.get('setup') or {}).get('target') if env else None
         self.ticket = secrets.token_urlsafe()
         return dict(plan=plan, breakdown=data.get('breakdown', []), ticket=self.ticket, reason=self.reason, env=env,
                     tasks=[task_label(t) for t in plan['tasks']], schedules=schedule_status())
 
-    def parse_nl(self, text, replies=None):
+    def parse_nl(self, text, replies=None, controls=None):
         self.reset()
-        intent = self.ai.parse_nl(text, self.workspace, public_schedule(), replies)
+        current = dict(self.intent or dict(mode='grow', goals=self.workspace.data['goals']))
+        if current['mode'] == 'grow':
+            current['goals'] = self.workspace.data['goals']
+        if controls is not None:
+            current['resinPlan'] = ai_planner.resin_plan(controls, current['mode'])
+        if replies and self.follow_up:
+            current = self.follow_up
+        choices = [c['patch'] for c in self.choices[1]] if self.choices else []
+        self.choices = self.follow_up = None
+        edit = ai_planner.relative_goals(text, current) if replies is None else None
+        if edit:
+            goals, summary = edit
+            if not goals:
+                self.action('clear', {})
+                return dict(cleared=True, summary=summary, questions=[])
+            intent = ai_planner.validate(dict(goals=goals, summary=summary), self.workspace, text, current)
+            return self.apply_intent(intent, summary)
+        intent = self.ai.parse_nl(text, self.workspace, public_schedule(), replies,
+                                  current=current, history=self.history, choices=choices)
+        if intent['options'] or intent['questions']:
+            if intent['questions']:
+                self.follow_up = {k:v for k,v in intent.items() if k in ai_planner.FIELDS}
+                if not intent['goals'] and current['mode']==intent['mode']:
+                    self.follow_up['goals'] = current['goals']
+            result = {k:intent[k] for k in ('summary','questions','options','quickReplies')}
+            if intent['options']:
+                for option in intent['options']:
+                    self.plan_intent(option['patch'])
+                result['choiceId'] = secrets.token_urlsafe()
+                self.choices = (result['choiceId'], intent['options'])
+            return result
+        return self.apply_intent(intent, intent['summary'])
+
+    def plan_intent(self, intent):
         mode, goals = intent['mode'], intent['goals']
-        if intent['questions']:
-            return dict(summary=intent['summary'], questions=intent['questions'])
-        request = dict(mode=mode, goals=goals, condensed=False)
+        request = dict(mode=mode, goals=goals, condensed=intent.get('resinPlan', {}).get('condensed', False))
         if mode == 'theater':
             request['roster'] = self.workspace.data['roster']
         try:
-            data = service.engine(input=request, inventory=self.workspace.data['owned'], breakdown=True)
+            return service.engine(input=request, inventory=self.workspace.data['owned'], breakdown=True)
         except service.Failure as exc:
             if exc.code == 'INVALID_PLAN':
                 raise ai_planner.PlannerError('PLAN', '规划校验未通过。'+str(exc)[:120]) from None
             raise
-        if mode == 'grow':
-            self.workspace.update(goals=goals)
-        return dict(self.present(data), summary=intent['summary'], questions=[])
+
+    def apply_intent(self, intent, summary):
+        data = self.plan_intent(intent)
+        if intent['mode'] == 'grow':
+            self.workspace.update(goals=intent['goals'])
+        self.intent = {k:v for k,v in intent.items() if k in ai_planner.FIELDS}
+        # Only normalized goals and numeric controls survive a turn. Never replay raw chat.
+        self.history = self.history[-3:] + [{k:v for k,v in self.intent.items() if k!='teamStrategy'}]
+        requested = intent.get('teamStrategy', '')
+        self.strategy = requested if service.valid_strategy(requested) else ''
+        return dict(self.present(data), summary=summary, questions=[],
+                    **{k:v for k,v in self.intent.items() if k not in ('mode','goals')})
 
     def after_step(self):
         # A verified step has returned control. Coalesce overlapping checks and
@@ -412,10 +466,57 @@ class Desk:
         self.workspace_revision += 1
         return dict(self.account_state(), goalsChanged=changed)
 
+    def fight_team(self):
+        saved = self.workspace.data
+        account = saved['accountChars']
+        goals = [g['name'] for g in saved['goals']]
+        by_level = sorted(account, key=lambda n: -account[n]['level'])
+        return list(dict.fromkeys(goals + by_level))
+
+    def fight_status(self, root, domain=None):
+        pool = self.fight_team()
+        candidates = fight_config.match_strategies(root, pool, domain)
+        # The native API appends .txt to a basename directly under AutoFight.
+        candidates = [c for c in candidates if Path(c['relative']).parent == Path('User/AutoFight')
+                      and service.valid_strategy(c['name'])]
+        if self.strategy:
+            candidates.sort(key=lambda c: c['name'] != self.strategy)
+        best = candidates[0] if candidates else None
+        exact = bool(best and best['kind']=='exact' and
+                     (not self.strategy or self.strategy==best['name']))
+        team = [n for n in pool if n in best['matched']] if exact else pool[:4]
+        return dict(team=team, requested=self.strategy, installed=bool(root),
+                    status='已匹配' if exact else '部分匹配' if best else '无现成策略',
+                    name=best['name'] if best else '', selected=best['name'] if exact else '',
+                    matched=best['matched'] if best else [], missing=best['missing'] if best else [])
+
+    def fight_action(self, name, body):
+        target, _ = onboarding.installations(service.windows())
+        require(target, '请先安装 BetterGI-MCP。')
+        if name == 'fight_preview':
+            require(not body)
+            draft = fight_config.generate_strategy(self.fight_team()[:4], offline.catalog())
+            token = secrets.token_urlsafe()
+            self.fight_preview = (token, target, draft)
+            return dict(draft, preview=token)
+        pending, self.fight_preview = self.fight_preview, None
+        require(pending and body.keys()=={'preview','confirmed'} and body['confirmed'] is True
+                and pending[0]==body['preview'] and pending[1]==target
+                and pending[2]['team']==self.fight_team()[:4], '队伍或安装位置已变化，请重新预览。')
+        draft = pending[2]
+        self.reset()
+        result = fight_config.install_strategy(target, draft['name'], draft['content'])
+        if result['status']=='created':
+            self.strategy = draft['name']
+            if self.intent:
+                self.intent.pop('teamStrategy', None)
+        return dict(status=result['status'], message=result['message'])
+
     def setup_health(self):
         env = health()
         saved = self.workspace.data
         target = (env.get('setup') or {}).get('target')
+        env['fight'] = self.fight_status(target)
         if saved['goals'] and target:
             plan = service.engine(input=dict(mode='grow',goals=saved['goals']),inventory=saved['owned'])['report']['plan']
             wanted = onboarding.needs(plan)
@@ -446,6 +547,8 @@ class Desk:
             self.template = offline.group_template()
             return self.template
         require(not self.smoke, '自检模式禁止写入与执行。')
+        if name in ('fight_preview','fight_install'):
+            return self.fight_action(name, body)
         if name == 'theater_budget':
             require(body.keys()=={'roster','target'} and type(body['target']) is int
                     and body['target'] in (0,10,14,18,22))
@@ -555,8 +658,11 @@ class Desk:
         if name == 'ai_config' and not body:
             return self.ai.config()
         if name == 'ai_save':
-            return self.ai.save(body)
+            result = self.ai.save(body)
+            self.reset_dialogue()
+            return result
         if name == 'ai_clear' and not body:
+            self.reset_dialogue()
             return self.ai.clear()
         if name == 'ai_test':
             return self.ai.test(body)
@@ -565,8 +671,17 @@ class Desk:
             return self.ai.online_models(body)
         if name == 'ai_models' and body.keys() <= {'baseUrl'}:
             return self.ai.models(body.get('baseUrl'))
-        if name == 'parse_nl' and body.keys() in ({'text'}, {'text', 'replies'}):
-            return self.parse_nl(body['text'], body.get('replies'))
+        if name == 'parse_nl' and 'text' in body and body.keys() <= {'text','replies','controls'}:
+            return self.parse_nl(body['text'], body.get('replies'), body.get('controls'))
+        if name == 'apply_option':
+            pending = self.choices
+            index = body.get('index')
+            require(body.keys()=={'choiceId','index'} and pending and body['choiceId']==pending[0]
+                    and type(index) is int and 0<=index<len(pending[1]), '请重新选择方案。')
+            self.choices = self.follow_up = None
+            self.reset()
+            card = pending[1][index]
+            return self.apply_intent(card['patch'], card['title']+' · '+card['reason'])
         if name == 'theme':
             require(body.keys() == {'value'})
             self.workspace.update(theme=body['value'])
@@ -590,6 +705,8 @@ class Desk:
                 self.workspace_revision = revision
             return {}
         if name == 'clear' and not body:
+            self.reset_dialogue()
+            self.strategy = ''
             self.reset()
             self.workspace.update(goals=[])
             return {}
@@ -662,6 +779,16 @@ class Desk:
             steps = [task_label(task)]*rounds + [r['material']+' · '+Path(r['file']).name+' · 0 体力' for r in routes]
             review = dict(rounds=rounds,collect=collect,steps=steps,missing=missing,
                           limit=rounds*service.ORIGINAL_COST[task['kind']] if plan['resin']=='original' else 1)
+            if not legacy:
+                match = self.fight_status(self.fight_root, task.get('domain'))
+                review['strategy'] = match['selected']
+                review['strategyStatus'] = match['status']
+                if match['selected']:
+                    self.data['fight'] = service.strategy_binding(Path(self.fight_root), match['selected'])
+                else:
+                    self.data.pop('fight', None)
+            else:
+                self.data.pop('fight', None)
             self.approval = (token,index,time.monotonic()+60,review,routes,legacy)
             return dict(approval=token,task=task_label(task),resin=plan['resin'],**review)
         if name != 'execute' or not self.approval:
@@ -723,7 +850,22 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def finish(self):
+        # Windows may reset a connection with an unread body before the client
+        # gets its 403. Drain only short, explicitly sized bodies outside guard.
+        if getattr(self, '_rejected_post', False):
+            lengths = self.headers.get_all('Content-Length', [])
+            if (len(lengths)==1 and 'Transfer-Encoding' not in self.headers and
+                    lengths[0].isascii() and lengths[0].isdigit() and len(lengths[0])<=4):
+                try:
+                    self.connection.settimeout(.2)
+                    self.rfile.read(int(lengths[0]))
+                except OSError:
+                    pass
+        super().finish()
+
     def send_data(self, status, content, mime='application/json'):
+        self._rejected_post = status==403 and self.command=='POST'
         if not isinstance(content, bytes):
             content = json.dumps(content, ensure_ascii=False).encode('utf-8')
         self.send_response(status)
@@ -829,7 +971,8 @@ class Handler(BaseHTTPRequestHandler):
         except ai_planner.PlannerError as exc:
             self.send_data(400, dict(code=exc.code,error=str(exc),fallback=name=='parse_nl'))
         except service.Failure as exc:
-            self.send_data(400, dict(code=exc.code,requestId=exc.request_id,error=str(exc)[:500]))
+            self.send_data(400, dict(code=exc.code,requestId=exc.request_id,error=str(exc)[:500],
+                                     diagnosis=getattr(exc, 'diagnosis', None)))
         except ValueError as exc:
             self.send_data(400, dict(code='INVALID_REQUEST',error=str(exc)[:500]))
         except OSError:

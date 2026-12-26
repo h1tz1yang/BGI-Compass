@@ -4,6 +4,8 @@ from ctypes import wintypes
 from datetime import datetime, timezone
 from pathlib import Path
 from build import ROOT, load, save, build
+import hashlib
+import healer
 import offline
 import onboarding
 
@@ -12,6 +14,8 @@ HIDDEN = subprocess.CREATE_NO_WINDOW
 
 
 ERRORS = {
+    'PATH_STUCK':'采集路线卡住或传送失败。',
+    'STRATEGY_CHANGED':'战斗策略已变化，请重新核对。',
     'STOPPED':'已按 F12 暂停，后续步骤已取消。',
     'ROUTE_CHANGED':'采集路线已变化，请重新核对。',
     'PIPE_DISCONNECTED':'BetterGI-MCP 管道已断开，请打开增强版并核对任务状态。',
@@ -335,6 +339,12 @@ def validate_result(report,job,run_id,request):
         raise Failure('REQUEST_MISMATCH')
     if report.get('status')=='failed':
         code=report.get('code')
+        if code=='PATH_STUCK' and not (request['task'].get('kind')=='collection'
+                and request.get('approvedResin')=='none' and job.get('cancelled') is False
+                and report.get('task')==request['task'] and report.get('resin')=='none'
+                and report.get('dispatched') is True and report.get('stage')=='dispatch'
+                and 'delta' not in report):
+            raise Failure('REPORT_INVALID')
         raise Failure(code if isinstance(code,str) and code in ERRORS else 'JOB_FAILED')
     if not (job.get('cancelled') is False and job.get('problem') is False
             and job.get('results')==[{'status':'succeeded'}]):
@@ -355,6 +365,50 @@ def validate_result(report,job,run_id,request):
     return {k:report[k] for k in ('id','action','task','resin','delta','status','stage','dispatched')}
 
 
+def valid_strategy(name):
+    return (type(name) is str and 0 < len(name) <= 100 and name==name.strip()
+            and name not in ('根据队伍自动选择','自动选择','无','默认','无现成策略')
+            and not re.search(r'[<>:"/\\|?*\x00-\x1f]|\.\.|\.$', name))
+
+
+def strategy_binding(root, name):
+    if not valid_strategy(name):
+        raise Failure('STRATEGY_CHANGED')
+    try:
+        path = onboarding.checked(root, Path('User/AutoFight')/(name+'.txt'))
+        with path.open('rb') as stream:
+            content = stream.read(1024*1024+1)
+        if len(content)>1024*1024:
+            raise Failure('STRATEGY_CHANGED')
+        return dict(root=root, name=name, digest=hashlib.sha256(content).hexdigest())
+    except (ValueError, OSError, RuntimeError):
+        raise Failure('STRATEGY_CHANGED') from None
+
+
+def failure_diagnosis(exc, route):
+    report = getattr(exc, 'evidence', {})
+    logs = []
+    if getattr(exc, 'log_root', None):
+        try:
+            logs = healer.parse_recent_errors(onboarding.checked(exc.log_root, Path('log')))
+        except (ValueError, OSError, RuntimeError):
+            pass
+    step = dict(report, task=route or report.get('task', {}))
+    state = dict(resin='none') if route else {}
+    if report and report.get('dispatched') is not False and not route:
+        state['uncertain'] = True
+    diagnosis = healer.diagnose(exc.code, str(exc), logs, step, state)
+    # Old log entries may explain a failure, never authorize another dispatch.
+    if diagnosis['kind']=='unknown' and logs and exc.code in ('DISPATCH_FAILED','JOB_FAILED'):
+        diagnosis = healer.diagnose(log_entries=logs, step=step, resin_state=state)
+    if diagnosis['kind']=='unknown' and exc.code in ERRORS:
+        diagnosis.update(summary=ERRORS[exc.code], user_action='请核对当前任务和游戏状态。')
+    if diagnosis['safe_to_retry'] and not (route and route.get('kind')=='collection' and exc.code=='PATH_STUCK'
+            and diagnosis['recovery_plan']==['retry_route'] and not getattr(exc, 'cleanup_failed', False)):
+        diagnosis.update(safe_to_retry=False, max_retries=0, recovery_plan=[])
+    return diagnosis
+
+
 def run_steps(data,index,rounds,routes,*,on_step=None):
     plan = data['report']['plan']
     if (type(rounds) is not int or rounds not in DOMAIN_ROUNDS
@@ -373,18 +427,30 @@ def run_steps(data,index,rounds,routes,*,on_step=None):
     try:
         steps = [None]*rounds + list(routes)
         ids = []
+        tracker = healer.RecoveryTracker()
         for i, route in enumerate(steps,1):
-            try:
-                if stopped.is_set():
-                    raise Failure('STOPPED')
-                report = single(data,index,route=route,stop=stopped)
-                if not isinstance(report,dict) or report.get('status')!='verified-spend' or not report.get('id'):
-                    raise Failure('REPORT_INVALID')
-                ids.append(report['id'])
-                if on_step:
-                    on_step()
-            except Failure as exc:
-                raise Failure(exc.code,f'第 {i}/{len(steps)} 步暂停 · {exc}',exc.request_id) from exc
+            while True:
+                try:
+                    if stopped.is_set():
+                        raise Failure('STOPPED')
+                    report = single(data,index,route=route,stop=stopped)
+                    if not isinstance(report,dict) or report.get('status')!='verified-spend' or not report.get('id'):
+                        raise Failure('REPORT_INVALID')
+                    ids.append(report['id'])
+                    break
+                except Failure as exc:
+                    diagnosis = failure_diagnosis(exc, route)
+                    if (diagnosis['kind']!='resin_uncertain' and diagnosis['safe_to_retry'] is True
+                            and not stopped.is_set() and not tracker.try_recover(i, diagnosis)['should_abort']):
+                        continue
+                    if diagnosis['safe_to_retry']:
+                        diagnosis.update(safe_to_retry=False, max_retries=0, recovery_plan=[],
+                                         user_action='本次采集已暂停，请检查传送点或跳过这条路线。')
+                    failure = Failure(exc.code,f'第 {i}/{len(steps)} 步暂停 · {exc}',exc.request_id)
+                    failure.diagnosis = dict(diagnosis, step=i, total=len(steps))
+                    raise failure from exc
+            if on_step:
+                on_step()
         return dict(requestId=ids[-1],requestIds=ids,message=f'今日计划已完成 · {len(ids)} 步树脂变化均已核验。')
     finally:
         done.set()
@@ -396,6 +462,7 @@ def single(preview,index,*,route=None,stop=None):
     report=dict(id=ident,action='single',status='blocked',stage='preflight',dispatched=False)
     folder=None
     failure=None
+    env={}
     try:
         env=health()
         if env['blocks']:
@@ -407,6 +474,11 @@ def single(preview,index,*,route=None,stop=None):
             raise Failure('PLAN_MISMATCH')
         request=dict(id=ident,input=current['input'],action='single',approved=True,approvedResin=plan['resin'],
                      expires=int(time.time()*1000)+120000,task=plan['tasks'][index])
+        fight = preview.get('fight')
+        if fight and route is None:
+            if strategy_binding(env['root'], fight['name']) != fight:
+                raise Failure('STRATEGY_CHANGED')
+            request['strategy'] = fight['name']
         if route is not None:
             if (plan['mode']!='grow' or onboarding.needs(plan).get(route['material']) != route['category']
                     or route not in onboarding.select_routes(env['root'],plan)[0]):
@@ -497,6 +569,8 @@ def single(preview,index,*,route=None,stop=None):
         if report['dispatched'] is not False:
             message+=' 请勿重复提交。'
         failure=Failure(code,message,ident)
+        failure.evidence = report
+        failure.log_root = env.get('root')
         raise failure from exc
     finally:
         issues=[]
@@ -517,6 +591,7 @@ def single(preview,index,*,route=None,stop=None):
             # Preserve the primary failure and correlation ID even if report writing also fails.
             extra=' '.join(ERRORS[k] for k in issues if not failure or k!=failure.code)
             if failure:
+                failure.cleanup_failed = True
                 failure.args=((str(failure)+' '+extra).strip(),)
             else:
                 raise Failure(issues[0],extra+' 请核对游戏状态，切勿重复提交。',ident)

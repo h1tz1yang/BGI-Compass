@@ -52,7 +52,7 @@ async function api(name, body = {}, key = session) {
   }
   const data = await response.json();
   if (!response.ok) throw Object.assign(Error(data.error || '连接已失效，请重新启动 BGI Compass。'),
-    {code:data.code,requestId:data.requestId});
+    {code:data.code,requestId:data.requestId,diagnosis:data.diagnosis});
   return data;
 }
 function explain(err) {
@@ -909,16 +909,16 @@ function controls() {
   $('task').disabled = !$('task').value || changed;
   $('run').disabled = !ready || $('task').disabled || !current || refreshStock;
   const grow = current?.plan.mode==='grow' && !changed;
-  if (!grow || condensed) rounds = 1;
+  if (current?.plan.mode!=='grow' || condensed) rounds = 1;
   const gaps = grow ? current.plan.gaps.filter(x=>['local-specialty','enemy'].includes(x.category) && x.gap>0) : [];
   $('collect').disabled = !gaps.length || refreshStock;
-  if ($('collect').disabled) $('collect').checked = false;
+  if (!changed && $('collect').disabled) $('collect').checked = false;
   $('collect').parentNode.title = gaps.length?'仅采集 '+gaps.map(x=>x.name).join('、'):'当前没有采集缺口';
   $('originalLabel').textContent = '1 次 · '+originalCost(current?.plan.mode)+' 原粹';
   pressed($('original'),!condensed && rounds===1); pressed($('condensed'),condensed);
   for (const b of all('#resins [data-rounds]')) {
     b.disabled = !grow;
-    pressed(b,Number(b.dataset.rounds)===rounds);
+    pressed(b,!condensed && Number(b.dataset.rounds)===rounds);
   }
   $('run').textContent = rounds>1 || $('collect').checked?'核对计划':'开始刷一次';
 }
@@ -1478,7 +1478,51 @@ function connectionAction() {
   if (connectionWatch) launch.textContent = '正在等待连接…';
   return launch;
 }
+function renderFight(fight) {
+  $('fight').hidden = !fight;
+  if (!fight) return;
+  $('fightStatus').textContent = fight.status;
+  $('fightStatus').className = fight.selected?'ok':'warn';
+  const hint = fight.requested && !fight.selected ? '未匹配到「'+fight.requested+'」 · ' : '';
+  $('fightName').textContent = hint + (fight.name || (fight.team.length?'按当前目标与账号角色生成':'在养成页添加目标或同步角色')) +
+    (fight.missing.length?' · 缺少 '+fight.missing.join('、'):'');
+  $('fightTeam').replaceChildren(...fight.team.map(n=>span('',portrait(n),n)));
+  if (fight.matched.length && !fight.selected) {
+    $('fightName').textContent += ' · 已覆盖 '+fight.matched.slice(0,4).join('、');
+  }
+  $('generateFight').hidden = !!fight.selected || !fight.team.length || !fight.installed;
+  $('fightDraft').hidden = true;
+}
+async function generateFight() {
+  const draft = await api('fight_preview');
+  $('draftName').textContent = draft.name;
+  $('draftNote').textContent = draft.message;
+  $('draftScript').textContent = draft.content;
+  $('fightDraft').hidden = false;
+  $('installFight').onclick = ()=>work(async()=>{
+    const result = await api('fight_install',{preview:draft.preview,confirmed:true});
+    $('fightDraft').hidden = true;
+    await refresh();
+    toast(result.message);
+  });
+}
+function showDiagnosis(d) {
+  const labels = {resin_uncertain:'树脂待核对',path_stuck:'采集暂停',combat_timeout:'战斗暂停',
+    env_blocked:'环境异常',ocr_transient:'画面识别',popup_blocked:'弹窗遮挡',ui_offset:'界面定位'};
+  for (const id of ['runResult','lastResult']) {
+    const card = $(id);
+    card.hidden = !d;
+    if (!d) continue;
+    const title = labels[d.kind] || '执行暂停';
+    const head = el('div','fightHead',strong(title),small('第 '+d.step+' / '+d.total+' 步 · '+
+      (d.safe_to_retry?'可恢复':'已停止')));
+    card.replaceChildren(head,el('p','',d.summary),small(d.user_action));
+    card.dataset.kind = d.kind;
+  }
+  if (d) $('runResult').scrollIntoView({block:'nearest'});
+}
 function renderChecks() {
+  renderFight(env.fight);
   const rows = env.checks;
   const required = rows.filter(r=>r.required ?? (r.state!=='warn'));
   const count = required.filter(r=>r.state==='ok').length;
@@ -1644,6 +1688,8 @@ async function prepare() {
     $('reviewTask').replaceChildren(domainLabel(task));
   } else $('reviewTask').replaceChildren(bossArt(),approval.task);
   const label = '本次上限 · '+(approval.resin==='condensed'?'1 浓缩（等值 60 原粹）':approval.limit+' 点原粹树脂');
+  $('reviewFight').textContent = '战斗策略 · '+(approval.strategy || '根据队伍自动选择')+
+    (approval.strategyStatus?'（'+approval.strategyStatus+'）':'');
   $('reviewSteps').replaceChildren(...approval.steps.map((step,i)=>el('li','',step+
     (i<rounds?(condensed?' · 1 浓缩（60）':' · '+cost+' 原粹'):''))));
   $('missingRoutes').textContent = approval.missing.length?'缺少路线，已跳过 '+approval.missing.join('、'):'';
@@ -1661,10 +1707,14 @@ function execute() {
   $('budget').removeAttribute('title');
   work(async()=>{
     try {
+      showDiagnosis(null);
       const result = await api('execute',body);
       toast(result.message);
     } catch (err) {
-      report(err,'请先核对游戏状态。');
+      if (err.diagnosis) {
+        showDiagnosis(err.diagnosis);
+        toast('第 '+err.diagnosis.step+'/'+err.diagnosis.total+' 步暂停');
+      } else report(err,'请先核对游戏状态。');
     } finally {
       queueProgress(0);
     }
@@ -1695,6 +1745,9 @@ function dismissAI() {
   $('answer').value = '';
   $('followUp').hidden = true;
   $('interpretation').hidden = true;
+  $('planOptions').replaceChildren();
+  $('quickReplies').replaceChildren();
+  $('empty').hidden = !!current;
 }
 function interpretation(summary, questions=[], error=false) {
   $('aiSummary').textContent = summary;
@@ -1703,8 +1756,73 @@ function interpretation(summary, questions=[], error=false) {
   $('interpretation').dataset.error = error;
   $('interpretation').hidden = false;
 }
+function planCard(card, index, choiceId) {
+  const p = card.patch, resin = p.resinPlan;
+  const label = p.mode==='theater' ? '剧诗备战'+(p.theaterTarget?' · '+p.theaterTarget+' 人':'') :
+    p.mode==='stygian' ? '幽境困难' : (resin?.condensed?'1 浓缩 · 60 等值':(resin?.rounds || 1)*40+' 原粹')+
+    (resin?.includeCollect?' + 采集':'');
+  const b = button('',()=>work(async()=>{
+    const result = await api('apply_option',{choiceId,index});
+    displayIntent(result,card.title);
+  },'预览中…'),'planCard');
+  const faces = p.goals.slice(0,4).map(g=>portrait(g.name));
+  b.append(span('cardTop',span('optionFaces',...faces),span('optionCost',label)),
+    strong(card.title),small(card.reason),span('applyLabel','应用方案  ›'));
+  return b;
+}
+function displayIntent(result, text, replies=[]) {
+  if (result.cleared) {
+    resetPlan();
+    toast(result.summary);
+    return;
+  }
+  interpretation(result.summary,result.questions);
+  $('answer').value = '';
+  $('planOptions').replaceChildren(...(result.options || []).map((c,i)=>planCard(c,i,result.choiceId)));
+  $('quickReplies').replaceChildren(...(result.quickReplies || []).map(reply=>button(reply,()=>{
+    if (result.questions.length) work(()=>submitCommand(text,reply),'理解中…');
+    else {
+      $('goal').value = reply;
+      work(()=>submitCommand(reply),'理解中…');
+    }
+  },'soft')));
+  if (!result.plan) {
+    $('empty').hidden = !!current || !!result.options?.length;
+    followUp = result.questions.length ? {text,replies,questions:result.questions} : null;
+    focusAfterWork = result.options?.length ? $('planOptions').firstElementChild : $('answer');
+    return;
+  }
+  focusAfterWork = $('goal');
+  followUp = null;
+  aiSource = $('goal').value = text;
+  current = result; ticket = result.ticket; dates = result.schedules;
+  changed = manual = false;
+  condensed = result.plan.resin==='condensed';
+  rounds = result.resinPlan?.rounds || 1;
+  $('collect').checked = !!result.resinPlan?.includeCollect;
+  if (result.theaterTarget) tier = result.theaterTarget;
+  if (result.teamStrategy) {
+    $('quickReplies').append(button('匹配策略 · '+result.teamStrategy,()=>openPage('setup'),'soft'));
+  }
+  removalOrder = null;
+  // Inspection reconstructs the canonical goals locally, without another model call.
+  if (result.plan.mode==='grow') {
+    savedGrowth = result.plan.goals;
+    command = savedGrowth.map(goalText).join('；');
+  } else command = result.plan.mode==='stygian' ? '幽境困难一轮' : '剧诗备战';
+  renderPlan(); activities();
+  if (result.plan.mode==='theater' && result.theaterTarget) {
+    for (const g of result.plan.goals) roster[g.characterName] = g.levelFrom;
+    openPage('activity');
+  }
+}
 async function submitCommand(text, answer = '') {
-  if (!info.ai.ready || !text) {
+  const starter = /^(?:(?:帮我)?准备剧诗|(?:最近)?(?:不知道练谁|随便刷点体力))[。？]?$/.test(text);
+  const localEdit = current?.plan.mode==='grow' && (
+    /^(?:去掉武器|把(?:刚才的)?武器去掉)。?$/.test(text) ||
+    savedGrowth.some(g=>['别刷'+g.characterName+'了','不练'+g.characterName+'了','移除'+g.characterName,
+      '改成先练'+g.characterName,'先练'+g.characterName].includes(text.replace(/。$/,''))));
+  if (!text || (!info.ai.ready && !starter && !localEdit)) {
     dismissAI();
     return preview(text);
   }
@@ -1712,26 +1830,10 @@ async function submitCommand(text, answer = '') {
   const replies = answer ? [...followUp.replies,{questions:followUp.questions,answer}] : [];
   ticket = null; changed = true;
   try {
-    const result = await api('parse_nl',replies.length ? {text,replies} : {text});
-    interpretation(result.summary,result.questions);
-    $('answer').value = '';
-    if (!result.plan) {
-      followUp = {text,replies,questions:result.questions};
-      focusAfterWork = $('answer');
-      return;
-    }
-    if (followUp) focusAfterWork = $('goal');
-    followUp = null;
-    aiSource = $('goal').value = text;
-    current = result; ticket = result.ticket; dates = result.schedules;
-    changed = manual = condensed = false; rounds = 1; $('collect').checked = false;
-    removalOrder = null;
-    // The original words are display-only. Re-inspection uses canonical goals locally.
-    if (result.plan.mode==='grow') {
-      savedGrowth = result.plan.goals;
-      command = savedGrowth.map(goalText).join('；');
-    } else command = result.plan.mode==='stygian' ? '幽境困难一轮' : '剧诗备战';
-    renderPlan(); activities();
+    const body = {text};
+    if (replies.length) body.replies = replies;
+    if (current) body.controls = {rounds,condensed,includeCollect:$('collect').checked};
+    displayIntent(await api('parse_nl',body), text, replies);
   } catch (err) {
     interpretation(explain(err),followUp?.questions,true);
     if (followUp) focusAfterWork = $('answer');
@@ -1918,7 +2020,7 @@ function bind() {
   $('picker').querySelector('.close').onclick = ()=>$('picker').close();
   bindAccount(); bindInstall();
   $('goal').oninput = ()=>{
-    if (followUp) dismissAI();
+    if (followUp || $('planOptions').childElementCount) dismissAI();
     changed = $('goal').value!==(aiSource || command); ticket = null;
     $('interpretation').hidden = changed || !aiSource;
     controls();
@@ -1977,6 +2079,8 @@ function bind() {
   };
   $('agree').onchange = ()=>$('approve').disabled = !$('agree').checked;
   $('approve').onclick = execute;
+  $('generateFight').onclick = ()=>work(generateFight);
+  $('cancelFight').onclick = ()=>$('fightDraft').hidden = true;
   $('refresh').onclick = ()=>work(refresh);
   $('cancelImport').onclick = ()=>$('resourceDialog').close();
   $('closeFrame').onclick = ()=>$('frameDialog').close();

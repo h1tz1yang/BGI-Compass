@@ -1,0 +1,239 @@
+"""v0.4 isolated end-to-end fixtures. No real game, credentials, or remote model."""
+from contextlib import ExitStack
+from http.server import ThreadingHTTPServer
+import json
+import subprocess
+import sys
+import threading
+import unittest
+from unittest.mock import patch
+
+import ai_planner
+import desktop
+import healer
+import onboarding
+import service
+from test_ai_planner import MockModel
+from test_compass import REAL_SINGLE, sandbox
+from test_ui import fixture
+
+TEAM = ['雷电将军','行秋','香菱','班尼特']
+GOALS = [{'name':n,'from':70,'to':90,'currentTalents':[1,6,6],'talents':[1,9,9]} for n in TEAM]
+GOALS[0]['weapon'] = {'name':'渔获','from':60,'to':90}
+
+
+def budget(n=1, collect=False, condensed=False):
+    return dict(rounds=n, condensed=condensed, includeCollect=collect)
+
+
+def choices():
+    return dict(summary='今天想先提升哪一部分？', questions=['选一套直接加入今日计划，也可以告诉我你的偏好。'],
+                quickReplies=['先练输出','优先补辅助','只刷一轮'],
+                options=[dict(title=title,reason=why,patch=dict(mode='grow', goals=goals, resinPlan=budget(n)))
+                         for title,why,goals,n in [
+                             ('雷电将军 · 强化爆发','先刷天赋书，再补渔获的突破材料。',GOALS[:1],2),
+                             ('行秋与香菱 · 补齐后台','两位副输出一起练，优先升级元素爆发。',GOALS[1:3],3),
+                             ('班尼特 · 轻量养成','只安排一轮秘境，留出体力做其他任务。',GOALS[3:],1)]])
+
+
+def environment(stack):
+    target, _, info = sandbox(stack)
+    checks = [dict(item=k,state='ok') for k in ('BetterGI-MCP','管理员权限','游戏客户区','游戏语言','战斗策略')]
+    service.health.return_value = dict(checks=checks,blocks=[],setup=onboarding.options(info),root=target)
+    return target
+
+
+class Integration(unittest.TestCase):
+    def setUp(self):
+        self.target = environment(self.enterContext(ExitStack()))
+        self.desk = desktop.Desk()
+        self.desk.ai.options['provider'] = 'ollama'
+        self.chat = self.enterContext(patch.object(self.desk.ai,'chat'))
+        self.single = self.enterContext(patch.object(service,'single',side_effect=AssertionError('no dispatch')))
+
+    def parse(self, text, value):
+        self.chat.return_value = value
+        return self.desk.action('parse_nl',dict(text=text))
+
+    def test_compound_question_selection_and_relative_edits(self):
+        first = self.parse('最近不知道练谁',choices())
+        self.assertEqual(first['quickReplies'][0],'先练输出')
+        self.assertFalse(self.desk.workspace.data['goals'])
+        self.assertIsNone(self.desk.ticket)
+        with self.assertRaises(ValueError):
+            self.desk.action('apply_option',dict(choiceId=first['choiceId'],index=True))
+        result = self.parse('选第一个，再把体力改成120',dict(summary='三轮秘境。',resinPlan=budget(3)))
+        self.assertEqual(result['resinPlan'],budget(3))
+        self.assertTrue(result['plan']['goals'][0]['weapon'])
+        self.assertEqual(len(json.loads(self.chat.call_args.args[0][1]['content'])['choices']),3)
+        result = self.parse('去掉武器，加上采集',dict(summary='优先天赋。',goals=[{k:v for k,v in GOALS[0].items()
+                                    if k!='weapon'}],resinPlan=budget(3,True),teamStrategy='雷国'))
+        payload = json.loads(self.chat.call_args.args[0][1]['content'])
+        self.assertEqual(payload['current']['goals'][0]['weapon']['name'],'渔获')
+        self.assertNotIn('选第一个',str(payload['history']))
+        self.assertFalse(result['plan']['goals'][0].get('weapon'))
+        self.assertEqual(result['teamStrategy'],'雷国')
+        self.assertEqual(result['resinPlan'],budget(3,True))
+        self.assertNotIn('history',self.desk.workspace.data)
+        self.single.assert_not_called()
+
+    def test_relative_edits_preserve_other_goals(self):
+        danika = {'name':'达妮卡','from':60,'to':80}
+        self.desk.workspace.update(goals=[GOALS[0],GOALS[2],danika])
+        for text in ('把刚才的武器去掉','改成先练达妮卡','别刷香菱了'):
+            self.desk.parse_nl(text)
+        goals = self.desk.workspace.data['goals']
+        self.assertEqual(goals,[danika,{k:v for k,v in GOALS[0].items() if k!='weapon'}])
+        self.desk.parse_nl('别刷达妮卡了')
+        self.assertTrue(self.desk.parse_nl('别刷雷电将军了')['cleared'])
+        self.assertFalse(self.desk.workspace.data['goals'])
+        self.chat.assert_not_called()
+
+    def test_cards_one_use_and_offline_starters(self):
+        self.desk.ai.options['provider']='off'
+        for query in ('最近不知道练谁','随便刷点体力','帮我准备剧诗'):
+            result = self.desk.parse_nl(query)
+            self.assertEqual(len(result['options']),3)
+            body = dict(choiceId=result['choiceId'],index=1)
+            applied = self.desk.action('apply_option',body)
+            with self.assertRaises(ValueError):
+                self.desk.action('apply_option',body)
+        self.assertEqual(applied['theaterTarget'],18)
+        self.assertEqual(applied['plan']['mode'],'theater')
+        self.chat.assert_not_called()
+
+    def test_unsafe_nested_options_are_atomic(self):
+        for unsafe in [budget(True),budget(1,1),budget(5),budget(2,False,True),dict(budget(),fragile=True),
+                       dict(budget(),transient=True),dict(budget(),maxResin=999)]:
+            bad = choices()
+            bad['options'][2]['patch']['resinPlan'] = unsafe
+            with self.assertRaises(ai_planner.PlannerError):
+                self.parse('选一个',bad)
+            self.assertIsNone(self.desk.choices)
+        for patch_data in [dict(mode='stygian',resinPlan=budget(2)),dict(theaterTarget=15),
+                           dict(teamStrategy='../abc'),dict(teamStrategy='abc\\x'),dict(execute=True)]:
+            with self.assertRaises(ai_planner.PlannerError):
+                self.parse('修改',dict(summary='修改。',**patch_data))
+        self.single.assert_not_called()
+
+    def test_strategy_preview_install_and_confirmation(self):
+        self.desk.workspace.update(goals=GOALS)
+        act=self.desk.action
+        draft=act('fight_preview',{})
+        path=self.target/'User/AutoFight'/(draft['name']+'.txt')
+        self.assertFalse(path.exists())
+        with self.assertRaises(ValueError):
+            act('fight_install',dict(preview=draft['preview'],confirmed=True,content='bad'))
+        for status in ('created','exists'):
+            draft=act('fight_preview',{})
+            result=act('fight_install',dict(preview=draft['preview'],confirmed=True))
+            self.assertEqual(status,result['status'])
+            self.assertEqual(path.read_text('utf8'),draft['content'])
+        match=act('health',{})['env']['fight']
+        self.assertEqual(match['selected'],draft['name'])
+        result=act('preview',dict(text='；'.join(n+'90级天赋188' for n in TEAM+['可莉']),roster={},owned={},
+                                  condensed=False,inspect=True))
+        review=act('prepare',dict(ticket=result['ticket'],index=0,rounds=1,collect=False))
+        self.assertEqual(review['strategy'],draft['name'])
+        review.pop('task')
+        with self.assertRaises(service.Failure):
+            act('execute',dict(review,ticket=result['ticket'],confirmed=True,strategy='改名'))
+        self.single.assert_not_called()
+
+    def test_confirmed_file_must_still_match_at_dispatch(self):
+        folder=self.target/'User/AutoFight'
+        folder.mkdir(parents=True)
+        path=folder/'雷国.txt'
+        path.write_text('雷电将军 q()','utf8')
+        data=service.engine(text='；'.join(n+'90级天赋188' for n in TEAM+['可莉']))
+        data['fight']=service.strategy_binding(self.target,'雷国')
+        path.write_text('雷电将军 e()','utf8')
+        with patch.object(service,'engine',return_value=data) as engine:
+            with self.assertRaises(service.Failure) as raised:
+                REAL_SINGLE(data,0)
+            self.assertEqual(raised.exception.code,'STRATEGY_CHANGED')
+            engine.assert_called_once_with(input=data['input'])
+
+    def test_route_failure_must_be_bound_to_completed_job(self):
+        route=dict(kind='collection',material='绝云椒椒')
+        request=dict(id='x',task=route,approvedResin='none')
+        report=dict(id='x',task=route,resin='none',stage='dispatch',action='single',
+                    dispatched=True,code='PATH_STUCK',status='failed')
+        job=dict(id=1,kind='javascript',running=False,cancelled=False)
+        for change in ({},{'delta':{}},{'task':{}},{'resin':'original'},{'stage':'evidence'}):
+            with self.assertRaises(service.Failure) as raised:
+                service.validate_result(dict(report,**change),job,1,request)
+            self.assertEqual(raised.exception.code,'REPORT_INVALID' if change else 'PATH_STUCK')
+        with self.assertRaises(service.Failure) as raised:
+            service.validate_result(report,dict(job,cancelled=True),1,request)
+        self.assertEqual(raised.exception.code,'REPORT_INVALID')
+
+    def test_only_stuck_collection_can_repeat(self):
+        data=dict(report=dict(plan=dict(resin='original',mode='grow')))
+        ok=dict(id='ok',status='verified-spend')
+        route=dict(kind='collection',material='绝云椒椒')
+        for code in ('SPEND_MISMATCH','RESIN_REGEN_POSSIBLE','OCR_AFTER','REPORT_INVALID','PATH_STUCK'):
+            self.single.reset_mock()
+            self.single.side_effect=[ok,service.Failure(code),service.Failure(code)]
+            with self.assertRaises(service.Failure) as raised:
+                service.run_steps(data,0,1,[route])
+            diagnosis=raised.exception.diagnosis
+            self.assertFalse(diagnosis['safe_to_retry'])
+            self.assertEqual(self.single.call_count,3 if code=='PATH_STUCK' else 2)
+            if code!='PATH_STUCK':
+                self.assertEqual(diagnosis['kind'],'resin_uncertain')
+            self.assertEqual(sum(call.kwargs['route'] is None for call in self.single.call_args_list),1)
+        exc=service.Failure('PATH_STUCK')
+        exc.log_root=self.target
+        with patch.object(healer,'parse_recent_errors',return_value=[dict(reason='resin_uncertain')]) as logs:
+            self.assertEqual(service.failure_diagnosis(exc,route)['kind'],'resin_uncertain')
+            logs.assert_called_once()
+        self.single.side_effect=[ok,service.Failure('PATH_STUCK'),ok]
+        self.assertEqual(len(service.run_steps(data,0,1,[route])['requestIds']),2)
+
+
+def browser():
+    with ExitStack() as stack:
+        target=environment(stack)
+        folder=target/'User/AutoFight'
+        folder.mkdir(parents=True)
+        (folder/'双人协同.txt').write_text('雷电将军 e()\n行秋 q()\n','utf8')
+        single=stack.enter_context(patch.object(service,'single',side_effect=service.Failure('RESIN_REGEN_POSSIBLE')))
+        mock=stack.enter_context(ThreadingHTTPServer(('127.0.0.1',0),MockModel))
+        today = GOALS[:1]
+        if not service.engine(input=dict(mode='grow',goals=today))['report']['plan']['tasks']:
+            today = today + [dict(name=fixture()['pair'][0],to=90,talents=[1,8,8])]
+        def answer(text,replies):
+            if replies:
+                assert replies[-1]['answer']=='先练输出'
+                return dict(summary='优先雷电将军，安排两次秘境。',mode='grow',goals=GOALS[:1],resinPlan=budget(2))
+            if text=='加上采集':
+                return dict(summary='刷完后采集缺少的材料。',goals=today,resinPlan=budget(3,True))
+            if text=='选第一个，再把体力改成120':
+                return dict(summary='先练雷电将军，安排三次秘境。',resinPlan=budget(3))
+            return choices()
+        mock.calls,mock.answer,mock.status,mock.delay=[],answer,200,0
+        threading.Thread(target=mock.serve_forever,args=(.03,),daemon=True).start()
+        stack.callback(mock.shutdown)
+        server=stack.enter_context(desktop.Server())
+        server.desk.ai.save(dict(provider='ollama',baseUrl=f'http://127.0.0.1:{mock.server_port}',model='local'))
+        server.desk.workspace.update(onboardingDone=True,theme='dark',goals=GOALS[:1],
+            accountChars={name:dict(level=70,talents=[1,6,6]) for name in TEAM},
+            owned={'摩拉':800000,'天光·紫色':16,'雷霆数珠':18,'天云草实':108,'大英雄的经验':115})
+        thread=threading.Thread(target=server.run)
+        thread.start()
+        try:
+            subprocess.run(['node','test_v04.js'],input=json.dumps(dict(url=server.origin+'/?token='+server.start_token)),
+                           text=True,check=True,timeout=90)
+            assert single.call_count==1
+            assert len(list(folder.glob('Compass-*.txt')))==1
+        finally:
+            server.stop=True
+            thread.join(5)
+
+
+if __name__=='__main__':
+    if sys.argv[1:]==['--browser']:
+        browser()
+    else:
+        unittest.main()
