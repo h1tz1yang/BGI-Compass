@@ -29,7 +29,7 @@ def signature(body):
     return f'{now},{nonce},'+hashlib.md5(raw.encode()).hexdigest()
 
 
-def read_list(url, cookie, device, payload=None):
+def read_list(url, cookie, device, payload=None, *, label='米游社接口'):
     headers = {'Cookie':cookie, 'x-rpc-device_id':device, 'Accept':'application/json',
                'User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36 miHoYoBBS/2.71.1'}
     body = None
@@ -48,20 +48,29 @@ def read_list(url, cookie, device, payload=None):
         with opener.open(urllib.request.Request(url, body, headers), timeout=12) as response:
             raw = response.read(LIMIT+1)
     except urllib.error.HTTPError as exc:
+        code = exc.code
         exc.close()
-        raise SyncError('米游社请求未通过，请检查登录状态。') from None
+        raise SyncError(f'{label}请求未通过（HTTP {code}），请检查登录状态。') from None
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise SyncError(f'{label}网络连接失败（{type(exc).__name__}），请检查网络后重试。') from None
     if len(raw) > LIMIT:
-        raise SyncError('米游社响应过大。')
-    result = json.loads(raw.decode('utf8'), object_pairs_hook=offline.unique_keys)
+        raise SyncError(f'{label}响应过大。')
+    try:
+        result = json.loads(raw.decode('utf8'), object_pairs_hook=offline.unique_keys)
+    except Exception:
+        raise SyncError(f'{label}返回格式异常，请稍后重试。') from None
+    if type(result) is not dict:
+        raise SyncError(f'{label}返回格式异常，请稍后重试。')
     if result.get('retcode') == 1034:
         raise SyncError('触发米游社安全验证（1034），请在米游社 App 打开战绩页完成验证后再试。')
     if result.get('retcode') != 0:
         code = result.get('retcode')
         suffix = f'（错误码 {code}）' if type(code) is int else ''
-        raise SyncError(f'米游社未授权或接口受限{suffix}，请重新扫码登录。')
-    rows = result['data']['list']
+        raise SyncError(f'{label}未授权或受限{suffix}，请重新扫码登录。')
+    data = result.get('data')
+    rows = data.get('list') if type(data) is dict else None
     if type(rows) is not list:
-        raise SyncError('米游社返回的角色列表不完整。')
+        raise SyncError(f'{label}返回的角色列表不完整。')
     return rows
 
 
@@ -71,48 +80,72 @@ def avatar_id(row):
 
 
 def collect(cookie, ws, *, active=lambda: True, on_bound=None):
-    def query_list(*args):
+    def query_list(*args, **kwargs):
         if not active():
             raise SyncError('已取消同步。')
-        return read_list(*args)
+        return read_list(*args, **kwargs)
 
-    device = str(uuid.uuid4()).upper()
-    roles = [r for r in query_list(BIND, cookie, device) if r.get('region') in ('cn_gf01','cn_qd01')]
-    if not roles:
-        raise SyncError('没有找到已绑定的原神国服角色。')
-    role = next((r for r in roles if r.get('is_chosen') is True), roles[0])
-    uid = str(role['game_uid'])
-    if not re.fullmatch('[0-9]{9,10}', uid):
-        raise SyncError('未能确认游戏账号。')
-    masked = uid[:3]+'***'+uid[-3:]
-    if on_bound:
-        on_bound(masked)
-    query = dict(role_id=uid, server=role['region'], sort_type=1)
-    by_id = {v['id']:name for name,v in ws.chars.items()}
-    ids = list(dict.fromkeys(avatar_id(r) for r in query_list(RECORD+'list', cookie, device, query)))
-    ids = [i for i in ids if i in by_id]
-    if not ids:
-        raise SyncError('未找到可同步角色，请检查米游社角色展示设置。')
-    chars = {}
-    for i in range(0, len(ids), 8):
-        chunk = ids[i:i+8]
-        rows = query_list(RECORD+'detail', cookie, device, dict(query, character_ids=chunk))
-        if len(rows) != len(chunk) or {avatar_id(r) for r in rows} != set(chunk):
-            raise SyncError('角色详情不完整，本地角色未更改。')
-        for row in rows:
-            name = by_id[avatar_id(row)]
-            skills = {int(s['skill_type']):s for s in (row.get('skills') or []) if s.get('skill_type') in (1,2,3,'1','2','3')}
-            if not all(t in skills for t in (1,2,3)):
-                raise SyncError('角色天赋详情不完整，本地角色未更改。')
-            talents = [skills[t].get('base_level', skills[t]['level']) for t in (1,2,3)]
-            entry = dict(level=row['base']['level'], talents=talents)
-            weapon = row.get('weapon') or {}
-            key = weapon.get('name','').replace('「','').replace('」','')
-            if key in ws.weapons and ws.weapons[key]['type'] == ws.chars[name]['weapon']:
-                entry['weapon'] = dict(name=key, level=weapon['level'])
-            chars[name] = entry
-    ws.validate(dict(ws.data, accountChars=chars))
-    return chars, masked
+    step = 'bind'
+    try:
+        device = str(uuid.uuid4()).upper()
+        roles = [r for r in query_list(BIND, cookie, device, label='绑定角色') if r.get('region') in ('cn_gf01','cn_qd01')]
+        if not roles:
+            raise SyncError('没有找到已绑定的原神国服角色。')
+        role = next((r for r in roles if r.get('is_chosen') is True), roles[0])
+        uid = str(role['game_uid'])
+        if not re.fullmatch('[0-9]{9,10}', uid):
+            raise SyncError('未能确认游戏账号。')
+        masked = uid[:3]+'***'+uid[-3:]
+        if on_bound:
+            on_bound(masked)
+        query = dict(role_id=uid, server=role['region'], sort_type=1)
+        by_id = {v['id']:name for name,v in ws.chars.items()}
+        step = 'list'
+        ids = list(dict.fromkeys(avatar_id(r) for r in query_list(RECORD+'list', cookie, device, query, label='角色列表')))
+        ids = [i for i in ids if i in by_id]
+        if not ids:
+            raise SyncError('未找到可同步角色，请检查米游社角色展示设置。')
+        chars = {}
+        step = 'detail'
+        for i in range(0, len(ids), 8):
+            chunk = ids[i:i+8]
+            rows = query_list(RECORD+'detail', cookie, device, dict(query, character_ids=chunk), label='角色详情')
+            if len(rows) != len(chunk) or {avatar_id(r) for r in rows} != set(chunk):
+                raise SyncError('角色详情不完整，本地角色未更改。')
+            for row in rows:
+                name = by_id[avatar_id(row)]
+                skills = {int(s['skill_type']):s for s in (row.get('skills') or []) if s.get('skill_type') in (1,2,3,'1','2','3')}
+                if not all(t in skills for t in (1,2,3)):
+                    raise SyncError('角色天赋详情不完整，本地角色未更改。')
+                talents = []
+                for t in (1,2,3):
+                    val = skills[t].get('base_level')
+                    if val is None:
+                        val = skills[t].get('level')
+                    if type(val) is not int or val < 1:
+                        raise SyncError('角色天赋等级异常，本地角色未更改。')
+                    talents.append(min(10, val))
+                level = (row.get('base') or {}).get('level')
+                if type(level) is not int or not (1 <= level <= 90):
+                    raise SyncError('角色等级数据异常，本地角色未更改。')
+                entry = dict(level=level, talents=talents)
+                weapon = row.get('weapon') or {}
+                key = str(weapon.get('name','')).replace('「','').replace('」','')
+                w_level = weapon.get('level')
+                if (key in ws.weapons and ws.weapons[key]['type'] == ws.chars[name]['weapon']
+                        and type(w_level) is int and 1 <= w_level <= 90):
+                    entry['weapon'] = dict(name=key, level=w_level)
+                chars[name] = entry
+        step = 'validate'
+        try:
+            ws.validate(dict(ws.data, accountChars=chars))
+        except ValueError:
+            raise SyncError('角色数据校验未通过，本地角色未更改。') from None
+        return chars, masked
+    except SyncError:
+        raise
+    except Exception as exc:
+        raise SyncError(f'同步中断（{step}:{type(exc).__name__}），请检查网络和角色展示设置后重试。') from None
 
 
 class Account:
