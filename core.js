@@ -211,19 +211,34 @@ var Manager = (function () {
                 row.need+=need;
                 row.allocations.push({priority:i,roles,need});
             };
-            // Add each branch independently. A per-name dictionary would overwrite overlapping enemies.
-            CultivationMaterialCalculator.calculateTalentBookCounts(g.talentFrom,g.talentTo)
-                .forEach((n,q)=>add(group+'·'+['绿色','蓝色','紫色'][q],n,'talent-book',group));
-            add(weekly,CultivationPlanner.calculateWeeklyBossNeed(g.talentFrom,g.talentTo),'weekly-boss');
-            add('智识之冕',CultivationPlanner.calculateCrownNeed(g.talentFrom,g.talentTo),'talent-crown');
+            // Public tables specify actual tiers per stage. Legacy enemies use
+            // ninths of a top-tier item, so each exact item contributes nine units.
+            const addStage=(phase,roles)=>{
+                for(const [id,count] of Object.entries(phase.items)) {
+                    const mat=db.costItems[id];
+                    add(mat.name,mat.category==='enemy'?9*count:count,mat.category,mat.group||undefined,roles);
+                }
+                add('摩拉',phase.mora,'mora',undefined,roles);
+            };
             const threshold=g.levelTo-10;
-            const stages=Constants.charLevels.filter(l=>l>=g.levelFrom && l<=threshold);
-            add(boss,stages.reduce((n,l)=>n+Constants.charBossMaterialRules[l],0),'boss');
-            add(special,Utils.calcCharBreakLocal(g.levelFrom,threshold),'local-specialty');
-            const units=m=>m.star1+3*m.star2+9*m.star3;
-            add(mob,units(Utils.calcCharBreakMonster(g.levelFrom,threshold))+
-                units(Utils.calcTalentMonster(g.talentFrom,g.talentTo)),'enemy');
-            const required=g.levelFrom===g.levelTo?0:expCalculator.calculateExpRequired(g.levelFrom,0,g.levelTo);
+            if(ch.promote) {
+                ch.promote.slice(CultivationPlanner.ascensionPhaseOf(g.levelFrom),
+                    CultivationPlanner.ascensionPhaseOf(g.levelTo)).forEach(p=>addStage(p));
+                g.talentFrom.forEach((from,j)=>ch.talent.slice(from-1,g.talentTo[j]-1).forEach(p=>addStage(p)));
+            } else {
+                CultivationMaterialCalculator.calculateTalentBookCounts(g.talentFrom,g.talentTo)
+                    .forEach((n,q)=>add(group+'·'+['绿色','蓝色','紫色'][q],n,'talent-book',group));
+                add(weekly,CultivationPlanner.calculateWeeklyBossNeed(g.talentFrom,g.talentTo),'weekly-boss');
+                add('智识之冕',CultivationPlanner.calculateCrownNeed(g.talentFrom,g.talentTo),'talent-crown');
+                const stages=Constants.charLevels.filter(l=>l>=g.levelFrom && l<=threshold);
+                add(boss,stages.reduce((n,l)=>n+Constants.charBossMaterialRules[l],0),'boss');
+                add(special,Utils.calcCharBreakLocal(g.levelFrom,threshold),'local-specialty');
+                const units=m=>m.star1+3*m.star2+9*m.star3;
+                add(mob,units(Utils.calcCharBreakMonster(g.levelFrom,threshold))+
+                    units(Utils.calcTalentMonster(g.talentFrom,g.talentTo)),'enemy');
+            }
+            const required=ch.promote?db.exp.avatar.slice(g.levelFrom-1,g.levelTo-1).reduce((a,b)=>a+b,0):
+                g.levelFrom===g.levelTo?0:expCalculator.calculateExpRequired(g.levelFrom,0,g.levelTo);
             const books=expCalculator.convertExpToBooks(required);
             if(required) {
                 // Spend pooled stock once, in character priority order. Carry excess XP
@@ -246,8 +261,9 @@ var Manager = (function () {
                 });
             }
             const mc=moraCalculation;
-            add('摩拉',mc.calculateCharacterAscensionMora(g.levelFrom,threshold)+mc.calculateCharacterLevelUpMora(books)+
-                g.talentFrom.reduce((sum,t,j)=>sum+mc.calculateTalentUpgradeMora(t,g.talentTo[j]),0),'mora');
+            const legacyMora=ch.promote?0:mc.calculateCharacterAscensionMora(g.levelFrom,threshold)+
+                g.talentFrom.reduce((sum,t,j)=>sum+mc.calculateTalentUpgradeMora(t,g.talentTo[j]),0);
+            add('摩拉',legacyMora+mc.calculateCharacterLevelUpMora(books),'mora');
             const w=g.weapon;
             if(!w) return;
             const joint=shared.get(w.weaponName);
@@ -257,15 +273,28 @@ var Manager = (function () {
             if(from>=w.levelTo) return;
             joint.covered=w.levelTo;
             const {weaponDomainName:family,weapons1MobName:a,weapons2MobName:b}=g.materials;
+            const weapon=db.weapons[wanted.weapon.name];
             // Charge each phase to its first user, keeping all beneficiaries for ranking.
             for(let p=CultivationPlanner.ascensionPhaseOf(from)+1;p<=w.promoteTo;p++) {
                 const roles=joint.roles.filter(j=>goals[j].weapon.promoteTo>=p);
+                if(weapon.promote) {
+                    addStage(weapon.promote[p-1],roles);
+                    continue;
+                }
                 const counts=CultivationPlanner.calculateWeaponMaterialCounts(p-1,p,w.starLevel);
                 counts.forEach((n,q)=>add(family+'·'+['绿色','蓝色','紫色','金色'][q],n,'weapon-material',family,roles));
                 for(const [j,name] of [a,b].entries()) {
                     const cumulative=phase=>CultivationPlanner.calculateWeaponMobNeed(0,phase,w.starLevel,j+1);
                     add(name,cumulative(p)-cumulative(p-1),'enemy',undefined,roles);
                 }
+            }
+            if(weapon.promote) {
+                const xp=level=>db.exp.weapon.slice(joint.levelFrom-1,level-1)
+                    .reduce((sum,tiers)=>sum+tiers[weapon.star-1],0);
+                const end=xp(w.levelTo), start=xp(from);
+                add('精锻用魔矿',Math.ceil(end/10000)-Math.ceil(start/10000),'weapon-exp');
+                add('摩拉',Math.ceil(end/10)-Math.ceil(start/10),'mora');
+                return;
             }
             // Pro rounds star multipliers down. Subtract cumulative costs to keep splits order-independent.
             const weaponMora=level=>mc.calculateWeaponAscensionMora(w.starLevel,1,level-1)+
@@ -298,8 +327,9 @@ var Manager = (function () {
         for(const x of estimateData.families.values()) {
             const alias={'诤言':'净言','今昔剧画':'今昔剧话','悠古弦音':'幽谷弦音'};
             const pos=(x.category==='talent-book'?Constants.bookToPosition:Constants.weaponMaterialToPosition)[alias[x.group]||x.group];
-            if(!pos) { notes.push(x.group+' 缺少秘境资料，需手动核对'); continue; }
-            const domain=Constants.domainNameByCountry[pos.country], row=pos.row+1;
+            const extra=db.domains?.[x.group];
+            if(!pos && !extra) { notes.push(x.group+' 缺少秘境资料，需手动核对'); continue; }
+            const domain=pos?Constants.domainNameByCountry[pos.country]:extra.name, row=pos?pos.row+1:extra.row;
             const open=day===0||day===row||day===row+3;
             const line=x.group+' · '+domain+' · 周'+['一/四','二/五','三/六'][row-1]+'/日'+(open?'，今日开放':'');
             if(!notes.includes(line)) notes.push(line);

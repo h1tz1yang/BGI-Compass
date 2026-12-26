@@ -11,6 +11,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from build import ROOT, load
+from game_data import catalog
 
 LABELS = {'theater':'剧诗', 'hard':'幽境赛季', 'windows':'幽境爆发期'}
 ELEMENTS = {1:'火元素', 2:'水元素', 3:'草元素', 4:'雷元素', 5:'冰元素', 7:'风元素', 8:'岩元素'}
@@ -28,9 +29,12 @@ class Workspace:
     """Only canonical public goals, stock, theater levels, setup completion and appearance cross restarts."""
     def __init__(self, folder):
         self.path = folder/'workspace.json'
-        db = load(ROOT/'Pro/catalog.json')
+        db = catalog()
         self.chars, self.weapons = db['chars'], db['weapons']
         self.materials = {'摩拉','智识之冕','大英雄的经验','冒险家的经验','流浪者的经验'}
+        if db['costItems']:
+            self.materials.add('精锻用魔矿')
+            self.materials.update(m['name'] for m in db['costItems'].values())
         tiers = ('绿色','蓝色','紫色','金色')
         for char in self.chars.values():
             items = char['items']
@@ -294,7 +298,7 @@ def _install(data):
         kind = 'theater' if 'Elements' in data[0] else 'windows' if 'WindowKind' in data[0] else 'hard'
     else:
         raise ValueError('请选择 RoleCombat 或 HardChallenge 排期文件')
-    rows = validate(data, kind, load(ROOT/'Pro/catalog.json')['chars'], datetime.now(timezone.utc), importing=True)
+    rows = validate(data, kind, catalog()['chars'], datetime.now(timezone.utc), importing=True)
     folder = local_dir('schedules')
     folder.mkdir(exist_ok=True)
     tmp = folder / (uuid.uuid4().hex+'.tmp')
@@ -313,7 +317,7 @@ def overrides(warnings=None):
     folder = local_dir('schedules')
     if not folder.exists():
         return result
-    chars = load(ROOT/'Pro/catalog.json')['chars']
+    chars = catalog()['chars']
     for kind,label in LABELS.items():
         path = folder/(kind+'.json')
         if not path.exists():

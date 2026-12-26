@@ -80,6 +80,7 @@ def run():
         windows.return_value = dict(sid='S-1-0-0', installs=[str(p/'BetterGI.exe') for p in (target,source)])
         server.desk.workspace.update(onboardingDone=True)
         data = fixture()
+        data['hasUpdates'] = '安娜丝塔夏' in server.desk.workspace.chars
         # Exercise the single-claim Stygian review without touching real schedules.
         schedules=Path(tmp)/'schedules'
         schedules.mkdir(exist_ok=True)

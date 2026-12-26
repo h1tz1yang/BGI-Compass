@@ -282,7 +282,7 @@ def health():
     add(lang==2,'游戏语言设置为简体中文','语言未确认，请将游戏及 BetterGI 设为简体中文',item='游戏语言',value='简体中文' if lang==2 else '未确认')
     check_resources(root,add)
     if PRO.exists():
-        db=load(PRO/'catalog.json')
+        db=offline.catalog()
         db.update(offline.overrides(lines))
         for name,key in [('剧诗','theater'),('幽境赛季','hard'),('幽境爆发期','windows')]:
             lines.append(name+' · '+period(db[key],datetime.now(timezone.utc)))
@@ -428,7 +428,7 @@ def single(preview,index,*,route=None,stop=None):
         manifest.update(saved_files=[],http_allowed_urls=[])
         save(path/'manifest.json',manifest)
         shutil.copyfile(PRO/'manager.js',path/'manager.js')
-        db=load(PRO/'catalog.json')
+        db=offline.catalog()
         if request['task']['kind']=='stygian':
             for key in ('hard','windows'):
                 if key in current.get('schedules',{}):

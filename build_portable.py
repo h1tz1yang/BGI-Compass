@@ -22,6 +22,7 @@ import zipfile
 import build
 import desktop
 import fetch_icons
+import game_data
 
 ROOT = build.ROOT
 CACHE = ROOT / "_portable_cache"
@@ -37,6 +38,7 @@ PY_SHA = "9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38"
 NODE_SHA = "4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366"
 ACCOUNT_FILES = {"installer.py", "good_import.py", "good_keys.json", "mhy_sync.py"}
 APP = ACCOUNT_FILES | {
+    "game_data.py", "update_data.py",
     "desktop.py", "service.py", "offline.py", "ai_planner.py", "good.py",
     "onboarding.py", "fetch_icons.py", "build.py", "core.js", "engine.js",
     "host.js", "defaults.json", "ui/index.html", "ui/desk.js", "ui/desk.css",
@@ -162,17 +164,24 @@ def application(dest, work):
     (work / "manager.js").rename(pro / "manager.js")
 
     icons = {row["file"] for group in fetch_icons.index().values() for row in group.values()}
-    require(len(icons) == 823 and all(map(fetch_icons.NAME.fullmatch, icons)), "离线图标清单异常")
+    extra = set()
+    icon_hash = "64a027357063883caed50c870e5519ce965e2b7cf15f4c0e524aafee3a781596"
+    if game_data.overlay():
+        # Pin only the reviewed public snapshot, never copy state or enumerate an update directory.
+        extra.add("game_data/public.json")
+        copy_public(ROOT, dest, extra, "a52254fbd265e75db6ad342610bc17f825eccc047c85f85df70a302f7f5e67c8")
+        icon_hash = "db03b5b6a4140f4045889e3daa53e939cae8a619ab0fced3e46badce0426f988"
+    require(len(icons) == (902 if extra else 823) and all(map(fetch_icons.NAME.fullmatch, icons)),
+            "离线图标清单异常")
     icons.add("manifest.json")
-    copy_public(ROOT / "ui/icons", dest / "ui/icons", icons,
-                "64a027357063883caed50c870e5519ce965e2b7cf15f4c0e524aafee3a781596")
+    copy_public(ROOT / "ui/icons", dest / "ui/icons", icons, icon_hash)
     guide = (ROOT / "使用说明.md").read_text("utf-8-sig")
     intro = "Windows x64 独立版已内置 Python 和 Node.js，无需另行安装。请保留完整目录并解压到可写位置。" \
             "运行 `BGI Compass.exe --smoke` 可做离线自检，需查看输出时使用 `启动 BGI Compass.cmd --smoke`。独立版仅提供浏览器窗口。"
     guide = re.sub(r"(?m)^本机需要 Python .*", intro, guide)
     (dest / "使用说明.md").write_text(guide, encoding="utf8")
     (dest / ENTRY).write_text(LAUNCHER, encoding="ascii", newline="\r\n")
-    return (APP | {ENTRY, "使用说明.md", "allowlist.json", "Pro/catalog.json", "Pro/manager.js"}
+    return (APP | extra | {ENTRY, "使用说明.md", "allowlist.json", "Pro/catalog.json", "Pro/manager.js"}
             | {"Pro/" + n for n in public} | {"ui/icons/" + n for n in icons})
 
 
@@ -210,7 +219,13 @@ import urllib, http.server, ctypes, ssl, json, sys, desktop, pathlib, platform
 root = pathlib.Path.cwd()
 assert platform.python_version() == '{PYTHON}' and sys.flags.isolated
 assert all(pathlib.Path(p).resolve().is_relative_to(root) for p in sys.path)
-assert len(desktop.PUBLIC_ICONS) == 823 and all(p.is_file() for p in desktop.ASSETS.values())
+assert len(desktop.PUBLIC_ICONS) == {len(desktop.PUBLIC_ICONS)} and all(p.is_file() for p in desktop.ASSETS.values())
+if (root/'game_data/public.json').exists():
+    import os
+    os.environ['PATH'] = str(root/'runtime/node')
+    db = desktop.offline.catalog()
+    assert '安娜丝塔夏' in db['chars'] and '春潮' in db['weapons']
+    assert desktop.service.engine(text='达尼卡 80→90')['input']['goals'][0]['name']=='达妮卡'
 print('Python', platform.python_version(), 'imports OK, icons =', len(desktop.PUBLIC_ICONS))
 """
     subprocess.run([dest / "runtime/python/python.exe", "-B", "-X", "utf8", "-c", probe],

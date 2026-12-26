@@ -51,7 +51,7 @@ test('malformed/unsafe requests rejected',async()=>{
     await assert.rejects(preview({input:{...input,condensed:'true'}}));
 });
 test('theater is advisory even with open domains',async()=>{
-    const a=await preview({text:'剧诗备战：雷神90级天赋199'});
+    const a=await preview({text:'剧诗备战：雷神90级天赋199',schedules:{theater:[]}});
     assert.equal(a.report.plan.tasks.length,0);
     assert.ok(a.report.plan.notes.some(n=>n.includes('备战建议')));
     await assert.rejects(preview({text:'剧诗备战',condensed:true}));
@@ -96,7 +96,9 @@ test('stygian needs two live schedules and enough time in both',async()=>{
     }
 });
 test('expired stygian schedules never dispatch',async()=>{
-    const a=await preview({text:'幽境困难'});
+    const date=m=>new Date(Date.now()+m*60000).toISOString();
+    const expired={Begin:date(-60),End:date(-30),WindowKind:'stygian-disorder-outbreak'};
+    const a=await preview({text:'幽境困难',schedules:{hard:[expired],windows:[expired]}});
     assert.equal(a.cfg.plannerStygianResinMode,'specified');
     assert.equal(a.cfg.plannerStygianOriginalResinUseCount,'1');
     assert.equal(a.cfg.plannerStygianFragileResinUseCount,'0');

@@ -78,6 +78,7 @@ NightWindsMysticConsideration NightWindsMysticPremonition NightWindsMysticAugury
 
 @lru_cache(maxsize=1)
 def mapping():
+    from game_data import overlay
     chs = {m['Id']: m['Name'] for m in load(ROOT/'Pro/data/hutao_cache/CHS/Material.json')}
     result = {}
     for first, block in DIRECT.items():
@@ -94,6 +95,7 @@ def mapping():
             result[prefix+family] = name+'·'+ranks[tier]
     for i, key in enumerate(WEAPONS):
         result[key] = chs[114001+i][:4]+'·'+ranks[i%4]
+    result.update(overlay().get('good', {}).get('materials', {}))
     return result
 
 

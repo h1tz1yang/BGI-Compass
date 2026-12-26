@@ -288,6 +288,8 @@ class Offline(unittest.TestCase):
     def test_hard_import_requires_outbreak(self):
         build.save(self.src,[dict(self.db['hard'][-1],**self.dates)])
         offline.import_schedule(self.src)
+        # Keep the no-outbreak case independent of the current public calendar.
+        build.save(self.root/'schedules/windows.json',self.db['windows'][-1:])
         self.assertFalse(service.engine(text='幽境困难')['report']['plan']['tasks'])
         wrapper=build.load(service.PRO/'data/HardChallengeSchedule.json')
         window=dict(self.db['windows'][-1],**self.dates)

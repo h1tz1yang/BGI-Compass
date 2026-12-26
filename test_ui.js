@@ -2,7 +2,7 @@
 // Launched only by test_ui.py, with an ephemeral server and fake game services.
 const assert = require('node:assert/strict');
 const {chromium} = require('playwright');
-const {url,pair:[first,second],schedule,scheduleUrl,guest} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
+const {url,pair:[first,second],schedule,scheduleUrl,guest,hasUpdates} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
 
 async function test() {
   const browser = await chromium.launch({headless:true});
@@ -50,6 +50,25 @@ async function test() {
     await page.goto(url); await ready();
     await $('#popular .popular').first().waitFor();
     assert.equal(await $('#popular .popular').count(),6);
+    if (hasUpdates) {
+      for (const [text,name] of [['我想把冰神升到90级','安娜丝塔夏'],['安娜丝塔夏 70→90','安娜丝塔夏'],
+        ['达尼卡 80→90','达妮卡'],['冰之女皇70→90天赋1/9/9武器银昼90','安娜丝塔夏'],
+        ['达妮卡80→90天赋1/9/9武器春潮90','达妮卡']]) {
+        await $('#goal').fill(text);
+        await click($('#preview'));
+        assert.deepEqual(await names(),[name]);
+        await $('#heroes .avatar img.loaded').waitFor();
+        if (text.includes('武器')) await $('#heroes .weapon img.loaded').waitFor();
+        await page.waitForFunction(()=>Array.from(document.querySelectorAll('#rows .line .art'))
+          .every(box=>box.querySelector('img.loaded')?.naturalWidth>0));
+      }
+      await click($('#heroes .remove').first());
+      await button('撤回').waitFor({state:'hidden'});
+      await $('#goal').fill('');
+      await $('#goal').blur();
+      assert.deepEqual(errors,[]);
+      console.log('OK  新角色与别名、天赋、武器、逐项素材图标');
+    }
     await page.keyboard.press('/');
     assert(await focus($('#goal')));
     await page.keyboard.press('/');

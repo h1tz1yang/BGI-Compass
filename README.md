@@ -62,6 +62,14 @@ python -B desktop.py
 
 首次构建会在本地生成规划资源，已有匹配资源时跳过第一行。若需要角色和材料图标，运行 `python -B fetch_icons.py` 后重启。图标通过网络按需获取，缺失时界面使用文字占位。
 
+### 更新公开游戏数据
+
+关闭应用后，在项目目录运行 `python -B -X utf8 update_data.py`。独立版可运行 `runtime\python\python.exe -B -X utf8 update_data.py`。更新成功后重新打开应用即可。启动不会自动联网更新。
+
+更新器读取 [Yatta](https://gi.yatta.moe/api/v2/chs/avatar) 的角色、武器、材料与秘境数据，用 [Genshin Optimizer](https://github.com/frzyc/genshin-optimizer/tree/master/libs/gi/dm/src) 的 ID 表匹配 GOOD 键。等级经验、剧诗名单与幽境赛季来自 [AnimeGameData](https://github.com/DimbreathBot/AnimeGameData/tree/main/ExcelBinOutput)，幽境可用时间和爆发期以[原神官网公告](https://ys.mihoyo.com/main/news/detail/168433)为准。图标来自 Enka Network 和 Yatta。
+
+公共数据只写入 `game_data/public.json` 和 `ui/icons/`。角色或图标下载失败时旧数据仍可用。排期单独校验，手动导入的同类排期优先。独立版构建仅接受已核对哈希的公开快照，新版本数据需复核哈希后才能重新打包。
+
 ## 同步与隐私
 
 - 启动、切回窗口和执行结束时，程序只在用户目录下的 Downloads、Desktop、Documents 及其直接子目录中查找不超过 2 MiB 的 JSON。发现更新的 GOOD 文件会提示，点击后才导入。原文件保持不变，文件内容不会上传。

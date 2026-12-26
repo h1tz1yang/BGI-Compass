@@ -3,8 +3,11 @@ frzyc/genshin-optimizer libs/gi/dm/src/mapping/{character,weapon}.ts.
 """
 from build import ROOT, load
 import good
+from game_data import overlay
 
 KEYS = load(ROOT/'good_keys.json')
+for group in ('characters', 'weapons'):
+    KEYS[group].update(overlay().get('good', {}).get(group, {}))
 
 
 def require(ok):

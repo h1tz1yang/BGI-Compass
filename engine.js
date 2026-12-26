@@ -34,6 +34,16 @@ function parseDesktop(text,m,db) {
 
 async function preview(req) {
     const db=JSON.parse(read('catalog.json'));
+    const filePath=path.join(__dirname,'game_data','public.json');
+    if(fs.existsSync(filePath)) {
+        if(fs.realpathSync(filePath)!==filePath || fs.statSync(filePath).size>8000000) throw Error('公共数据路径异常');
+        const patch=JSON.parse(fs.readFileSync(filePath,'utf8'));
+        if(patch.schema!==1) throw Error('公共数据版本无效');
+        for(const key of ['chars','weapons']) db[key]={...db[key],...patch[key]};
+        for(const key of ['domains','costItems','exp']) db[key]=patch[key];
+        for(const key of ['theater','hard','windows'])
+            if(patch.schedules[key]) db[key]=patch.schedules[key];
+    }
     for(const key of ['theater','hard','windows'])
         if(req.schedules?.[key]) db[key]=req.schedules[key];
     const box={log};

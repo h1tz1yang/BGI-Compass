@@ -3,8 +3,13 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import re
-from urllib.request import Request, urlopen
+import struct
+import tempfile
+import zlib
+from urllib.request import Request, build_opener
 from http.client import HTTPException
+from game_data import overlay
+from offline import _DirectOnly
 
 ROOT = Path(__file__).resolve().parent
 CHS = ROOT/'Pro/data/hutao_cache/CHS'
@@ -18,7 +23,7 @@ def read(path):
     return json.loads(path.read_text('utf-8-sig'))
 
 
-def index():
+def index(patch=None):
     db = read(ROOT/'Pro/catalog.json')
     avatars, weapons, materials, elements = {}, {}, {}, {}
     for name, c in db['chars'].items():
@@ -37,57 +42,88 @@ def index():
             materials[n] = dict(file=a['Icon']+'.png', rank=a['RankLevel'], category=kind)
     for name, key in zip('火水风雷草冰岩', ('Fire', 'Water', 'Wind', 'Electric', 'Grass', 'Ice', 'Rock')):
         elements[name] = dict(file='UI_Buff_Element_'+key+'.png')
+    patch = overlay() if patch is None else patch
+    for name, c in patch.get('chars', {}).items():
+        avatars[name] = dict(file=c['icon']+'.png', element=c['element'][0], rank=c['star'], weapon=c['weapon'])
+    for name, w in patch.get('weapons', {}).items():
+        weapons[name] = dict(file=w['icon']+'.png', rank=w['star'], type=w['type'], name=w['name'])
+    for m in patch.get('materials', {}).values():
+        materials[m['name']] = dict(file=m['icon']+'.png', rank=m['rank'], category=m['category'])
     return dict(avatars=avatars, weapons=weapons, materials=materials, elements=elements)
+
+
+def valid_png(data):
+    if not data.startswith(PNG) or not 45 <= len(data) <= 2_000_000:
+        return False
+    pos, compressed = 8, bytearray()
+    while pos + 12 <= len(data):
+        length, kind = struct.unpack_from('>I4s', data, pos)
+        end = pos + 8 + length
+        if end + 4 > len(data) or zlib.crc32(data[pos+4:end]) != int.from_bytes(data[end:end+4], 'big'):
+            return False
+        if pos == 8:
+            if kind != b'IHDR' or length != 13:
+                return False
+            w, h = struct.unpack_from('>II', data, pos+8)
+            if not (32 <= w <= 1024 and 32 <= h <= 1024):
+                return False
+        if kind == b'IDAT':
+            compressed.extend(data[pos+8:end])
+        if kind == b'IEND':
+            decoder = zlib.decompressobj()
+            try:
+                pixels = decoder.decompress(compressed, 9_000_000)
+            except zlib.error:
+                return False
+            return bool(pixels) and decoder.eof and not decoder.unused_data and length == 0 and end+4 == len(data)
+        pos = end + 4
+    return False
 
 
 def download(source, name):
     try:
         req = Request(source+name, headers={'User-Agent': 'Mozilla/5.0'})
-        with urlopen(req, timeout=9) as response:
+        with build_opener(_DirectOnly()).open(req, timeout=12) as response:
             data = response.read(2_000_001)
-        if data.startswith(PNG) and len(data) <= 2_000_000 and data[-8:-4] == b'IEND':
+        if valid_png(data):
             return data
     except (OSError, HTTPException):
         pass
 
 
-def main():
+def refresh(patch=None):
     CACHE.mkdir(exist_ok=True)
     if CACHE.resolve() != CACHE:
         raise ValueError('图标目录无效')
-    manifest = index()
+    manifest = index(patch)
     files = sorted({item['file'] for group in manifest.values() for item in group.values()})
     if not all(NAME.fullmatch(f) for f in files):
         raise ValueError('图标文件名无效')
     with ThreadPoolExecutor(12) as pool:
-        sources = [s for s, ok in zip(SOURCES, pool.map(lambda s: download(s, 'UI_AvatarIcon_Shougun.png'), SOURCES)) if ok]
-        print('可用源', sources, '图标数', len(files), flush=True)
-
         def fetch(name):
             path = CACHE/name
-            if path.is_file() and path.resolve() == path and path.stat().st_nlink == 1 and path.read_bytes().startswith(PNG):
+            if path.resolve() != path or (path.exists() and path.stat().st_nlink != 1):
+                raise ValueError('图标路径异常')
+            if path.is_file() and path.stat().st_size <= 2_000_000 and valid_png(path.read_bytes()):
                 return True
-            for source in sources:
+            for source in SOURCES:
                 data = download(source, name)
                 if data:
-                    temp = path.with_suffix('.part')
-                    with temp.open('xb') as stream:
+                    with tempfile.NamedTemporaryFile(dir=CACHE, delete=False) as stream:
                         stream.write(data)
-                    temp.replace(path)
+                    Path(stream.name).replace(path)
                     return True
             return False
 
         missing = [f for f, ok in zip(files, pool.map(fetch, files)) if not ok]
-    for group in manifest.values():
-        for item in group.values():
-            if item['file'] in missing:
-                item['file'] = ''
-    tmp = CACHE/'manifest.tmp'
-    with tmp.open('x', encoding='utf-8') as stream:
-        json.dump(manifest, stream, ensure_ascii=False, indent=2)
-    tmp.replace(CACHE/'manifest.json')
-    print('缓存', len(files)-len(missing), '缺失', len(missing), missing[:25])
+    if missing:
+        raise ValueError('图标未齐，保留原清单：' + ', '.join(missing))
+    with tempfile.NamedTemporaryFile(dir=CACHE, mode='w', encoding='utf-8', delete=False) as stream:
+        json.dump(manifest, stream, ensure_ascii=False, indent=2,
+                  sort_keys=bool(overlay() if patch is None else patch))
+    Path(stream.name).replace(CACHE/'manifest.json')
+    print('已校验 PNG', len(files), flush=True)
 
 
 if __name__ == '__main__':
-    main()
+    refresh()

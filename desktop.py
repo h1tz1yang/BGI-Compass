@@ -120,7 +120,7 @@ def require(condition, message='请求格式无效，请重新预览。'):
 
 
 def schedule_status():
-    db = load(service.PRO/'catalog.json')
+    db = offline.catalog()
     local = offline.overrides()
     now = datetime.now(timezone.utc)
     result = []
@@ -143,7 +143,7 @@ def schedule_status():
 
 def public_schedule():
     """Current and next periods, without imported free text, paths or IDs."""
-    db = load(service.PRO/'catalog.json')
+    db = offline.catalog()
     local = offline.overrides()
     names = {v['id']: n for n,v in db['chars'].items()}
     now = datetime.now(timezone.utc)
@@ -430,7 +430,7 @@ class Desk:
         if name == 'preview':
             return self.preview(body)
         if name == 'info' and not body:
-            chars = load(service.PRO/'catalog.json')['chars']
+            chars = offline.catalog()['chars']
             weapons = {1:'单手剑', 10:'法器', 11:'双手剑', 12:'弓', 13:'长柄武器'}
             profiles = {k:dict(element=v['element'], weapon=weapons.get(v['weapon'], '')) for k,v in chars.items()}
             return dict(names=list(chars), profiles=profiles, bosses=BOSSES, theme=self.workspace.data['theme'],

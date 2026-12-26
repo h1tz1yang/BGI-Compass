@@ -157,7 +157,7 @@ class App:
             return
         try:
             roster=inventory(text,'香菱=65，行秋=80')
-            chars=service.load(service.PRO/'catalog.json')['chars']
+            chars=service.offline.catalog()['chars']
             for name,level in roster.items():
                 if name not in chars or not 1<=level<=90:
                     raise ValueError('请核对角色全名和 1–90 级的当前等级：'+name)

@@ -1,6 +1,7 @@
 # Local dependencies and game artwork
 Pro/
 ui/icons/
+game_data/
 *.zip
 *.7z
 *.rar
