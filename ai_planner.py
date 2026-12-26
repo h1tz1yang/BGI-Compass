@@ -106,6 +106,8 @@ def _write(path, data):
     try:
         with tmp:
             tmp.write(data)
+            tmp.flush()
+            os.fsync(tmp.fileno())
         os.replace(tmp.name, path)
     finally:
         if os.path.exists(tmp.name):
@@ -159,11 +161,14 @@ class Planner:
         self.memory = None
         self.pending_chat = None
         self.options = DEFAULT.copy()
+        self.recovered = False
+        self._version = None
         try:
+            self._version = offline.state_version(self.settings, self.secret)
             if _safe(self.settings).exists():
                 self.options = _options(offline.read_json(self.settings))
         except (OSError, ValueError, AttributeError, RecursionError, RuntimeError):
-            pass  # Damaged optional settings must not block offline planning.
+            self.recovered = True
 
     def _credential(self):
         if os.name != 'nt':
@@ -186,8 +191,11 @@ class Planner:
                     keyMatches=match, ready=bool(cfg['model'] and (cfg['provider']=='ollama' or match)))
 
     def clear(self):
-        self.memory = None
-        _safe(self.secret).unlink(missing_ok=True)
+        _safe(self.secret)
+        with offline.state_write(self._version, self.settings, self.secret):
+            self.secret.unlink(missing_ok=True)
+            self.memory = None
+            self._version = offline.state_version(self.settings, self.secret)
         return self.config()
 
     def _connection(self, body):
@@ -205,15 +213,38 @@ class Planner:
 
     def save(self, body):
         cfg, key = self._connection(body)
+        _safe(self.settings)
+        with offline.state_write(self._version, self.settings, self.secret):
+            try:
+                self._save(cfg, key, body)
+            finally:
+                # Restoring a previous encrypted credential also changes its file identity.
+                self._version = offline.state_version(self.settings, self.secret)
+        self.options = cfg
+        self.recovered = False
+        return self.config()
+
+    def _save(self, cfg, key, body):
+        settings = json.dumps(cfg).encode()
         if body.get('apiKey'):
             cred = dict(baseUrl=cfg['baseUrl'], key=key)
             if os.name == 'nt':
+                old = self.secret.read_bytes() if _safe(self.secret).exists() else None
                 _write(self.secret, _dpapi(json.dumps(cred).encode()))
+                try:
+                    _write(self.settings, settings)
+                except Exception:
+                    # Roll back the encrypted credential if the second replace failed.
+                    if old is None:
+                        self.secret.unlink(missing_ok=True)
+                    else:
+                        _write(self.secret, old)
+                    raise
             else:
+                _write(self.settings, settings)
                 self.memory = cred
-        _write(self.settings, json.dumps(cfg).encode())
-        self.options = cfg
-        return self.config()
+        else:
+            _write(self.settings, settings)
 
     def online_models(self, body):
         cfg, key = self._connection(body)

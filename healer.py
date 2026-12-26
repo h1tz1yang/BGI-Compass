@@ -51,14 +51,15 @@ _ENV = {"permission", "window", "resolution", "pipe", "busy", "capture"}
 # 先检查可能涉及扣费、战斗和环境的信号，再考虑任何可恢复操作。
 _RULES = (
     ("resin_uncertain", r"RESIN_(?:UNCERTAIN|REGEN_POSSIBLE|MISMATCH|DELTA_MISMATCH)|SPEND_MISMATCH|OCR_AFTER|REPORT_INVALID|"
-     r"自然恢复|(?:树脂|原粹|体力).{0,30}(?:差额|差值|差不符|不符|不一致|异常变化|变化异常|波动|未能核实|无法核实|核验失败|消耗不明|不确定)|"
+     r"自然恢复|(?:树脂|原粹|体力).{0,30}(?:差额|差值|差不符|不符|不一致|异常变化|变化异常|波动|未能核实|无法核实|核验失败|消耗不明|无法确认|不确定|未知)|"
      r"未确认原粹树脂消耗档位|未识别到原粹树脂消耗|未找到可用的树脂|奖励结果页|奖励识别|领奖后|领取后|"
      r"已(?:经)?(?:点击领取|领取|领奖|消耗树脂)|可能.{0,5}(?:领奖|领取|扣费)|执行后树脂识别失败|"
      r"正在(?:领奖|领取奖励)|进入(?:领奖|奖励)界面|领奖(?:中|结果未知|状态不明)|领取奖励后"),
     ("combat_timeout", r"COMBAT_TIMEOUT|FIGHT_TIMEOUT|(?:战斗|挑战).{0,8}(?:超时|失败)|阵亡|角色被击败|全队倒下|团灭|复苏未生效"),
     ("permission", r"PIPE_REJECTED|ACCESS_DENIED|PERMISSION_DENIED|\bdenied\b|拒绝访问|访问被拒绝|权限不足|没有权限|管理员权限"),
-    ("window", r"WINDOW_MINIMIZED|GAME_UNAVAILABLE|FOCUS_LOST|\bcovered\b|窗口.{0,6}最小化|游戏窗口.{0,5}(?:不可用|丢失)|找不到游戏窗口"),
-    ("resolution", r"RESOLUTION_INVALID|分辨率.{0,12}(?:不是|小于|不符|过低|错误|不支持|不足|异常)|非\s*16[:∶]9"),
+    ("window", r"WINDOW_MINIMIZED|GAME_(?:UNAVAILABLE|DISCONNECTED|NOT_CONNECTED|NOT_RUNNING|NOT_FOUND)|FOCUS_LOST|\bcovered\b|"
+     r"游戏.{0,6}(?:断开|断线|中断|掉线|未连接|未启动|已退出)|未连接游戏|窗口.{0,6}最小化|游戏窗口.{0,5}(?:不可用|丢失)|找不到游戏窗口"),
+    ("resolution", r"RESOLUTION_(?:INVALID|MISMATCH|UNSUPPORTED)|分辨率.{0,12}(?:不是|小于|不符|不支持|过低|错误|不足|异常)|非\s*16[:∶]9"),
     ("busy", r"TASK_BUSY|JOB_BUSY|OTHER_INSTANCE|正在运行中的独立任务|任务(?:正|繁)?忙|已有任务|任务正在运行|请不要重复执行任务"),
     ("pipe", r"PIPE_(?:DISCONNECTED|TIMEOUT|PROTOCOL)|BUSY_PIPE|\b(?:unavailable|protocol|not_ready)\b|"
      r"(?:管道|控制口).{0,12}(?:断|超时|正忙|异常|失败|拒绝)|连不上 BetterGI"),
@@ -77,8 +78,8 @@ _RULES = (
 _PATTERNS = tuple((key, re.compile(pattern, re.I)) for key, pattern in _RULES)
 
 
-def _signal(text):
-    return next((key for key, pattern in _PATTERNS if pattern.search(text)), "unknown")
+def _signal(text, reasons=()):
+    return next((key for key, pattern in _PATTERNS if key in reasons or pattern.search(text)), "unknown")
 
 
 def _daily_files(folder):
@@ -155,8 +156,10 @@ def _result(reason, allowed=True):
     operation, maximum = _RECOVERY.get(kind, (None, 0))
     if not allowed:
         maximum = 0
-        action = ("未确认零树脂采集，请跳过当前路线。" if kind == "path_stuck"
-                  else "无法确认是否进入领奖，请先人工核对树脂和掉落。")
+        if kind == "path_stuck":
+            action = "未确认本次零树脂采集故障，请跳过当前路线。"
+        elif kind == "ocr_transient":
+            action = "无法确认是否进入领奖，请先人工核对树脂和掉落。"
     severity = "critical" if kind == "resin_uncertain" else "warning" if maximum else "error"
     return dict(kind=kind, severity=severity, summary=summary, user_action=action,
                 safe_to_retry=bool(maximum), max_retries=maximum,
@@ -166,15 +169,40 @@ def _result(reason, allowed=True):
 def _claim_risk(data):
     # 进入差额核验后，即便读数看似正确也不能重复执行。
     return (any(data.get(key) for key in (
-                "uncertain", "claim_started", "claimed", "may_have_claimed",
+                "uncertain", "resin_uncertain", "claim_started", "claimed", "may_have_claimed",
                 "reward_claimed", "regen_possible", "mismatch", "claim_attempted"))
             or data.get("verified") is False or data.get("delta_ok") is False
             or data.get("after") is not None or data.get("delta") is not None
             or data.get("expected_delta") is not None)
 
 
+def _zero_collection(kind, fields):
+    collections = {"collection", "collect", "route", "pathing"}
+    if kind not in collections:
+        return False
+    explicit = False
+    for data in fields:
+        if "kind" in data and str(data["kind"]).lower() not in collections:
+            return False
+        for key in ("resin", "approvedResin", "approved_resin"):
+            if key in data:
+                if data[key] != "none":
+                    return False
+                explicit = True
+        for key in ("cost", "resin_cost", "resinCost", "expected_cost"):
+            if key in data:
+                if type(data[key]) is not int or data[key] != 0:
+                    return False
+                explicit = True
+    return explicit
+
+
+def _evidence(data):
+    return (str(data.get(k, "")) for k in ("code", "error_code", "status", "message", "reason"))
+
+
 def diagnose(error_code=None, message='', log_entries=(), step=None, resin_state=None):
-    """优先使用当前错误，日志仅取最新事件辅助判断，避免历史错误触发恢复。
+    """当前错误决定恢复动作，历史日志只能提示原因或阻止重跑。
 
     step 可传单次执行报告或 task。resin_state 可传阶段名，或包含 stage、
     dispatched、claim_started、uncertain、expected_delta、delta 的映射。
@@ -191,36 +219,41 @@ def diagnose(error_code=None, message='', log_entries=(), step=None, resin_state
     code = str(error_code or report.get("error_code") or report.get("code") or "").upper()
     if isinstance(step, str) and step.lower() in {"before", "dispatch", "evidence", "done", "claim", "after"}:
         stages.add(step.lower())
-    signal = _signal(code + "\n" + str(message or ""))
-    latest = next(iter(log_entries or ()), None)
-    entry = _mapping(latest)
-    log_signal = entry.get("reason")
-    if not isinstance(log_signal, str) or log_signal not in _DETAILS:
-        log_signal = _signal(str(entry.get("message", "") if entry else latest or ""))
+    signal = _signal("\n".join([code, str(message or ""), str(state_code),
+                                *(v for x in fields for v in _evidence(x))]),
+                     [x.get("reason") for x in fields])
+    latest = blocker = None
+    for item in log_entries or ():
+        entry = _mapping(item)
+        reason = (_signal("\n".join(_evidence(entry)), [entry.get("reason")])
+                  if entry else _signal(str(item)))
+        if reason == "resin_uncertain" or _claim_risk(entry):
+            return _result("resin_uncertain")
+        if latest is None:
+            latest = reason
+        if blocker is None and reason in _ENV | {"combat_timeout", "env_blocked"}:
+            blocker = reason
 
-    explicit_zero = any(x.get("resin") == "none" or x.get("resin_cost") == 0 or x.get("cost") == 0
-                        for x in fields)
-    collection = (kind == "collection" or (kind in {"collect", "route", "pathing"} and explicit_zero)) and all(
-        x.get("resin", "none") == "none" and x.get("approvedResin", "none") == "none"
-        and x.get("cost", 0) == 0
-        and x.get("resin_cost", 0) == 0 for x in fields
-    )
+    collection = _zero_collection(kind, fields) and not stages.intersection(
+        {"original", "condensed", "fragile", "transient"})
     uncertain = (
-        signal == "resin_uncertain" or log_signal == "resin_uncertain"
+        signal == "resin_uncertain"
         or stages & {"evidence", "done", "claim", "claiming", "claimed", "after", "after_claim",
                      "uncertain", "mismatch", "regen_possible", "unknown", "post_claim", "after_reward"}
         or any(_claim_risk(x) for x in fields)
-        or _signal(str(state_code)) == "resin_uncertain"
     )
     dispatched = "dispatch" in stages or any(x.get("dispatched") for x in fields)
     if uncertain or (dispatched and not collection):
         return _result("resin_uncertain")
-    if code in {"RESIN_LOW", "PARAM_MISMATCH", "APPROVAL_INVALID", "REQUEST_INVALID", "PLAN_MISMATCH"}:
+    blocked_codes = {"RESIN_LOW", "PARAM_MISMATCH", "APPROVAL_INVALID", "REQUEST_INVALID", "PLAN_MISMATCH"}
+    if code in blocked_codes or any(str(x.get(k, "")).upper() in blocked_codes
+                                    for x in fields for k in ("code", "error_code")):
         return _result("unknown")
     if signal == "unknown" and not (code or message):
-        signal = log_signal
-    elif signal in _RECOVERY and log_signal in _ENV | {"combat_timeout", "env_blocked"}:
-        signal = log_signal
+        reason = blocker or latest or "unknown"
+        return _result(reason, reason not in _RECOVERY)
+    if signal in _RECOVERY and blocker:
+        return _result(blocker)
     if signal == "path_stuck":
         return _result(signal, collection)
     if signal == "ocr_transient":
@@ -246,9 +279,12 @@ class RecoveryTracker:
 
     def try_recover(self, step_id, diagnosis):
         """原子预占一次动作。返回 should_abort=True 时调用方必须立即停止。"""
-        operation, ceiling = _RECOVERY.get(diagnosis.get("kind"), (None, 0))
+        diagnosis = _mapping(diagnosis)
+        kind = diagnosis.get("kind")
+        operation, ceiling = _RECOVERY.get(kind, (None, 0)) if isinstance(kind, str) else (None, 0)
         requested = diagnosis.get("max_retries")
-        if (diagnosis.get("safe_to_retry") is not True or type(requested) is not int
+        if (diagnosis.get("severity") != "warning" or diagnosis.get("safe_to_retry") is not True
+                or type(requested) is not int
                 or requested < 1 or diagnosis.get("recovery_plan") != [operation]):
             ceiling = 0
         else:

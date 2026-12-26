@@ -8,6 +8,9 @@ import urllib.request
 import os
 import re
 import uuid
+import threading
+from copy import deepcopy
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from build import ROOT, load
@@ -25,9 +28,43 @@ def local_dir(name):
     return folder
 
 
+def state_version(*paths):
+    """Identity of the files actually loaded, including missing files."""
+    versions = []
+    for path in paths:
+        try:
+            stat = path.lstat()
+            versions.append((stat.st_ino, stat.st_size, stat.st_mtime_ns))
+        except FileNotFoundError:
+            versions.append(None)
+    return tuple(versions)
+
+
+@contextmanager
+def state_write(version, path, *related):
+    # Independent launches do not share Server.operation. On Windows the OS
+    # removes the exclusive marker even if the writer process is interrupted.
+    path.parent.mkdir(exist_ok=True)
+    marker = path.with_suffix('.lock')
+    temporary = getattr(os, 'O_TEMPORARY', 0)
+    try:
+        fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY | temporary, 0o600)
+    except FileExistsError:
+        raise ValueError('另一个窗口正在保存，请稍后再试。') from None
+    try:
+        if state_version(path, *related) != version:
+            raise ValueError('本地数据已被其他实例更新，请重新打开 BGI Compass。')
+        yield
+    finally:
+        os.close(fd)
+        if not temporary:
+            marker.unlink(missing_ok=True)
+
+
 class Workspace:
     """Only canonical public goals, stock, theater levels, setup completion and appearance cross restarts."""
     def __init__(self, folder):
+        self._lock = threading.Lock()
         self.path = folder/'workspace.json'
         db = catalog()
         self.chars, self.weapons = db['chars'], db['weapons']
@@ -53,8 +90,10 @@ class Workspace:
         self.data = dict(version=1, goals=[], owned={}, roster={}, accountChars={}, theme='system', onboardingDone=False,
                          lastSync=0, goodStamp=0)
         self.recovered = False
+        self._version = None
         try:
             self.check_path()
+            self._version = state_version(self.path)
             if self.path.exists():
                 saved = read_json(self.path)
                 if type(saved) is dict:  # v1 drafts from before the setup assistant
@@ -122,7 +161,12 @@ class Workspace:
         return data
 
     def update(self, **fields):
-        data = self.validate({**self.data, **fields})
+        with self._lock:
+            self._update(fields)
+
+    def _update(self, fields):
+        # The caller may keep editing nested dictionaries after a successful save.
+        data = self.validate({**self.data, **deepcopy(fields)})
         if data == self.data and not self.recovered:
             return
         self.check_path()
@@ -133,7 +177,10 @@ class Workspace:
                 json.dump(data, stream, ensure_ascii=False, separators=(',',':'))
                 stream.flush()
                 os.fsync(stream.fileno())
-            tmp.replace(self.path)
+            with state_write(self._version, self.path):
+                version = state_version(tmp)
+                tmp.replace(self.path)
+                self._version = version
         finally:
             tmp.unlink(missing_ok=True)
         self.data, self.recovered = data, False

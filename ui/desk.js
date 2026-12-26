@@ -32,7 +32,7 @@ let mode = 'system', session, heartbeat, ended = false, busy = false, focusAfter
 let info, icons, env, dates, current, ticket, approval, condensed = false, command = '', changed = false;
 let rounds = 1;
 let savedGrowth = [], removalOrder, timer, selection = '', filter = '', poolMode, editing, manual = false;
-let pending = Promise.resolve(), revision = 0, dirty = false;
+let pending = Promise.resolve(), revision = 0, baseRevision = 0, dirty = false;
 let materialFilter = '', refreshStock = false, dragged = null;
 let aiMode = 'off', aiSource = '';
 let followUp = null, connectionWatch = null;
@@ -44,7 +44,7 @@ async function api(name, body = {}, key = session) {
   let response;
   try {
     response = await fetch('/api/' + name, {
-      method:'POST', credentials:'omit', mode:'same-origin', keepalive:['leave','workspace','mhy_qr_cancel'].includes(name),
+      method:'POST', credentials:'omit', mode:'same-origin', keepalive:['leave','mhy_qr_cancel'].includes(name),
       headers:{'Content-Type':'application/json','X-Desk-Key':key}, body:JSON.stringify(body)
     });
   } catch {
@@ -112,8 +112,9 @@ async function work(fn, commandStatus = '', quiet = false) {
   try {
     clearTimeout(timer);
     await pending;
+    if (ended) return;
     if (dirty || refreshStock) await writeDraft();
-    await fn();
+    if (!ended) await fn();
   } catch (err) {
     report(err);
   } finally {
@@ -430,10 +431,15 @@ function filters(rows) {
     return b;
   }));
 }
+function draft() {
+  return {owned,roster,revision,baseRevision,writer:info.writer};
+}
 async function writeDraft() {
+  if (ended) return;
   const version = revision;
   if (dirty) {
-    await api('workspace',{owned,roster,revision});
+    await api('workspace',draft());
+    baseRevision = version;
     if (version!==revision) return;
     dirty = false;
   }
@@ -527,7 +533,7 @@ function renderAccount() {
 async function acceptSync(result, plan=false, silent=false) {
   info.workspace.lastSync = result.lastSync;
   syncLabel();
-  revision = result.revision;
+  baseRevision = revision = result.revision;
   ticket = null; condensed = false; rounds = 1; $('collect').checked = false;
   info.workspace.accountChars = result.accountChars;
   info.mhy = result.mhy;
@@ -574,7 +580,7 @@ function importBag(files, account=false) {
       JSON.parse(content);
     } catch { throw Error('无法读取文件，请检查 JSON 格式和 UTF-8 编码。'); }
     const scope = account?'account':current.plan.gaps.map(x=>x.name);
-    const result = await api('good',{content,scope,modified:file.lastModified});
+    const result = await api('good',{content,scope,modified:file.lastModified,baseRevision});
     if (account) loginOpen(false);
     await acceptSync(result,!account);
   });
@@ -582,6 +588,7 @@ function importBag(files, account=false) {
 let scanTimer, checking = false, notifiedStamp = 0, labelTimer;
 function syncLabel(message='') {
   clearTimeout(labelTimer);
+  if (ended) return;
   const last = info.workspace.lastSync;
   const minutes = Math.max(0,Math.floor((Date.now()-last)/60000));
   const age = minutes<1 ? '刚刚' : minutes<60 ? minutes+' 分钟前' :
@@ -592,13 +599,14 @@ function syncLabel(message='') {
 function importLatest(account) {
   return work(async()=>{
     const scope = account ? 'account' : current.plan.gaps.map(x=>x.name);
-    const result = await api('good_latest',{scope});
+    const result = await api('good_latest',{scope,baseRevision});
     if (account) loginOpen(false);
     await acceptSync(result,!account);
   });
 }
 function queueProgress(delay=250) {
   clearTimeout(scanTimer);
+  if (ended) return;
   scanTimer = setTimeout(()=>refreshProgress(),delay);
 }
 async function refreshProgress(manual=false) {
@@ -902,7 +910,7 @@ function bindScanner() {
     work(async()=>{
       let result;
       const rows = [...scanSession.rows.values()].map(({review,...row})=>row);
-      try { result = await api('good_generate',{rows}); }
+      try { result = await api('good_generate',{rows,baseRevision}); }
       catch (err) { $('scanStatus').textContent = err.message; return; }
       closeScan();
       const link = el('a');
@@ -1117,8 +1125,9 @@ async function preview(text, inspect = false, resin = condensed) {
   ticket = null;
   const theater = /^(幻想真境)?剧诗/.test(text.trim());
   if (theater || text!==command) { resin = false; rounds = 1; $('collect').checked = false; }
-  const body = {text,roster,owned:{},inspect:inspect || resin,condensed:resin};
+  const body = {text,roster,owned:{},inspect:inspect || resin,condensed:resin,baseRevision};
   const result = await api('preview',body);
+  baseRevision = revision = result.revision;
   if (text!==command || !aiSource) dismissAI();
   if (text!==command) manual = false;
   dates = result.schedules;
@@ -1288,6 +1297,7 @@ function renderResinReminder(now=Date.now()) {
 let dateTimer;
 function activities(updatePool=true) {
   clearTimeout(dateTimer);
+  if (ended) return;
   const now = Date.now(), {hard,outbreak,end,live,canRun} = stygianStatus(now);
   // Refresh the selected rows at a boundary, including when a suspended window resumes.
   const boundary = Math.min(...dates.flatMap(d=>[Date.parse(d.begin),Date.parse(d.end)]).filter(t=>t>now));
@@ -1302,7 +1312,7 @@ function activities(updatePool=true) {
         dates = reply.schedules;
       } catch {
         if (current?.plan.mode==='stygian') controls();
-        dateTimer = setTimeout(tick,2000);
+        if (!ended) dateTimer = setTimeout(tick,2000);
         return;
       }
     }
@@ -1649,6 +1659,7 @@ function externalLink(text,url) {
 let installTimer;
 function pollInstall() {
   clearTimeout(installTimer);
+  if (ended) return;
   installTimer = setTimeout(async()=>{
     if (ended) return;
     if (busy) return pollInstall();
@@ -2137,7 +2148,8 @@ function aiOptions() {
 async function saveAI() {
   const body = aiOptions();
   $('aiKey').value = '';
-  info.ai = await api('ai_save',body);
+  info.ai = await api('ai_save',{...body,baseRevision:info.aiRevision});
+  info.aiRevision++;
   if (followUp) dismissAI();
   aiFields(info.ai.provider);
   if (wizardStep===3) {
@@ -2187,7 +2199,8 @@ function bindAI() {
     aiStatus(result.message+(pending?'，保存后生效':''));
   });
   $('aiClear').onclick = action(async()=>{
-    info.ai = await api('ai_clear');
+    info.ai = await api('ai_clear',{baseRevision:info.aiRevision});
+    info.aiRevision++;
     if (followUp) dismissAI();
     $('aiKey').value = '';
     $('aiKey').placeholder = '输入 API Key';
@@ -2367,10 +2380,20 @@ function bind() {
   });
   media.onchange = theme;
   $('exit').onclick = ()=>work(async()=>{
-    stopWatching();
-    await api('exit'); ended = true; clearInterval(heartbeat);
+    await api('exit'); stopBackground();
     sessionStorage.removeItem('desk'); toast('已退出 BGI Compass'); window.close();
   });
+}
+function stopBackground() {
+  ended = true;
+  clearInterval(heartbeat);
+  for (const id of [timer,scanTimer,labelTimer,dateTimer,poolTimer,observeTimer,installTimer,scanSession?.timer])
+    clearTimeout(id);
+  scanSession = null;
+  ++observeVersion;
+  ++poolVersion;
+  stopWatching();
+  loginOpen(false);
 }
 async function start() {
   for (const img of all('.brand img, #resins img')) {
@@ -2386,12 +2409,14 @@ async function start() {
     api('info'),fetch('/icon/manifest.json',{mode:'same-origin'}).then(response=>response.json())
   ]);
   dates = info.schedules;
-  revision = info.workspaceRevision;
+  baseRevision = revision = info.workspaceRevision;
   mode = info.theme;
   Object.assign(owned,info.workspace.owned);
   Object.assign(roster,info.workspace.roster);
   theme(); bind(); bindAI(); bindWizard();
-  if (info.recovered) toast('本地草稿损坏，已安全打开空白计划。');
+  if (info.recovered || info.aiRecovered) toast(
+    (info.recovered?'本地草稿损坏，已安全打开空白计划。':'')+
+    (info.aiRecovered?'AI 设置损坏，已恢复为关闭状态。':''));
   if (info.workspace.goals.length) {
     try { resume(await api('restore')); }
     catch (err) { report(err,'草稿恢复失败。'); }
@@ -2403,16 +2428,15 @@ async function start() {
   window.addEventListener('focus',()=>queueProgress());
   document.addEventListener('visibilitychange',()=>{ if (!document.hidden) queueProgress(); else if ($('login').open) loginOpen(false); });
   heartbeat = setInterval(()=>api('ping').then(refreshServerDay).catch(()=>{
-    clearInterval(heartbeat); stopWatching(); ended = true; env = null; controls();
+    if (ended) return;
+    stopBackground(); env = null; controls();
     toast('本地服务连接中断，请重新启动 BGI Compass。');
   }),25000);
   window.addEventListener('pagehide',e=>{
-    loginOpen(false);
-    stopWatching();
-    if (ended || e.persisted) return;
-    clearTimeout(timer);
-    if (dirty) api('workspace',{owned,roster,revision}).catch(()=>{});
-    api('leave').catch(()=>{});
+    if (ended) return;
+    if (e.persisted) { loginOpen(false); stopWatching(); return; }
+    stopBackground();
+    api('leave',dirty ? draft() : {}).catch(()=>{});
   });
 }
 work(start);

@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import re
+import socket
 import tempfile
 import threading
 import time
@@ -47,7 +48,8 @@ class Web(unittest.TestCase):
         return data
 
     def preview(self, expected=200, **changes):
-        body = dict(text=desktop.EXAMPLE, owned={}, roster={}, inspect=True, condensed=False)
+        body = dict(text=desktop.EXAMPLE, owned={}, roster={}, inspect=True, condensed=False,
+                    baseRevision=self.srv.desk.workspace_revision)
         return self.api('preview', {**body, **changes}, expected)
 
     def test_loopback_and_authentication(self):
@@ -348,9 +350,11 @@ class Web(unittest.TestCase):
             self.assertEqual(self.single.call_args.args[0]['cfg'],{'locked':True})
             ticket = self.preview(condensed=True)['ticket']
             failed = prepare()
-            self.single.side_effect = service.Failure('PIPE_TIMEOUT',request_id='b'*32)
+            self.single.side_effect = service.Failure('PIPE_TIMEOUT','Cookie: private-token UID=123456789',request_id='b'*32)
             error = self.api('execute',failed,400)
             self.assertEqual((error['code'],error['requestId']),('PIPE_TIMEOUT','b'*32))
+            self.assertNotIn('private-token',str(error))
+            self.assertNotIn('123456789',str(error))
             self.assertEqual(self.api('execute',failed,400)['code'],'STALE_PREVIEW')
             self.assertEqual(self.single.call_count,2)
             ticket = self.preview()['ticket']
@@ -458,6 +462,153 @@ class Web(unittest.TestCase):
             self.api('exit',expected=409)
         self.assertFalse(self.srv.stop)
         self.single.assert_not_called()
+
+    def test_late_pagehide_cannot_replace_import_or_another_tab(self):
+        def draft(writer, revision, amount, base=0):
+            return dict(writer=writer, baseRevision=base, revision=revision, owned={'摩拉':amount}, roster={})
+        writer = self.api('info')['writer']
+        other = self.api('info')['writer']
+        self.api('workspace', draft(writer, 1, 100))
+        self.api('workspace', draft(other, 8, 800), 400)
+        # The same tab still has its first save in flight when the window closes.
+        self.api('leave', draft(writer, 4, 400))
+        self.assertEqual(self.api('info')['workspace']['owned'], {'摩拉':400})
+        content = json.dumps(dict(format='GOOD', materials=dict(Mora=700)))
+        good = dict(content=content, scope='account', baseRevision=4)
+        result = self.api('good', good)
+        self.assertEqual(result['revision'], 5)
+        self.api('good', good, 400)
+        self.preview(400, owned={'摩拉':10}, baseRevision=4)
+        self.api('workspace', dict(owned={'摩拉':20}), 400)
+        self.api('workspace', draft(writer, 9, 900, 4), 400)
+        self.api('leave', draft(writer, 10, 1000), 400)
+        self.api('workspace', draft(writer, 11, 1100), 400)
+        self.assertLess(self.srv.deadline-time.monotonic(),11)
+        self.assertEqual(self.api('info')['workspaceRevision'], 5)
+        self.assertEqual(desktop.load(self.srv.desk.workspace.path)['owned'], {'摩拉':700})
+
+    def test_concurrent_writers_and_failed_replace_do_not_advance_revision(self):
+        writers = [self.api('info')['writer'] for _ in range(2)]
+        drafts = [dict(writer=w, baseRevision=0, revision=i, owned={'摩拉':i}, roster={})
+                  for i,w in enumerate(writers,1)]
+        replies = []
+        with self.srv.operation:
+            threads = [threading.Thread(target=lambda d=d: replies.append(
+                (d,desktop.request(self.srv,'workspace',self.key,d)[0]))) for d in drafts]
+            for thread in threads:
+                thread.start()
+        for thread in threads:
+            thread.join(4)
+            self.assertFalse(thread.is_alive())
+        self.assertEqual(sorted(status for _,status in replies), [200,400])
+        winner = next(d for d,status in replies if status == 200)
+        update = dict(winner,baseRevision=winner['revision'],revision=5,owned={'摩拉':500})
+        with patch.object(Path,'replace',side_effect=OSError):
+            self.api('workspace',update,500)
+        info = self.api('info')
+        self.assertEqual(info['workspaceRevision'],winner['revision'])
+        self.assertEqual(info['workspace']['owned'],winner['owned'])
+        self.api('workspace',update)
+        self.assertEqual(desktop.load(self.srv.desk.workspace.path)['owned'],update['owned'])
+
+    def test_corrupt_settings_and_workspace_warn_once_without_overwriting(self):
+        folder = self.root/'state'
+        folder.mkdir(exist_ok=True)
+        for filename in ('workspace.json','ai-settings.json'):
+            (folder/filename).write_bytes(b'{"secret": "private", "secret": 0}')
+        self.srv.desk = desktop.Desk()
+        info = self.api('info')
+        self.assertTrue(info['recovered'] and info['aiRecovered'])
+        self.assertEqual(info['ai']['provider'],'off')
+        self.assertFalse(info['workspace']['owned'])
+        self.assertNotIn('private',json.dumps(info))
+        again = self.api('info')
+        self.assertFalse(again['recovered'] or again['aiRecovered'])
+        self.assertIn(b'private',(folder/'workspace.json').read_bytes())
+        self.assertIn(b'private',(folder/'ai-settings.json').read_bytes())
+
+    def test_ai_settings_rollback_and_stale_clear(self):
+        cfg = dict(provider='openai',baseUrl='https://example.invalid/v1',model='model',
+                   apiKey='first-secret',baseRevision=0)
+        self.api('ai_save',cfg)
+        self.api('ai_clear',dict(baseRevision=0),400)
+        self.api('ai_save',dict(cfg,baseRevision=True),400)
+        planner = self.srv.desk.ai
+        before = planner.settings.read_bytes()
+        replace = desktop.os.replace
+        def fail_settings(src,dst):
+            if dst == planner.settings:
+                raise OSError('private')
+            return replace(src,dst)
+        with patch.object(desktop.os,'replace',side_effect=fail_settings):
+            self.api('ai_save',dict(cfg,baseRevision=1,apiKey='second-secret',model='new'),500)
+        self.assertEqual(planner.settings.read_bytes(),before)
+        self.assertEqual(planner._credential()['key'],'first-secret')
+        self.assertEqual(self.api('info')['aiRevision'],1)
+        self.assertFalse(self.api('ai_clear',dict(baseRevision=1))['hasKey'])
+
+    def test_independent_launch_cannot_replace_newer_files(self):
+        first = self.srv.desk
+        second = desktop.Desk()
+        owned = {'摩拉':700}
+        first.workspace.update(owned=owned)
+        owned['摩拉'] = 1
+        first.workspace.update(theme='dark')
+        with self.assertRaises(ValueError):
+            second.workspace.update(theme='light')
+        self.assertEqual(desktop.load(first.workspace.path)['owned'],{'摩拉':700})
+        first.ai.save(dict(provider='ollama',model='latest'))
+        with self.assertRaises(ValueError):
+            second.ai.save(dict(provider='off'))
+        self.assertEqual(desktop.load(first.ai.settings)['model'],'latest')
+        self.assertFalse(list(first.workspace.path.parent.glob('*.lock')))
+        self.assertFalse(list(first.workspace.path.parent.glob('*.tmp')))
+
+    def test_exit_drains_capture_and_step_worker_and_closes_listener(self):
+        capture_started, worker_started, release = (threading.Event() for _ in range(3))
+        def capture(cache):
+            capture_started.set()
+            release.wait(5)
+            cache['frame'] = True
+            return dict(duplicate=True)
+        def progress():
+            worker_started.set()
+            release.wait(5)
+            return dict(status='local')
+        desk = self.srv.desk
+        timer = desk.qr.timer = threading.Timer(60, lambda: None)
+        desk.qr.current = dict(id='test')
+        timer.daemon = True
+        timer.start()
+        with patch.object(desktop.good_scanner,'capture',side_effect=capture), \
+                patch.object(desk,'progress',side_effect=progress):
+            replies = []
+            scan = threading.Thread(target=lambda: replies.append(desktop.request(self.srv,'good_scan',self.key)))
+            scan.start()
+            desk.after_step()
+            try:
+                self.assertTrue(capture_started.wait(2) and worker_started.wait(2))
+                self.api('exit')
+                self.thread.join(.7)
+                self.assertTrue(self.thread.is_alive())
+                self.assertEqual(self.srv.socket.fileno(), -1)
+            finally:
+                release.set()
+                scan.join(3)
+                self.thread.join(3)
+        self.assertEqual(replies,[(200,dict(duplicate=True))])
+        self.assertFalse(self.thread.is_alive() or desk.step_worker.is_alive() or timer.is_alive() or desk.scan_cache)
+        self.assertFalse(desk.scan_lock.locked())
+        with socket.socket() as probe:
+            probe.settimeout(.25)
+            self.assertNotEqual(probe.connect_ex(self.srv.server_address),0)
+
+    def test_failed_qr_cleanup_still_releases_listener(self):
+        with desktop.Server(smoke=True) as probe:
+            with patch.object(probe.desk.qr,'cancel',side_effect=OSError), self.assertRaises(OSError):
+                probe.server_close()
+            self.assertEqual(probe.socket.fileno(),-1)
+            self.assertFalse(Path(probe.sandbox.name).exists())
 
 
 class BrowserSelection(unittest.TestCase):

@@ -264,7 +264,7 @@ class Isolated(unittest.TestCase):
         base = self.api('good',dict(content=json.dumps(sample()),scope='account'))
         rows = [dict(name='雷电将军',level=80,cap=90,constellation=1,talents=[5,8,10]),
                 dict(name='摩拉',quantity=15)]
-        result = self.api('good_generate',dict(rows=rows))
+        result = self.api('good_generate',dict(rows=rows,baseRevision=base['revision']))
         self.assertEqual(result['characterCount'],1)
         self.assertEqual(len(result['accountChars']),6)
         self.assertEqual(result['accountChars']['雷电将军']['weapon']['name'],'渔获')
@@ -273,7 +273,8 @@ class Isolated(unittest.TestCase):
         reverted = self.api('sync_undo',dict(token=result['undo']))
         for key in ('accountChars','owned','roster'):
             self.assertEqual(reverted[key],base[key])
-        reloaded = self.api('good',dict(content=json.dumps(result['snapshot']),scope='account'))
+        reloaded = self.api('good',dict(content=json.dumps(result['snapshot']),scope='account',
+                                        baseRevision=reverted['revision']))
         self.assertEqual(reloaded['accountChars'],result['accountChars'])
         with patch.object(desktop.time,'monotonic',return_value=time.monotonic()+6):
             with self.assertRaises(ValueError):
@@ -290,12 +291,12 @@ class Isolated(unittest.TestCase):
         self.assertEqual(result['roster']['雷电将军'],78)
         self.assertEqual(result['accountChars']['雷电将军'],dict(level=78,talents=[5,8,9],weapon=dict(name='渔获',level=70)))
         self.assertEqual(offline.Workspace(self.root/'state').data['accountChars'],result['accountChars'])
-        self.api('workspace',dict(roster={**result['roster'],'琴':71}))
+        self.api('workspace',dict(roster={**result['roster'],'琴':71},baseRevision=result['revision']))
         state = self.api('sync_undo',dict(token=result['undo']))
         self.assertEqual((state['accountChars'],state['roster'],state['owned']),({}, {'琴':71}, {'摩拉':5}))
         self.api('sync_undo',dict(token=result['undo']),400)
         del data['materials']
-        result = self.api('good',dict(content=json.dumps(data),scope='account'))
+        result = self.api('good',dict(content=json.dumps(data),scope='account',baseRevision=state['revision']))
         self.assertEqual(result['materialCount'],0)
         self.assertEqual(result['owned'],{'摩拉':5})
         with patch.object(desktop.time,'monotonic',return_value=time.monotonic()+6):

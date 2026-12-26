@@ -81,6 +81,26 @@ class LogTests(unittest.TestCase):
                       "Confidential", "100000001", "隐私内容", "opaqueValue", "PrivateName"]:
             self.assertNotIn(token, data)
 
+    def test_binary_and_long_lines_never_reach_a_card(self):
+        path = self.write("")
+        secret = (r"\\server\PrivateUser\Desktop C:\Users\PrivateUser\game /home/PrivateUser/ "
+                  "UID=1234567890 api_key=HiddenApi Cookie: HiddenCookie Token=HiddenToken ")
+        path.write_bytes(event(secret + "x"*360000 + "\n路径卡住\n树脂消耗无法确认").encode()
+                         .replace(b"HiddenApi", b"HiddenApi\xff\xf0") + event("检测到弹窗").encode())
+        events = parse_recent_errors(self.folder)
+        self.assertEqual([e["reason"] for e in events], ["popup_blocked", "resin_uncertain"])
+        diagnosis = diagnose("PATH_STUCK", secret, events, {"kind":"collection", "resin":"none"})
+        self.assertEqual(diagnosis["kind"], "resin_uncertain")
+        for token in ("PrivateUser", "1234567890", "Hidden", "Cookie", "UID", "Token", "api_key", "\ufffd"):
+            self.assertNotIn(token, json.dumps([events, diagnosis], ensure_ascii=False))
+
+    def test_combined_read_limit_across_days(self):
+        self.write(event("权限不足"), "20261225")
+        self.write("x" * MAX_LOG_BYTES + "\n" + event("游戏断开"), "20261226")
+        self.write(event("战斗超时"))
+        self.assertEqual([e["reason"] for e in parse_recent_errors(self.folder)],
+                         ["combat_timeout", "window"])
+
 
 class DiagnosisTests(unittest.TestCase):
     def assert_policy(self, result, kind, maximum=0, operation=None):
@@ -159,12 +179,42 @@ class DiagnosisTests(unittest.TestCase):
             self.assert_policy(result, "env_blocked")
             self.assertIn(hint, result["user_action"])
 
+    def test_severe_evidence_across_sources_and_conflicting_fields(self):
+        route = dict(kind="collection", resin="none")
+        for kwargs in [dict(step=dict(route, code="OCR_AFTER")), dict(step=dict(route, resin_uncertain=True)),
+                       dict(step=dict(route, status="resin_uncertain")),
+                       dict(resin_state={"code":"SPEND_MISMATCH"}),
+                       dict(log_entries=[{"reason":"permission", "message":"领奖后识别失败"}]),
+                       dict(log_entries=["传送异常", {"reason":"resin_uncertain"}])]:
+            self.assert_policy(diagnose("PATH_STUCK", "游戏断开，弹窗遮挡", **kwargs), "resin_uncertain")
+        for text in ["GAME_DISCONNECTED", "游戏已断线", "未连接游戏", "权限不足", "分辨率不符"]:
+            self.assert_policy(diagnose("PATH_STUCK", text, step=route), "env_blocked")
+            self.assert_policy(diagnose("PATH_STUCK", step=route, log_entries=["疑似卡死",text]), "env_blocked")
+        for extra in [{}, {"cost":False}, {"cost":0.0}, {"resin":"none","expected_cost":20},
+                      {"resin_cost":0,"resinCost":False}, {"approvedResin":"original","cost":0}]:
+            self.assert_policy(diagnose("PATH_STUCK", step=dict(kind="collection", **extra)), "path_stuck")
+        self.assert_policy(diagnose(step=route, log_entries=["传送异常"]), "path_stuck")
+
     def test_old_log_cannot_trigger_recovery(self):
         self.assert_policy(diagnose("RESIN_LOW", log_entries=["活动弹窗遮挡"]), "unknown")
         self.assert_policy(diagnose(log_entries=["不明异常", "活动弹窗遮挡"]), "unknown")
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_single_route_reservation_and_per_step_fuse(self):
+        tracker = RecoveryTracker()
+        route = diagnose("PATH_STUCK", step=dict(kind="collection", cost=0))
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            outcomes = list(pool.map(lambda i: tracker.try_recover(i%4, route), range(200)))
+        for i in range(4):
+            self.assertEqual(sum(not r["should_abort"] for r in outcomes[i::4]), 1)
+            self.assertTrue(tracker.should_abort(i))
+        for code in ("RESIN_UNCERTAIN", "ACCESS_DENIED", "GAME_DISCONNECTED", "RESOLUTION_INVALID"):
+            self.assertTrue(tracker.try_recover(code, diagnose(code))["should_abort"])
+            self.assertTrue(tracker.try_recover(code, route)["should_abort"])
+        for invalid in [None, {"kind":[]}, dict(route, severity="critical"), dict(route, max_retries=True)]:
+            self.assertTrue(RecoveryTracker().try_recover(1, invalid)["should_abort"])
+
     def test_shared_budget_and_sticky_abort(self):
         tracker = RecoveryTracker()
         popup = diagnose("POPUP_BLOCKED")

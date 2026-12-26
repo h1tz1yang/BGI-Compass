@@ -91,9 +91,10 @@ class Progress(unittest.TestCase):
         reopened = desktop.Desk(state_dir=self.root/'draft')
         reopened.account = self.account
         self.assertFalse(reopened.progress()['available'])
-        self.desk.action('sync_undo', dict(token=imported['undo']))
+        reverted = self.desk.action('sync_undo', dict(token=imported['undo']))
         self.assertTrue(self.desk.progress()['available'])
-        self.desk.action('good',dict(content=GOOD.decode(),scope='account',modified=probe['stamp']))
+        self.desk.action('good',dict(content=GOOD.decode(),scope='account',modified=probe['stamp'],
+                                     baseRevision=reverted['revision']))
         self.assertFalse(self.desk.progress()['available'])
         stamp = path.stat().st_mtime + 5
         os.utime(path,(stamp,stamp))

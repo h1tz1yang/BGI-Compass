@@ -113,6 +113,10 @@ class PlannerTest(unittest.TestCase):
                        text=True,check=True,timeout=60)
 
     def api(self, path, body=None, status=200):
+        if path in ('ai_save','ai_clear'):
+            body = dict(body or {},baseRevision=self.srv.desk.ai_revision)
+        if path == 'preview':
+            body = dict(body,baseRevision=self.srv.desk.workspace_revision)
         code, result = desktop.request(self.srv,path,self.session,body)
         self.assertNotIn(KEY,str(result))
         self.assertEqual(code,status,result)

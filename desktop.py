@@ -5,6 +5,7 @@ from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import subprocess
@@ -218,6 +219,10 @@ class Desk:
         self.workspace = offline.Workspace(state_dir if state_dir is not None else offline.local_dir('state'))
         self.ai = ai_planner.Planner(self.workspace.path.parent)
         self.workspace_revision = 0
+        self.draft_source = None
+        self.ai_revision = 0
+        self.recovery_notified = False
+        self.closing = False
         self.training_offer = None
         self.training_undo = {}
         self.qr = passport_qr.Login()
@@ -355,7 +360,7 @@ class Desk:
     def after_step(self):
         # A verified step has returned control. Coalesce overlapping checks and
         # keep network latency out of the execution / emergency-stop path.
-        if self.step_worker and self.step_worker.is_alive():
+        if self.closing or (self.step_worker and self.step_worker.is_alive()):
             return
 
         def check():
@@ -409,7 +414,7 @@ class Desk:
             self.next_refresh = now + 600
             try:
                 chars = self.account.refresh(self.workspace)
-                if not chars or epoch != self.account_epoch:
+                if self.closing or not chars or epoch != self.account_epoch:
                     return dict(result, status='failed')
                 token = secrets.token_urlsafe()
                 self.refresh_result = (token, epoch, time.monotonic() + 60, chars)
@@ -445,7 +450,7 @@ class Desk:
                               lastSync=int(time.time() * 1000))
         self.account_epoch += 1
         self.reset()
-        self.workspace_revision += 1
+        self.advance_revision()
         if silent:
             self.undo_sync = None
             return dict(self.account_state(), goalsChanged=goals != old['goals'])
@@ -477,7 +482,7 @@ class Desk:
         self.account_epoch += 1
         self.undo_sync = None
         self.reset()
-        self.workspace_revision += 1
+        self.advance_revision()
         return dict(self.account_state(), goalsChanged=changed)
 
     def fight_team(self):
@@ -572,20 +577,72 @@ class Desk:
             self.training_undo[token] = added
         return self.present(data) if data else {}
 
+    def advance_revision(self):
+        self.workspace_revision += 1
+        self.draft_source = None
+
+    def save_draft(self, body, base):
+        # A final pagehide may overtake the same page's pending write. Only that
+        # writer can extend its own batch. Import, undo and preview end the batch.
+        revision = body.get('revision')
+        writer = body.get('writer', '')
+        require(type(writer) is str and len(writer) <= 64)
+        if 'revision' in body:
+            require(body.keys() in ({'owned','roster','revision'}, {'owned','roster','revision','writer'})
+                    and type(revision) is int and 0 < revision <= 2**53-1)
+            if revision <= self.workspace_revision and not writer:
+                return {}
+            fields = dict(owned=body['owned'], roster=body['roster'])
+        else:
+            require(body and body.keys() <= {'owned','roster'})
+            fields = body
+        source = (writer, base) if revision is not None else None
+        require(type(base) is int and (base == self.workspace_revision or
+                (source is not None and source == self.draft_source)),
+                '库存已在其他页面更新，请刷新页面后再编辑。')
+        if revision is not None and revision <= self.workspace_revision:
+            require(revision == self.workspace_revision and source == self.draft_source
+                    and all(self.workspace.data[k] == v for k,v in fields.items()),
+                    '库存已有更新，请刷新页面后再编辑。')
+            return {}
+        self.workspace.update(**fields)
+        self.workspace_revision = revision if revision is not None else self.workspace_revision + 1
+        self.draft_source = source
+        self.reset()
+        return {}
+
     def action(self, name, body):
+        # Handler holds Server.operation from version check through publication.
+        if name in ('workspace','preview','good','good_latest','good_generate','ai_save','ai_clear'):
+            body = body.copy()
+            base = body.pop('baseRevision', 0)
+            if name in ('ai_save','ai_clear'):
+                require(type(base) is int and base == self.ai_revision, 'AI 设置已更改，请刷新后再保存。')
+            elif name != 'workspace' and not (name == 'good' and 'scope' not in body):
+                require(type(base) is int and base == self.workspace_revision, '库存已更改，请刷新后再试。')
         if name == 'preview':
-            return self.preview(body)
+            before = self.workspace.data
+            try:
+                result = self.preview(body)
+            finally:
+                if any(before[k] != self.workspace.data[k] for k in ('owned','roster')):
+                    self.advance_revision()
+            return dict(result, revision=self.workspace_revision)
         if name == 'info' and not body:
             chars = offline.catalog()['chars']
             weapons = {1:'单手剑', 10:'法器', 11:'双手剑', 12:'弓', 13:'长柄武器'}
             profiles = {k:dict(element=v['element'], weapon=weapons.get(v['weapon'], '')) for k,v in chars.items()}
-            return dict(names=list(chars), profiles=profiles, bosses=BOSSES, theme=self.workspace.data['theme'],
+            info = dict(names=list(chars), profiles=profiles, bosses=BOSSES, theme=self.workspace.data['theme'],
                         ai=self.ai.config(), presets=AI_PRESETS, releaseUrl=RELEASE_URL,
                         installPath=str(installer.default_path()), install=self.installer.status(),
                         dotnetUrl=installer.DOTNET, mhy=self.account.status(),
                         workspace=self.workspace.data, workspaceRevision=self.workspace_revision,
-                        recovered=self.workspace.recovered, errorHints=service.ERRORS,
+                        writer=secrets.token_urlsafe(), aiRevision=self.ai_revision,
+                        recovered=self.workspace.recovered and not self.recovery_notified,
+                        aiRecovered=self.ai.recovered and not self.recovery_notified, errorHints=service.ERRORS,
                         schedules=schedule_status(), example=EXAMPLE)
+            self.recovery_notified = True
+            return info
         if name == 'template' and not body:
             self.template = offline.group_template()
             return self.template
@@ -703,11 +760,14 @@ class Desk:
             return self.ai.config()
         if name == 'ai_save':
             result = self.ai.save(body)
+            self.ai_revision += 1
             self.reset_dialogue()
             return result
         if name == 'ai_clear' and not body:
+            result = self.ai.clear()
+            self.ai_revision += 1
             self.reset_dialogue()
-            return self.ai.clear()
+            return result
         if name == 'ai_test':
             return self.ai.test(body)
         if (name == 'ai_models' and body.get('provider') == 'openai' and
@@ -731,23 +791,11 @@ class Desk:
             self.workspace.update(theme=body['value'])
             return {}
         if name == 'workspace':
-            revision = body.get('revision')
-            if 'revision' in body:
-                require(body.keys() == {'owned','roster','revision'} and
-                        type(revision) is int and 0 < revision <= 2**53-1)
-                body = dict(owned=body['owned'], roster=body['roster'])
-                if revision <= self.workspace_revision:
-                    return {}
             if body.keys() == {'onboardingDone'}:
                 require(type(body['onboardingDone']) is bool)
                 self.workspace.update(**body)
                 return {}
-            require(body and body.keys() <= {'owned','roster'})
-            self.reset()
-            self.workspace.update(**body)
-            if revision is not None:
-                self.workspace_revision = revision
-            return {}
+            return self.save_draft(body, base)
         if name == 'clear' and not body:
             self.reset_dialogue()
             self.strategy = ''
@@ -866,25 +914,49 @@ class Server(ThreadingHTTPServer):
         self.start_token = secrets.token_urlsafe()
         self.session = None
         self.stop = False
+        self.leaving = False
         self.deadline = time.monotonic()+120
         self.guard = threading.Lock()
         self.operation = threading.Lock()
         self.observer = threading.Lock()
         self.sandbox = tempfile.TemporaryDirectory() if smoke else None
-        self.desk = Desk(smoke, Path(self.sandbox.name).resolve()/'state' if smoke else None)
+        try:
+            self.desk = Desk(smoke, Path(self.sandbox.name).resolve()/'state' if smoke else None)
+        except Exception:
+            super().server_close()
+            if self.sandbox:
+                self.sandbox.cleanup()
+            raise
 
     def server_close(self):
-        self.desk.qr.cancel()
-        self.desk.installer.cancel()
-        if self.desk.installer.thread:
-            self.desk.installer.thread.join()
-        super().server_close()
-        if getattr(self, 'sandbox', None):
-            self.sandbox.cleanup()
+        if not hasattr(self, 'desk'):
+            return super().server_close()
+        if self.desk.closing:
+            return
+        self.stop = self.desk.closing = True
+        timer = self.desk.qr.timer
+        try:
+            self.desk.qr.cancel()
+        finally:
+            # A failed credential rollback must not leave a listening socket.
+            self.desk.installer.cancel()
+            super().server_close()  # Drain request and scan threads first.
+            if timer and timer.is_alive():
+                timer.join()
+            if self.desk.step_worker:
+                self.desk.step_worker.join()
+            if self.desk.installer.thread:
+                self.desk.installer.thread.join()
+            self.desk.scan_cache.clear()
+            if self.sandbox:
+                self.sandbox.cleanup()
 
     def run(self):
-        while not self.stop and (self.operation.locked() or time.monotonic() < self.deadline):
-            self.handle_request()
+        try:
+            while not self.stop and (self.operation.locked() or time.monotonic() < self.deadline):
+                self.handle_request()
+        finally:
+            self.server_close()
 
     def handle_error(self, request, client_address):
         # Never log URLs, session headers, local paths or request bodies.
@@ -968,7 +1040,12 @@ class Handler(BaseHTTPRequestHandler):
             if name == 'start':
                 srv.start_token = None
                 srv.session = secrets.token_urlsafe()
-            srv.deadline = time.monotonic() + (10 if name == 'leave' else 180)
+            if name == 'leave':
+                srv.leaving = True
+                srv.deadline = time.monotonic() + 10
+            elif name in ('info','ping') or not srv.leaving:
+                srv.leaving = False
+                srv.deadline = time.monotonic() + 180
         try:
             length = int(self.headers['Content-Length'])
             limit = {'import':2*offline.MAX_BYTES+128, 'good':2*good.MAX_BYTES+128}.get(name, 65536)
@@ -980,8 +1057,11 @@ class Handler(BaseHTTPRequestHandler):
             require(len(raw) == length)
             body = json.loads(raw.decode('utf-8'), object_pairs_hook=offline.unique_keys)
             require(isinstance(body, dict))
-            if name == 'leave' and not body:
+            if name == 'leave':
                 srv.desk.qr.cancel()
+                if body:
+                    require({'writer','revision','baseRevision'} <= body.keys())
+                    name = 'workspace'
             if name == 'mhy_qr_cancel' or (name == 'mhy_qr_poll' and body.get('phaseOnly') is True):
                 return self.send_data(200, srv.desk.action(name, body))
             if name in ('start', 'ping', 'leave') and not body:
@@ -1026,8 +1106,12 @@ class Handler(BaseHTTPRequestHandler):
         except ai_planner.PlannerError as exc:
             self.send_data(400, dict(code=exc.code,error=str(exc),fallback=name=='parse_nl'))
         except service.Failure as exc:
-            self.send_data(400, dict(code=exc.code,requestId=exc.request_id,error=str(exc)[:500],
-                                     diagnosis=getattr(exc, 'diagnosis', None)))
+            diagnosis = getattr(exc, 'diagnosis', None)
+            request_id = exc.request_id if re.fullmatch('[0-9a-f]{32}', str(exc.request_id)) else None
+            code = 'OPERATION_FAILED' if diagnosis and exc.code not in service.ERRORS else exc.code
+            self.send_data(400, dict(code=code,requestId=request_id,
+                                     error=diagnosis['summary'] if diagnosis else str(exc)[:500],
+                                     diagnosis=diagnosis))
         except ValueError as exc:
             self.send_data(400, dict(code='INVALID_REQUEST',error=str(exc)[:500]))
         except OSError:
