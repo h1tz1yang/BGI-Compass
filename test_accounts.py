@@ -257,6 +257,28 @@ class Isolated(unittest.TestCase):
                 self.assertFalse(self.target.exists())
                 self.assertEqual(list(self.root.iterdir()),[])
 
+    def test_scan_is_local_partial_and_reversible(self):
+        self.api('good_scan',status=400)
+        self.api('good_scan',{'path':'forbidden'},400)
+        self.api('good_generate',{'rows':[]},400)
+        base = self.api('good',dict(content=json.dumps(sample()),scope='account'))
+        rows = [dict(name='雷电将军',level=80,cap=90,constellation=1,talents=[5,8,10]),
+                dict(name='摩拉',quantity=15)]
+        result = self.api('good_generate',dict(rows=rows))
+        self.assertEqual(result['characterCount'],1)
+        self.assertEqual(len(result['accountChars']),6)
+        self.assertEqual(result['accountChars']['雷电将军']['weapon']['name'],'渔获')
+        self.assertEqual(result['owned']['摩拉'],15)
+        self.assertEqual(result['snapshot']['characters'][0]['key'],'RaidenShogun')
+        reverted = self.api('sync_undo',dict(token=result['undo']))
+        for key in ('accountChars','owned','roster'):
+            self.assertEqual(reverted[key],base[key])
+        reloaded = self.api('good',dict(content=json.dumps(result['snapshot']),scope='account'))
+        self.assertEqual(reloaded['accountChars'],result['accountChars'])
+        with patch.object(desktop.time,'monotonic',return_value=time.monotonic()+6):
+            with self.assertRaises(ValueError):
+                self.desk.revert_sync(reloaded['undo'])
+
     def test_good_undo_and_persistence(self):
         data = sample()
         parsed = good_import.parse(json.dumps(data).encode(),self.desk.workspace)

@@ -18,6 +18,7 @@ import ai_planner
 import fight_config
 import good
 import good_import
+import good_scanner
 import installer
 import mhy_sync
 import passport_qr
@@ -221,6 +222,8 @@ class Desk:
         self.account = mhy_sync.Account(self.workspace.path.parent)
         self.next_refresh = 0
         self.refresh_lock = threading.Lock()
+        self.scan_lock = threading.Lock()
+        self.mhy_selected = False
         self.refresh_result = None
         self.step_worker = None
         self.step_result = None
@@ -394,7 +397,7 @@ class Desk:
             result = dict(status='local', lastSync=data['lastSync'],
                           available=stamp > data['goodStamp'], stamp=stamp)
             epoch = self.account_epoch
-            if not self.account.status()['hasCookie']:
+            if not self.mhy_selected or result['available'] or not self.account.status()['hasCookie']:
                 return result
             now = time.monotonic()
             if not manual and (now < self.next_refresh or (self.undo_sync and now <= self.undo_sync[1])):
@@ -416,9 +419,9 @@ class Desk:
         return dict(lastSync=self.workspace.data['lastSync'], accountChars=self.workspace.data['accountChars'], owned=self.workspace.data['owned'],
                     roster=self.workspace.data['roster'], revision=self.workspace_revision, mhy=self.account.status())
 
-    def apply_sync(self, chars, items, good_stamp=None, *, silent=False):
+    def apply_sync(self, chars, items, good_stamp=None, *, silent=False, partial=False):
         old = self.workspace.data
-        roster = {n:v for n,v in old['roster'].items() if n not in old['accountChars']}
+        roster = {n:v for n,v in old['roster'].items() if partial or n not in old['accountChars']}
         if chars:
             roster.update({n:c['level'] for n,c in chars.items()})
         else:
@@ -427,7 +430,12 @@ class Desk:
         if silent and chars == old['accountChars'] and goals == old['goals'] and roster == old['roster']:
             self.workspace.update(lastSync=int(time.time() * 1000))
             return dict(lastSync=self.workspace.data['lastSync'], unchanged=True)
-        self.workspace.update(accountChars=chars or old['accountChars'], roster=roster,
+        account = chars or old['accountChars']
+        if partial:
+            account = old['accountChars'].copy()
+            for name, row in chars.items():
+                account[name] = {**account.get(name, {}), **row}
+        self.workspace.update(accountChars=account, roster=roster,
                               owned={**old['owned'], **items}, goals=goals,
                               goodStamp=old['goodStamp'] if good_stamp is None else good_stamp,
                               lastSync=int(time.time() * 1000))
@@ -438,13 +446,14 @@ class Desk:
             self.undo_sync = None
             return dict(self.account_state(), goalsChanged=goals != old['goals'])
         token = secrets.token_urlsafe()
-        self.undo_sync = (token, time.monotonic()+5, old, self.workspace.data)
+        self.undo_sync = (token, time.monotonic()+5, old, self.workspace.data, self.mhy_selected)
+        self.mhy_selected = good_stamp is None and not partial
         return dict(self.account_state(), undo=token, goalsChanged=goals != old['goals'], characterCount=len(chars), materialCount=len(items))
 
     def revert_sync(self, token):
         require(self.undo_sync and self.undo_sync[0]==token and time.monotonic()<=self.undo_sync[1],
                 '已超过撤回时间。')
-        _, _, before, after = self.undo_sync
+        _, _, before, after, previous_source = self.undo_sync
         fields = dict(accountChars=before['accountChars'], lastSync=before['lastSync'], goodStamp=before['goodStamp'])
         if self.workspace.data['goals'] == after['goals']:
             fields['goals'] = before['goals']
@@ -460,6 +469,7 @@ class Desk:
             fields[key] = values
         changed = fields.get('goals', after['goals']) != after['goals']
         self.workspace.update(**fields)
+        self.mhy_selected = previous_source
         self.account_epoch += 1
         self.undo_sync = None
         self.reset()
@@ -594,6 +604,7 @@ class Desk:
             return self.apply_sync(self.account.sync(body['cookie'], self.workspace), {})
         if name == 'mhy_clear' and not body:
             self.qr.cancel()
+            self.mhy_selected = False
             self.account_epoch += 1
             return self.account.clear()
         if name == 'sync_undo' and body.keys() == {'token'}:
@@ -624,6 +635,11 @@ class Desk:
             return dict(available=service.pipe_available(self.launch_sid))
         if name == 'mcp_frame' and not body:
             return service.read_frame()
+        if name == 'good_scan' and not body:
+            return good_scanner.capture()
+        if name == 'good_generate' and body.keys() == {'rows'}:
+            snapshot, parsed = good_scanner.generate(body['rows'], self.workspace)
+            return dict(self.apply_sync(parsed['accountChars'], parsed['items'], partial=True), snapshot=snapshot)
         if name == 'resource_preview' and not body:
             return self.resources.preview(service.windows())
         if name == 'resource_import':
@@ -650,7 +666,8 @@ class Desk:
                 require(type(scope) is list and len(scope) <= 500 and all(type(n) is str for n in scope))
                 items = {n:items[n] for n in scope if n in items}
                 require(items or parsed['accountChars'], '背包中没有当前计划所需的材料。')
-            return dict(self.apply_sync(parsed['accountChars'], items, stamp), skipped=parsed['skipped'])
+            return dict(self.apply_sync(parsed['accountChars'], items, stamp, partial=parsed['partial']),
+                        skipped=parsed['skipped'])
         if name == 'schedule_refresh' and body.keys() == {'url'}:
             message = offline.refresh_schedule(body['url'])
             self.reset()
@@ -944,6 +961,14 @@ class Handler(BaseHTTPRequestHandler):
                 if srv.operation.locked():
                     return self.send_data(200, dict(status='busy'))
                 return self.send_data(200, srv.desk.poll_progress(body['manual']))
+            if name == 'good_scan' and not body and not srv.desk.smoke:
+                # A cancelled frame can finish in isolation, never delaying import or undo.
+                if not srv.desk.scan_lock.acquire(False):
+                    return self.send_data(409, dict(code='BUSY'))
+                try:
+                    return self.send_data(200, srv.desk.action(name, body))
+                finally:
+                    srv.desk.scan_lock.release()
             if name=='observe' and not body and not srv.desk.smoke:
                 # Read-only sampling must not invalidate a plan or block a click.
                 if not srv.observer.acquire(False):
@@ -1029,7 +1054,7 @@ def smoke(server):
         info = request(server, 'info', key)[1]
         require(len(info['schedules']) == 3 and not info['mhy']['hasCookie']
                 and info['install']['stage'] == 'idle' and info['workspace']['accountChars'] == {})
-        for endpoint in ('install_start', 'mhy_sync', 'mhy_clear', 'mhy_qr_start', 'mhy_qr_poll', 'mhy_qr_cancel', 'sync_undo'):
+        for endpoint in ('install_start', 'good_scan', 'good_generate', 'mhy_sync', 'mhy_clear', 'mhy_qr_start', 'mhy_qr_poll', 'mhy_qr_cancel', 'sync_undo'):
             require(request(server, endpoint, key)[0] == 400)
         require(request(server, 'template', key)[1]['projects'][0]['status'] == 'Disabled')
         status, result = request(server, 'preview', key, dict(text=EXAMPLE, owned={}, roster={}, condensed=False, inspect=False))

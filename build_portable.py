@@ -39,7 +39,8 @@ NODE_SHA = "4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366"
 ACCOUNT_FILES = {"installer.py", "good_import.py", "good_keys.json", "mhy_sync.py"}
 QR_FILES = {"passport_qr.py", "qr_svg.py"}
 PLANNING_FILES = {"fight_config.py", "healer.py"}
-APP = ACCOUNT_FILES | QR_FILES | PLANNING_FILES | {
+SCAN_FILES = {"good_scanner.py"}
+APP = ACCOUNT_FILES | QR_FILES | PLANNING_FILES | SCAN_FILES | {
     "game_data.py", "update_data.py",
     "desktop.py", "service.py", "offline.py", "ai_planner.py", "good.py",
     "onboarding.py", "fetch_icons.py", "build.py", "core.js", "engine.js",
@@ -268,6 +269,8 @@ def main():
                 previous_files = previous_files - QR_FILES
             if not any((DEST / name).exists() for name in PLANNING_FILES):
                 previous_files = previous_files - PLANNING_FILES
+            if not (DEST / "good_scanner.py").exists():
+                previous_files = previous_files - SCAN_FILES
             audit(DEST, previous_files)
             DEST.rename(previous)
         try:

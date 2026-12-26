@@ -100,7 +100,20 @@ class Progress(unittest.TestCase):
         self.assertTrue(self.desk.progress()['available'])
         self.account.refresh.assert_not_called()
 
+    def test_saved_cookie_does_not_override_good(self):
+        self.account.status.return_value['hasCookie'] = True
+        self.assertEqual(self.desk.progress(True)['status'],'local')
+        self.desk.mhy_selected = True
+        path = self.root/'Downloads/new.json'
+        path.parent.mkdir()
+        path.write_bytes(GOOD)
+        self.assertTrue(self.desk.progress(True)['available'])
+        self.desk.action('good_latest',dict(scope='account'))
+        self.assertEqual(self.desk.progress(True)['status'],'local')
+        self.account.refresh.assert_not_called()
+
     def test_verified_steps_keep_one_pending_update(self):
+        self.desk.mhy_selected = True
         self.account.status.return_value['hasCookie'] = True
         for _ in range(3):
             self.desk.after_step()
@@ -113,6 +126,7 @@ class Progress(unittest.TestCase):
         self.account.refresh.assert_called_once()
 
     def test_after_task_throttle_and_safe_failure(self):
+        self.desk.mhy_selected = True
         self.account.status.return_value['hasCookie'] = True
         self.account.refresh.side_effect = RuntimeError('private transport detail')
         with patch.object(desktop.time,'monotonic',return_value=50) as clock:
@@ -129,6 +143,7 @@ class Progress(unittest.TestCase):
         self.assertEqual(self.desk.workspace.data['lastSync'], 0)
 
     def test_refresh_advances_only_matching_goals_and_is_one_use(self):
+        self.desk.mhy_selected = True
         self.account.status.return_value['hasCookie'] = True
         goal = {'name':'雷电将军','from':70,'to':80,'currentTalents':[1,8,6],'talents':[1,9,9]}
         self.desk.workspace.update(goals=[goal],owned={'摩拉':13})
@@ -142,6 +157,7 @@ class Progress(unittest.TestCase):
             self.desk.action('progress_apply',request)
 
     def test_clear_or_edit_invalidates_pending_fetch(self):
+        self.desk.mhy_selected = True
         self.account.status.return_value['hasCookie'] = True
         request = dict(refresh=self.desk.progress()['refresh'], revision=0)
         self.desk.action('workspace',dict(owned={'摩拉':17},roster={},revision=1))

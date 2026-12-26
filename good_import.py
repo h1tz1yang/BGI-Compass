@@ -58,4 +58,5 @@ def parse(raw, workspace):
             chars[name]['weapon'] = dict(name=weapon, level=level)
     if not chars and not items:
         raise ValueError('未找到可匹配的角色或材料，请核对 GOOD 文件。')
-    return dict(items=items, accountChars=chars, ascensions=ascensions, skipped=len(seen)-len(chars))
+    return dict(items=items, accountChars=chars, ascensions=ascensions, skipped=len(seen)-len(chars),
+                partial=data.get('source') == 'BGI Compass')

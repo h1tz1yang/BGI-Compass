@@ -58,7 +58,43 @@ async function run() {
     await click('#installBack');
     await click('#skipWizard');
     await click('[data-page=setup]');
+    await $('#account').scrollIntoViewIfNeeded();
     await shot('setup_account_dark');
+    assert(await $('#generateGood.primary').isVisible());
+    assert((await $('#accountMhy').boundingBox()).y > (await $('#accountGood').boundingBox()).y);
+    await click('#generateGood');
+    await $('#scanStatus:has-text("未连接")').waitFor();
+    assert(await $('#scanFile').isVisible() && await $('#scanLatest').isVisible());
+    await click('#scanCancel');
+    await page.route('**/api/mhy_qr_start',r=>r.fulfill({json:{status:'error',message:'安全验证（1034）'}}),{times:1});
+    await click('#accountMhy');
+    await $('#qrStatus:has-text("1034")').waitFor();
+    await click('#qrGood');
+    await $('#scanStatus:has-text("未连接")').waitFor();
+    assert(await $('#login').isHidden());
+    await page.keyboard.press('Escape');
+    await $('#scanner').waitFor({state:'hidden'});
+    const frames = [
+      {kind:'level',name:'芙宁娜',level:80,cap:90},
+      {kind:'talent',name:'芙宁娜',talents:[6,8,9]},
+      {kind:'weapon',name:'芙宁娜',weapon:'西风剑',level:70,cap:80,refinement:3},
+      {kind:'material',name:'摩拉',quantity:42}
+    ];
+    await page.route('**/api/good_scan',r=>r.fulfill({json:{observation:frames.shift()}}),{times:frames.length});
+    await click('#generateGood');
+    await $('#scanCount:has-text("1 名角色 · 1 项材料")').waitFor();
+    await click('#scanReview');
+    await $('#scanRows label:has-text("命座") input').fill('0');
+    await $('#scanRows label:has-text("锁定") select').selectOption('false');
+    await shot('good_review_dark');
+    const download = page.waitForEvent('download');
+    await click('#scanImport');
+    const file = await download;
+    const snapshot = JSON.parse(require('node:fs').readFileSync(await file.path(),'utf8'));
+    assert.equal(snapshot.materials.Mora,42);
+    assert.deepEqual(snapshot.characters[0].talent,{auto:6,skill:8,burst:9});
+    assert.deepEqual(snapshot.weapons[0],{key:'FavoniusSword',location:'Furina',level:70,ascension:5,refinement:3,lock:false});
+    await click('#toast button:has-text("撤回")');
     await click('#checks .installBox button');
     await $('#destination').fill(target);
     await click('#installOK');
@@ -72,6 +108,7 @@ async function run() {
     assert.match(await $('#qrImage').getAttribute('src'),/^data:image\/svg\+xml;base64,/);
     await $('#qrRetry').waitFor();
     assert.match(await $('#qrStatus').innerText(),/已过期/);
+    assert(await $('#qrGood').isVisible());
     await click('#qrRetry');
     await $('#qrImage').waitFor();
     assert.equal(await $('#qrStatus').innerText(),'等待扫码');
@@ -118,7 +155,8 @@ async function run() {
     await click('#wizardNext');
     assert.equal(await $('#stepCount').innerText(),'4 / 5');
     assert.match(await $('#wizard #accountHint').innerText(),/已同步 6 名角色/);
-    assert.equal(await $('#accountMhy').innerText(),'扫码登录');
+    assert.equal(await $('#accountMhy').innerText(),'米游社同步');
+    assert(await $('#wizard #generateGood.primary').isVisible());
     assert.equal(await $('#wizardNext').innerText(),'继续');
     const subset = {format:'GOOD',characters:good.characters.slice(-2)};
     await $('#wizard #accountFile').setInputFiles({name:'subset.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(subset))});

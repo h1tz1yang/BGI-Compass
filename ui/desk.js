@@ -512,7 +512,7 @@ function pickLabel(b,name) {
 }
 function renderAccount() {
   const count = accountNames().length;
-  $('accountHint').textContent = (count ? '已同步 '+count+' 名角色' : '从文件导入角色与材料，或只读同步角色与装备') +
+  $('accountHint').textContent = (count ? '已同步 '+count+' 名角色' : '只读扫描游戏画面，或导入已有的 GOOD 文件') +
     (info.mhy.hasCookie ? '　·　米游社 '+info.mhy.uid : '');
   $('clearMhy').hidden = !info.mhy.hasCookie;
   $('cookie').placeholder = info.mhy.hasCookie ? '已保存 Cookie，留空即可同步' : '粘贴米游社 Cookie';
@@ -652,6 +652,7 @@ function qrPhase(phase, text) {
   const retry = phase==='expired' || phase==='error';
   $('qrImage').hidden = !showCode;
   $('qrRetry').hidden = !retry;
+  $('qrGood').hidden = !retry;
   $('qrMark').hidden = showCode || retry;
   $('qrMark').textContent = phase==='scanned' || phase==='confirmed' ? '✓' : '';
   if (!showCode) $('qrImage').removeAttribute('src');
@@ -744,6 +745,135 @@ function loginOpen(show) {
   dialog.showModal();
   startQr();
 }
+let scanSession;
+function recordFrame(state, item) {
+  const key = (item.kind==='material'?'material:':'character:')+item.name;
+  const row = state.rows.get(key) || {name:item.name};
+  if (item.kind==='material') row.quantity = item.quantity ?? row.quantity ?? null;
+  if (item.kind==='level') Object.assign(row,{level:item.level,cap:item.cap});
+  if (item.kind==='talent') row.talents = item.talents;
+  if (item.kind==='weapon') {
+    if (row.weapon!==item.weapon) { delete row.lock; delete row.refinement; }
+    Object.assign(row,{weapon:item.weapon,weaponLevel:item.level,weaponCap:item.cap});
+    if (item.refinement) row.refinement = item.refinement;
+  }
+  state.rows.set(key,row);
+}
+function pauseScan(state, message) {
+  clearTimeout(state.timer);
+  state.running = false;
+  $('scanStatus').textContent = message;
+  $('scanRetry').hidden = false;
+  $('scanReview').hidden = !state.rows.size;
+}
+async function readScan(state) {
+  if (scanSession!==state || !state.running || ended) return;
+  if (Date.now()>state.deadline) return pauseScan(state,'已扫描 5 分钟，自动暂停。');
+  try {
+    const {observation:item} = await api('good_scan');
+    if (scanSession!==state || !state.running) return;
+    state.frames++;
+    if (item) recordFrame(state,item);
+    const labels = {level:'属性',talent:'天赋',weapon:'武器',material:'材料'};
+    $('scanStatus').textContent = item ? '已识别 '+item.name+' · '+labels[item.kind]+'，请切换页面。' :
+      '未识别到可用条目，请停留在角色详情或材料详情页。';
+    const materials = [...state.rows.values()].filter(row=>'quantity' in row).length;
+    $('scanCount').textContent = '已读取 '+state.frames+' 帧 · '+(state.rows.size-materials)+' 名角色 · '+materials+' 项材料';
+    $('scanReview').disabled = !state.rows.size;
+  } catch (err) {
+    if (scanSession!==state || !state.running) return;
+    if (err.code!=='BUSY') return pauseScan(state,err.message+'也可以直接导入 GOOD 文件。');
+  }
+  state.timer = setTimeout(()=>readScan(state),1100);
+}
+function startScan(previous) {
+  const state = scanSession = {rows:previous?.rows || new Map(),frames:previous?.frames || 0,
+    running:true,deadline:Date.now()+300000};
+  $('scanRows').replaceChildren();
+  $('scanStatus').textContent = '正在连接 BetterGI-MCP 并识别画面…';
+  $('scanCount').textContent = '';
+  $('scanReview').hidden = false;
+  $('scanReview').disabled = !state.rows.size;
+  $('scanImport').hidden = $('scanRetry').hidden = true;
+  if (!$('scanner').open) $('scanner').showModal();
+  readScan(state);
+}
+function reviewScan(state) {
+  pauseScan(state,'请补齐空白项，核对等级上限和扣除加成后的基础天赋。未扫描的角色和材料会保留。');
+  $('scanReview').hidden = true;
+  $('scanImport').hidden = false;
+  $('scanRows').replaceChildren();
+  for (const [key,row] of state.rows) {
+    const fields = el('div','scanFields');
+    const remove = button('移除',()=>{
+      state.rows.delete(key);
+      section.remove();
+      $('scanImport').disabled = !state.rows.size;
+      $('scanCount').textContent = '待导入 '+state.rows.size+' 项';
+    },'link');
+    remove.type = 'button';
+    const section = el('section','',el('div','heading',strong(row.name),remove),fields);
+    const field = (label,obj,k,min,max,choices)=>{
+      const input = el(choices?'select':'input');
+      if (choices) {
+        input.add(new Option('请选择',''));
+        choices.forEach(([label,value])=>input.add(new Option(label,value)));
+      } else Object.assign(input,{type:'number',min,max,step:1});
+      input.required = true;
+      input.value = obj[k] ?? '';
+      input.oninput = ()=>{ obj[k] = input.value==='' ? null : k==='lock' ? input.value==='true' : Number(input.value); };
+      fields.append(el('label','',label,input));
+    };
+    const cap = k=>field('等级上限',row,k,0,0,[20,40,50,60,70,80,90].map(n=>[n,n]));
+    if ('quantity' in row) field('持有数量',row,'quantity',0,999999999);
+    else {
+      field('角色等级',row,'level',1,90); cap('cap');
+      field('命座',row,'constellation',0,6);
+      row.talents ||= [];
+      ['普通攻击','元素战技','元素爆发'].forEach((name,i)=>field(name,row.talents,i,1,10));
+      if (row.weapon) {
+        fields.append(strong(row.weapon));
+        field('武器等级',row,'weaponLevel',1,90); cap('weaponCap');
+        field('精炼',row,'refinement',1,5);
+        field('锁定',row,'lock',0,0,[['已锁定',true],['未锁定',false]]);
+      }
+    }
+    $('scanRows').append(section);
+  }
+  $('scanImport').disabled = !state.rows.size;
+}
+function closeScan() {
+  clearTimeout(scanSession?.timer);
+  scanSession = null;
+  $('scanRows').replaceChildren();
+  $('scanner').close();
+}
+function bindScanner() {
+  $('generateGood').onclick = ()=>startScan();
+  $('scanRetry').onclick = ()=>startScan(scanSession);
+  $('scanReview').onclick = ()=>reviewScan(scanSession);
+  $('scanCancel').onclick = closeScan;
+  $('scanner').oncancel = event=>{event.preventDefault(); if (!busy) closeScan();};
+  $('scanFile').onclick = ()=>{closeScan(); $('accountFile').click();};
+  $('scanLatest').onclick = ()=>{closeScan(); importLatest(true);};
+  $('scanForm').onsubmit = event=>{
+    event.preventDefault();
+    if (!scanSession || scanSession.running || $('scanImport').hidden) return;
+    work(async()=>{
+      let result;
+      try { result = await api('good_generate',{rows:[...scanSession.rows.values()]}); }
+      catch (err) { $('scanStatus').textContent = err.message; return; }
+      closeScan();
+      const link = el('a');
+      link.href = URL.createObjectURL(new Blob([JSON.stringify(result.snapshot,null,2)],{type:'application/json'}));
+      link.download = 'BGI-Compass-GOOD-'+Date.now()+'.json';
+      link.click();
+      setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+      await acceptSync(result);
+    },'',true);
+  };
+}
+
 function bindAccount() {
   $('refreshProgress').onclick = ()=>refreshProgress(true);
   $('latestBag').onclick = ()=>importLatest(false);
@@ -753,7 +883,7 @@ function bindAccount() {
   $('poolSync').onclick = ()=>{
     openPage('setup');
     $('account').scrollIntoView({block:'nearest'});
-    $('accountGood').focus({preventScroll:true});
+    $('generateGood').focus({preventScroll:true});
   };
   $('accountGood').onclick = ()=>$('accountFile').click();
   $('accountFile').onchange = ()=>{
@@ -761,6 +891,8 @@ function bindAccount() {
     if (files.length) importBag(files,true);
   };
   $('accountMhy').onclick = ()=>work(()=>loginOpen(true),'',true);
+  $('qrGood').onclick = ()=>{ loginOpen(false); startScan(); };
+  bindScanner();
   $('qrClose').onclick = ()=>loginOpen(false);
   $('login').onclose = ()=>{ if (!$('login').open) loginOpen(false); };
   $('qrRetry').onclick = startQr;
@@ -784,7 +916,10 @@ function bindAccount() {
       if (!cookie && !info.mhy.hasCookie) throw Error('请先粘贴米游社 Cookie。');
       result = await api('mhy_sync',{cookie});
     } catch (err) {
-      if ($('qrAdvanced').open) $('manualError').textContent = explain(err);
+      if ($('qrAdvanced').open) {
+        $('manualError').textContent = explain(err);
+        $('qrGood').hidden = false;
+      }
       else qrFailure({message:'已保存的账号无法同步，请重新扫码。'});
       return;
     }
@@ -1263,8 +1398,6 @@ function renderWizard() {
   $('wizardNext').textContent = step===5?'进入主页':deferSync?'稍后再同步':step===3?'跳过这一步':'继续';
   $('wizardNext').className = step===1 && !connected || step===3 || deferSync ? 'soft':'primary';
   if (step===4) {
-    $('accountMhy').textContent = '扫码登录';
-    $('accountMhy').className = synced?'soft':'primary';
     $('account').classList.toggle('synced',synced);
     body.replaceChildren($('account'));
     return;
@@ -1326,8 +1459,6 @@ function leaveWizardStep() {
     loginOpen(false);
     $('accountHome').append($('account'));
     $('account').classList.remove('synced');
-    $('accountMhy').textContent = '扫码登录';
-    $('accountMhy').className = 'primary';
   }
 }
 function goToStep(step) {

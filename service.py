@@ -294,7 +294,7 @@ def health():
                 setup=onboarding.options(info))
 
 
-def read_frame():
+def read_frame(*, scan=False):
     info = windows()
     target, _ = onboarding.installations(info)
     if not target or not info.get('pid') or not info.get('runningPath') or Path(info['runningPath']) != target/'BetterGI.exe':
@@ -303,7 +303,10 @@ def read_frame():
     if state.get('processId') != info['pid'] or state.get('gameAttached') is not True:
         raise Failure('PIPE_DISCONNECTED', '未连接游戏，请在 BetterGI 启动截图器。')
     size, _ = game_info(info['hwnd'])
-    if not valid_client(info['hwnd'], size):
+    if scan:
+        if not info['hwnd'] or not size or min(size) <= 0 or size[0]*9 != size[1]*16:
+            raise Failure('RESOLUTION_INVALID', '请将游戏客户区设为 16∶9。')
+    elif not valid_client(info['hwnd'], size):
         raise Failure('RESOLUTION_INVALID')
     if ctypes.windll.user32.IsIconic(wintypes.HWND(info['hwnd'])):
         raise Failure('WINDOW_MINIMIZED')

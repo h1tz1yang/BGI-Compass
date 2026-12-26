@@ -104,9 +104,13 @@
   <div id="accountHome"><article class="card" id="account">
     <div class="syncLine"><div><h2>账号角色同步</h2><small id="accountHint"></small></div>
       <input type="file" id="accountFile" accept=".json" hidden>
+      <button id="generateGood" class="primary" aria-haspopup="dialog">一键生成 GOOD</button>
       <button id="latestAccount" class="soft" title="只读查找下载、桌面和文档中的 GOOD 文件">导入最新 GOOD</button>
-      <button id="accountGood" class="soft">导入 GOOD 文件</button>
-      <button id="accountMhy" class="primary" aria-expanded="false" aria-controls="login" aria-haspopup="dialog">扫码登录</button>
+      <button id="accountGood" class="soft">导入文件</button>
+    </div>
+    <div class="backupSync">
+      <button id="accountMhy" class="link" aria-expanded="false" aria-controls="login" aria-haspopup="dialog">米游社同步</button>
+      <small>备用 · 扫码登录可能触发 1034 安全验证</small>
       <button id="clearMhy" class="link" hidden>清除凭据</button>
     </div>
 
@@ -144,6 +148,26 @@
   <button class="soft" id="reopenWizard">重新打开引导</button>
 </section>
 </div></main>
+<dialog id="scanner" aria-labelledby="scanTitle">
+  <h2 id="scanTitle">一键生成 GOOD</h2>
+  <p id="scanGuide">请在游戏中依次打开角色的属性、天赋和武器页，再到背包点选材料。每页停留约 3 秒，可连续扫描多名角色。</p>
+  <small>仅识别当前简体中文画面 · 不操作游戏，不保存截图</small>
+  <p id="scanStatus" role="status"></p>
+  <small id="scanCount"></small>
+  <form id="scanForm">
+    <div id="scanRows"></div>
+    <div class="dialogActions">
+      <button type="button" id="scanCancel">取消</button>
+      <button type="button" class="soft" id="scanRetry" hidden>继续扫描</button>
+      <button type="button" class="primary" id="scanReview" disabled>核对结果</button>
+      <button type="submit" class="primary" id="scanImport" hidden>生成并导入</button>
+    </div>
+  </form>
+  <div class="scanFallback">
+    <button class="link" id="scanLatest">导入最新 GOOD</button>
+    <button class="link" id="scanFile">导入文件</button>
+  </div>
+</dialog>
 <dialog id="login" aria-labelledby="qrTitle">
   <button class="round close" id="qrClose" aria-label="关闭扫码登录" autofocus>×</button>
   <h2 id="qrTitle">扫码登录</h2>
@@ -155,6 +179,7 @@
   </div>
   <div id="qrStatus" role="status"></div>
   <small id="qrTime"></small>
+  <button id="qrGood" class="soft" hidden>改用 GOOD 同步</button>
   <button id="savedMhy" class="link" hidden>使用已保存的账号同步</button>
   <small id="qrPrivacy">仅读取角色、等级、天赋和武器<br>登录凭据由 Windows 在本机加密保存</small>
   <details id="qrAdvanced">

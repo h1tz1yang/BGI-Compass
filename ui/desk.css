@@ -414,9 +414,22 @@ main:has(#wizard:not([hidden]))>.wrap{display:grid;place-items:center;min-height
 #wizard #accountHint{margin:0 0 8px;font-size:15px;font-weight:550;color:var(--ink);text-align:center}
 #wizard #accountHint:before{content:"✓";display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;
  background:var(--green);color:var(--card);margin-right:8px;font-weight:700}
-#wizard #accountMhy,#wizard #accountGood{width:min(100%,356px);min-height:42px;border-radius:12px;font-size:15px}
-#wizard #accountMhy{order:1}
-#wizard #accountGood{order:2}
+#wizard #account .syncLine button{width:min(100%,356px);min-height:42px;border-radius:12px;font-size:15px}
+.backupSync,.scanFallback{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:15px;padding-top:12px;border-top:1px solid var(--line)}
+.backupSync{justify-content:flex-end}
+#wizard .backupSync,.scanFallback{justify-content:center}
+#wizard .backupSync{gap:4px 10px;width:min(100%,356px);margin-inline:auto}
+#qrGood{margin:12px auto 0}
+#scanner{width:min(94vw,570px);max-height:90dvh;overflow:auto;padding:26px}
+#scanGuide,#scanStatus{margin:14px 0 6px;line-height:1.6}
+#scanStatus{font-weight:550}
+#scanRows section{border-top:1px solid var(--line);padding-top:12px;margin-top:16px}
+#scanRows .heading{justify-content:space-between}
+.scanFields{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px}
+.scanFields label{display:grid;gap:5px;color:var(--muted);font-size:12px}
+.scanFields input,.scanFields select{background:var(--canvas);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:7px;width:76px;font-size:14px}
+.scanFields input[max="999999999"]{width:125px}
+#scanner .dialogActions{flex-wrap:wrap}
 .syncLine,.installActions,.runtimeTip{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .syncLine>div:first-child,.syncLine input,.installActions button{flex:1}
 .syncLine small{margin-top:4px}

@@ -88,7 +88,9 @@ async function run() {
     assert.equal(await $('#stepCount').innerText(),'4 / 5');
     assert.equal(await $('.wizardSteps i.filled').count(),4);
     assert.equal(await $('#wizardTitle').innerText(),'同步你的角色资料');
-    assert(await $('#wizard #accountMhy.primary').isVisible());
+    assert(await $('#wizard #generateGood.primary').isVisible());
+    assert(await $('#wizard #accountMhy.link').isVisible());
+    assert((await $('#accountMhy').boundingBox()).y > (await $('#accountGood').boundingBox()).y);
     assert(await $('#wizard #accountGood').isVisible());
     assert.equal(await $('#wizardNext').innerText(),'稍后再同步');
     await shot('wizard_sync_dark');
@@ -121,7 +123,7 @@ async function run() {
       await click('#syncMhy');
       assert.equal(await $('#cookie').inputValue(),'');
       assert.match(await $('#wizard #accountHint').innerText(),/已同步 1 名角色.*100\*\*\*789/);
-      assert.equal(await $('#accountMhy').innerText(),'扫码登录');
+      assert.equal(await $('#accountMhy').innerText(),'米游社同步');
       assert.equal(await $('#wizardNext.primary').innerText(),'继续');
       await click('#accountMhy');
       await $('#qrImage').waitFor();
@@ -138,7 +140,7 @@ async function run() {
       await page.reload(); await ready();
       assert.equal(await $('#heroes h2').innerText(),'芙宁娜');
       await click('[data-page=setup]');
-      assert.equal(await $('#setup #accountMhy').innerText(),'扫码登录');
+      assert.equal(await $('#setup #accountMhy').innerText(),'米游社同步');
       assert.equal(await $('#progress b').innerText(),'100%');
       assert.equal(await $('#launchMcp').count(),0);
       await click('#reopenWizard');

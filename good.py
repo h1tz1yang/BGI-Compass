@@ -77,10 +77,10 @@ NightWindsMysticConsideration NightWindsMysticPremonition NightWindsMysticAugury
 
 
 @lru_cache(maxsize=1)
-def mapping():
+def _tables():
     from game_data import overlay
     chs = {m['Id']: m['Name'] for m in load(ROOT/'Pro/data/hutao_cache/CHS/Material.json')}
-    result = {}
+    result, names = {}, {}
     for first, block in DIRECT.items():
         for ident, key in enumerate(block.split(), first):
             if key != '-':
@@ -92,11 +92,29 @@ def mapping():
         first = 104301 + 3*i + (i >= 6)  # skip Crown of Insight
         for tier, prefix in enumerate(('TeachingsOf','GuideTo','PhilosophiesOf')):
             name = chs[first+tier].split('」')[0].removeprefix('「')
+            names[chs[first+tier]] = prefix+family
             result[prefix+family] = name+'·'+ranks[tier]
     for i, key in enumerate(WEAPONS):
+        names[chs[114001+i]] = key
         result[key] = chs[114001+i][:4]+'·'+ranks[i%4]
     result.update(overlay().get('good', {}).get('materials', {}))
-    return result
+    for row in overlay().get('materials', {}).values():
+        if row.get('good') in result:
+            names[row['name']] = row['good']
+    grade_suffixes = tuple('·'+rank for rank in ranks)
+    for key, name in result.items():
+        if not name.endswith(grade_suffixes):
+            names[name] = key
+    return result, names
+
+
+def mapping():
+    return _tables()[0]
+
+
+def display_keys():
+    """In-game titles, including exact grades, to GOOD keys."""
+    return _tables()[1]
 
 
 def decode(raw):
