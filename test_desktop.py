@@ -24,7 +24,8 @@ class Web(unittest.TestCase):
         self.health = self.enterContext(patch.object(service, 'health', return_value={
             'checks':[], 'blocks':[], 'sid':'never-send-this', 'root':'not-for-browser'}))
         self.single = self.enterContext(patch.object(service, 'single', return_value={
-            'id':'a'*32, 'status':'verified-spend'}))
+            'id':'a'*32, 'status':'verified-spend', 'resin':'condensed',
+            'delta':dict(original=0,condensed=1,fragile=0,transient=0)}))
         self.record = self.enterContext(patch.object(service, 'record'))
         self.srv = desktop.Server()
         self.start = self.srv.start_token
@@ -283,9 +284,33 @@ class Web(unittest.TestCase):
             for condensed,limit in [(False,20),(True,1)]:
                 ticket=self.preview(text='幽境困难',condensed=condensed)['ticket']
                 body=dict(ticket=ticket,index=0,rounds=1,collect=False)
-                self.assertEqual(self.api('prepare',body)['limit'],limit)
+                review=self.api('prepare',body)
+                self.assertEqual((review['limit'],review['equivalent']),(limit,60 if condensed else 20))
                 self.api('prepare',dict(body,rounds=2),400)
         self.single.assert_not_called()
+
+    def test_domain_approval_binds_exact_cost_and_remaining_rounds(self):
+        text='香菱90级天赋188；行秋90级天赋188；芭芭拉90级天赋188'
+        for n,condensed,limit,equivalent in [(1,False,40,40),(2,False,80,80),(3,False,120,120),
+                                             (4,False,160,160),(1,True,1,60)]:
+            result=self.preview(text=text,condensed=condensed)
+            ticket=result['ticket']
+            prepare=dict(ticket=ticket,index=0,rounds=n,collect=False)
+            review=self.api('prepare',prepare)
+            self.assertEqual((review['limit'],review['equivalent']),(limit,equivalent))
+            self.assertEqual(result['plan']['budget']['round']['resin']*n,equivalent)
+            review.pop('task')
+            self.api('execute',dict(review,ticket=ticket,confirmed=True,equivalent=999),400)
+            if condensed:
+                self.api('prepare',dict(prepare,rounds=2),400)
+            review=self.api('prepare',prepare)
+            review.pop('task')
+            self.single.reset_mock()
+            self.single.side_effect=[dict(id=str(i),status='verified-spend',resin=review['resin'],
+                delta=dict(original=0 if condensed else 40,condensed=int(condensed),fragile=0,transient=0))
+                for i in range(n)]
+            self.api('execute',dict(review,ticket=ticket,confirmed=True))
+            self.assertEqual([c.kwargs['remaining_rounds'] for c in self.single.call_args_list],list(range(n,0,-1)))
 
     def test_one_use_confirmation(self):
         # Pin task availability to avoid a weekday dependency. Dispatch is always mocked.

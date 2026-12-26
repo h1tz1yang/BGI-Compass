@@ -797,6 +797,7 @@ class Desk:
             steps = [task_label(task)]*rounds + [r['material']+' · '+Path(r['file']).name+' · 0 体力' for r in routes]
             review = dict(rounds=rounds,collect=collect,steps=steps,missing=missing,
                           limit=rounds*service.ORIGINAL_COST[task['kind']] if plan['resin']=='original' else 1)
+            review['equivalent'] = service.CONDENSED_VALUE if plan['resin']=='condensed' else review['limit']
             if not legacy:
                 match = self.fight_status(self.fight_root, task.get('domain'))
                 review['strategy'] = match['selected']

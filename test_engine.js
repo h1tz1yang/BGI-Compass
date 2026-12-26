@@ -107,11 +107,35 @@ test('expired stygian schedules never dispatch',async()=>{
     assert.equal(a.cfg.plannerStygianFragileResinUseCount,'0');
     assert.equal(a.report.plan.tasks.length,0);
 });
-function sunday(input,cfg,db=catalog) {
+function sunday(input,cfg,db=catalog,at=now) {
     const box={log:{info(){},warn(){}}};
     vm.runInNewContext(code.slice(0,code.indexOf('async function managedRun()')),box);
-    return clone(box.Manager.plan(input,cfg,db,box.SAFE_DEFAULTS,now));
+    return clone(box.Manager.plan(input,cfg,db,box.SAFE_DEFAULTS,at));
 }
+test('server day rolls over at 04:00 UTC+8, including both Sunday boundaries',async()=>{
+    const {input,cfg}=await preview({text:'香菱90级天赋188；行秋90级天赋188；芭芭拉90级天赋188'});
+    const at=s=>sunday(input,cfg,merged,Date.parse('2026-12-'+s+'+08:00'));
+    for(const [time,day,rows] of [
+        ['27T03:59:59',6,[3]],['27T04:00:00',7,[1,2,3]],['28T03:59:59',7,[1,2,3]],
+        ['28T04:00:00',1,[1]],['29T02:00:00',1,[1]],['29T03:59:59',1,[1]],['29T04:00:00',2,[2]]
+    ]) {
+        const p=at(time);
+        assert.equal(p.day,day);
+        assert.deepEqual(p.tasks.map(t=>t.row).sort(),rows,time);
+    }
+});
+test('expiring season takes precedence in reminders without authorizing a boss',async()=>{
+    const date=m=>new Date(now+m*60000).toISOString();
+    const win={WindowKind:'stygian-disorder-outbreak',Begin:date(-100),End:date(2000)};
+    const grow=await preview({text:sample}), hard=await preview({text:'幽境困难'});
+    for(const m of [15,16,1440,1441]) {
+        const db={...merged,hard:[{Begin:date(-60),End:date(m)}],windows:[win]};
+        const p=sunday(grow.input,grow.cfg,db), q=sunday(hard.input,hard.cfg,db);
+        assert.equal(!!p.reminder,m>15&&m<=1440);
+        assert.ok(p.tasks.length && p.tasks.every(t=>t.kind==='domain'));
+        assert.equal(q.tasks[0]?.end,m>15?date(m):undefined);
+    }
+});
 test('ascending exactly at a threshold counts the phase once, including weapons',async()=>{
     for(const [from,count] of [[40,2],[50,4],[60,8],[70,12],[80,20]]) {
         const goal={name:'雷电将军',from,to:from+10,weapon:{name:'渔获',from,to:from+10}};
@@ -150,11 +174,37 @@ test('stable role order, family ranking, reallocation and manual alternatives',a
     const owned=Object.fromEntries(p.gaps.filter(x=>x.group==='勤劳').map(x=>[x.name,x.need/2]));
     const b=await preview({input:{...a.input,owned}});
     const q=sunday(b.input,b.cfg);
-    assert.deepEqual(q.tasks.map(t=>t.group),['狮牙斗士','勤劳','黄金']);
-    assert.deepEqual(q.tasks[1].roles,[1]);
+    assert.deepEqual(q.tasks.map(t=>t.group),['狮牙斗士','黄金','勤劳']);
+    assert.deepEqual(q.tasks[2].roles,[1]);
+    assert.equal(q.tasks[2].gapRatio,0.5);
     const c=await preview({input:{...a.input,goals:[...a.input.goals].reverse()}});
     assert.deepEqual(JSON.parse(c.cfg.plannerCharacters).map(x=>x.characterName),['行秋','胡桃','香菱']);
-    assert.equal(sunday(c.input,c.cfg).tasks[0].group,'黄金');
+    assert.equal(sunday(c.input,c.cfg).tasks[0].group,'勤劳');
+});
+test('shared weapon family outranks solo goals, fully stocked tiers count in the denominator',async()=>{
+    const {input,cfg}=await preview({text:'雷神90级天赋199；香菱90级武器西风长枪90级；行秋90级武器祭礼剑90级'});
+    const p=sunday(input,cfg,merged);
+    assert.equal(p.tasks[0].group,'狮牙斗士');
+    assert.ok(p.tasks[0].reasons.includes('2 把武器共用'));
+    const owned=Object.fromEntries(p.gaps.filter(x=>x.group==='狮牙斗士').map(x=>[x.name,x.need]));
+    owned['狮牙斗士·金色']--;
+    const q=sunday({...input,owned},cfg,merged);
+    assert.equal(q.tasks[0].group,'天光');
+    assert.deepEqual(q.tasks[1].roles,[2]);
+    assert.ok(q.tasks[1].gapRatio>0 && q.tasks[1].gapRatio<0.2);
+});
+test('recovery days are calculated once on total costs, including a partial day and overstock',async()=>{
+    const {input,cfg}=await preview({text:'雷神90→90天赋199'});
+    const p=sunday(input,cfg,merged);
+    assert.equal(p.budget.dailyResin,180);
+    assert.equal(p.budget.naturalCap,200);
+    const owned=Object.fromEntries(p.gaps.map(x=>[x.name,x.need+500]));
+    for(const cost of [0,20,160,180,200,220]) {
+        owned['摩拉']=p.gaps.find(x=>x.name==='摩拉').need-cost/20*60000;
+        const q=sunday({...input,owned},cfg,merged);
+        assert.deepEqual(q.budget.total,{resin:cost,days:Math.round(cost*100/180)/100});
+        assert.equal(q.budget.round,null);
+    }
 });
 test('budget uses Pro grouped yields and only outstanding quantities',async()=>{
     const a=await preview({text:sample});
@@ -323,7 +373,8 @@ async function fixture({condensed=false,hard=false,behavior='',before=100,stock=
     db.windows=[window]; db.hard=[window];
     const {input,cfg}=await preview({text:hard?'幽境困难':sample,condensed});
     const task=hard?{kind:'stygian',boss:1,end:window.End}:sunday(input,cfg).tasks.find(x=>x.group===group);
-    const files={'request.json':{id:'a'.repeat(32),approved:true,approvedResin:condensed?'condensed':'original',expires:now+60000,action:'single',task,input},
+    const began=behavior==='rollover'?Date.parse('2026-12-28T03:59:59+08:00'):now;
+    const files={'request.json':{id:'a'.repeat(32),approved:true,approvedResin:condensed?'condensed':'original',expires:began+60000,action:'single',task,input},
         'catalog.json':db,'effective.json':cfg};
     let calls=[],scans=0;
     class Param {
@@ -334,18 +385,18 @@ async function fixture({condensed=false,hard=false,behavior='',before=100,stock=
     async function dispatch(p) {
         calls.push(clone(p));
         if(behavior==='throw') throw Error('fake failure');
-        if(behavior==='stuck') throw Error('路线卡住');
+        if(behavior.startsWith('stuck')) throw Error('路线卡住');
         if(behavior==='uncertain') throw Error('路线卡住且树脂差额不符');
         if(behavior==='false') return false;
     }
-    const fake={Date:class extends Date {static now(){return now;}},log:{info(){},warn(){}},
+    const fake={Date:class extends Date {static now(){return began+(behavior==='rollover'&&scans?1000:0);}},log:{info(){},warn(){}},
         file:{readTextSync:p=>JSON.stringify(files[p]),writeTextSync:(p,v)=>files[p]=JSON.parse(v)},
         AutoDomainParam:Param,AutoStygianOnslaughtParam:Param,
         dispatcher:{runAutoDomainTask:dispatch,runAutoStygianOnslaughtTask:dispatch},
         pathingScript:{runFile:dispatch},
         snapshot:async()=>{
-            const spent=scans++>0&&behavior!=='noop';
-            if(behavior==='badBefore' || (spent&&behavior==='badAfter')) throw Error('private OCR error');
+            const spent=scans++>0&&behavior!=='noop'&&behavior!=='stuck';
+            if(behavior==='badBefore' || (spent&&['badAfter','stuckOCR'].includes(behavior))) throw Error('private OCR error');
             return {original:before-(spent&&!condensed?charge:0)+(spent&&behavior==='regen'?1:0),condensed:stock-(spent&&condensed?1:0),
                     fragile:spent&&behavior==='unexpected'?0:1,transient:0};
         }};
@@ -384,6 +435,13 @@ test('only a strategy basename is passed to the native combat APIs',async()=>{
         assert.equal(unsafe.calls.length,0);
     }
 });
+test('a domain closing during the balance scan cannot dispatch',async()=>{
+    const f=await fixture({behavior:'rollover'});
+    await assert.rejects(f.run());
+    assert.equal(f.files['report.json'].code,'APPROVAL_INVALID');
+    assert.equal(f.scans(),1);
+    assert.equal(f.calls.length,0);
+});
 test('manual selection may run the second open domain without expanding consent',async()=>{
     const f=await fixture({group:'今昔剧画'});
     assert.equal(f.files['request.json'].task.priority,2);
@@ -421,6 +479,28 @@ test('insufficient resin never dispatches',async()=>{
         const f=await fixture(opts);
         await assert.rejects(f.run());
         assert.equal(f.files['report.json'].code,'RESIN_LOW');
+        assert.equal(f.calls.length,0);
+    }
+});
+test('remaining budget is checked before each one-claim dispatch, including manual condensed',async()=>{
+    for(const n of [1,2,3,4]) {
+        for(const before of [n*40-1,n*40]) {
+            const f=await fixture({before});
+            f.files['request.json'].remainingRounds=n;
+            if(before<n*40) {
+                await assert.rejects(f.run());
+                assert.equal(f.files['report.json'].code,'RESIN_LOW');
+                assert.equal(f.calls.length,0);
+            } else {
+                assert.equal((await f.run()).delta.original,40);
+                assert.equal(f.calls.length,1);
+            }
+        }
+    }
+    for(const [opts,n] of [[{},0],[{},5],[{},true],[{condensed:true},2],[{hard:true},2]]) {
+        const f=await fixture(opts);
+        f.files['request.json'].remainingRounds=n;
+        await assert.rejects(f.run());
         assert.equal(f.calls.length,0);
     }
 });
@@ -513,13 +593,16 @@ test('theater counts six unique trials, eligibility, tiers, shortages and stock-
     await assert.rejects(calc(0,15));
 });
 test('only a zero-cost route with an unambiguous failure can signal PATH_STUCK',async()=>{
-    for (const behavior of ['stuck','uncertain']) {
+    for (const [behavior,expected] of Object.entries({stuck:'PATH_STUCK',uncertain:'SPEND_MISMATCH',
+            stuckSpent:'SPEND_MISMATCH',stuckOCR:'OCR_AFTER'})) {
         const f=await fixture({behavior});
         const req=f.files['request.json'];
         req.approvedResin='none';
         req.task={kind:'collection',material:'天云草实',category:'specialty'};
         await assert.rejects(f.run());
-        assert.equal(f.files['report.json'].code,behavior==='stuck'?'PATH_STUCK':'SPEND_MISMATCH');
+        assert.equal(f.files['report.json'].code,expected);
+        if(behavior==='stuck') assert.deepEqual(f.files['report.json'].delta,
+            {original:0,condensed:0,fragile:0,transient:0});
         assert.deepEqual(f.calls,['collection.json']);
     }
 });

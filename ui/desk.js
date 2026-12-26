@@ -1010,9 +1010,20 @@ function renderPlan() {
   }
   renderTasks();
 }
+const serverDay = () => new Date(Date.now()+(8-4)*3600000).getUTCDay() || 7;
+function refreshServerDay() {
+  if (document.hidden || busy || checking || dirty || refreshStock || changed || followUp ||
+      current?.plan.mode!=='grow' || current.plan.day===serverDay() || document.querySelector('dialog[open]')) return;
+  work(async()=>{
+    resume(await api('restore'));
+    toast('秘境开放日已刷新，请重新核对今日计划。');
+  },'',true);
+}
 function renderTasks() {
   const plan = current?.plan;
-  const day = new Date(Date.now()+4*3600000).getUTCDay() || 7;
+  const day = plan?.day || serverDay();
+  $('resinReminder').textContent = plan?.reminder || '';
+  $('resinReminder').hidden = !plan?.reminder;
   $('today').textContent = '星期'+'一二三四五六日'[day-1];
   const previousCards = new Map(all('.domain').map(card=>[card.dataset.key,card]));
   const nextCards = [];
@@ -1023,10 +1034,11 @@ function renderTasks() {
   const unknown = budget?.unavailable?.join('、');
   $('budget').textContent = !total ? '' : !total.resin && budget.excluded.length ?
     '剩余材料暂无体力估算' : !total.resin ? '已备齐' :
-    '≈ '+number(total.resin)+' 体力 · 约 '+number(Math.ceil(total.days))+' 天'+(budget.excluded.length?'（部分材料）':'');
+    '≈ '+number(total.resin)+' 体力 · 约 '+number(total.days)+' 天'+(budget.excluded.length?'（部分材料）':'');
   if (unknown) $('budget').textContent = (total?.resin ? $('budget').textContent+' · ' : '')+unknown;
-  $('budget').title = budget ? [total?.resin?'折合 '+number(total.days)+' 天':'','世界等级 '+budget.worldLevel+' · 每日恢复 '+budget.dailyResin+' 点',
-    budget.round?'本轮折合 '+budget.round.resin+' 原粹':'',
+  $('budget').title = budget ? [total?.resin?'按自然恢复折合 '+number(total.days)+' 天，未扣当前树脂余额':'',
+    '世界等级 '+budget.worldLevel+' · 每日恢复 '+budget.dailyResin+' 点 · 自然上限 '+budget.naturalCap+' 点',
+    budget.round?'本轮折合 '+budget.round.resin+' 原粹 · 约 '+number(budget.round.days)+' 天':'',
     budget.excluded.length?'未计入 '+budget.excluded.join('、'):'',
     ...plan.notes.filter(n=>n.includes('共用'))].filter(Boolean).join('\n') : '';
   (plan?.tasks || []).forEach((t,index)=>{
@@ -1048,7 +1060,7 @@ function renderTasks() {
     }
     const reasons = t.reasons.filter(r=>r!=='今日开放').map(r=>r.replace(' 名角色',' 人'));
     const why = card.querySelector('.reason');
-    why.textContent = reasons.join(' · ');
+    why.textContent = reasons.join(' · ').replace('缺口约 ','约 ');
     if (t.priority===1) why.prepend(span('badge','首选'));
     card.title = (t.priority===1?'今日最推荐先刷 · ':'')+t.reasons.join(' · ');
     card.dataset.index = index;
@@ -1272,7 +1284,7 @@ function activities() {
   const hard = dates[1], outbreak = dates[2];
   const end = Math.min(Date.parse(hard.end),Date.parse(outbreak.end));
   const canRun = active(hard) && active(outbreak) && end>Date.now()+900000;
-  const desc = canRun ? '首领 1 · '+dateLabel(hard.end < outbreak.end ? hard.end : outbreak.end)+' 截止' :
+  const desc = canRun ? (end-Date.now()<=86400000?'即将结束':'首领 1')+' · '+dateLabel(Date.parse(hard.end)<Date.parse(outbreak.end)?hard.end:outbreak.end)+' 截止' :
     !active(hard) ? dateLabel(hard.end)+(Date.now()>=Date.parse(hard.end)?' 已结束':' 赛季未开放') :
     active(outbreak)?'本期即将结束':'等待紊乱爆发期';
   const hardButton = canRun ? button('排入单次任务',()=>work(async()=>{
@@ -1856,6 +1868,7 @@ async function prepare() {
   const task = current.plan.tasks[index];
   const cost = originalCost(task.kind);
   if (approval.rounds!==rounds || approval.collect!==collect ||
+      approval.equivalent!==(condensed?60:cost*rounds) || current.plan.budget.round?.resin*rounds!==approval.equivalent ||
       approval.resin!==(condensed?'condensed':'original') || approval.limit!==(condensed?1:cost*rounds))
     throw Error('本次上限已变化，请重新核对。');
   if (task.kind==='domain') {
@@ -1869,6 +1882,8 @@ async function prepare() {
     (i<rounds?(condensed?' · 1 浓缩（60）':' · '+cost+' 原粹'):''))));
   $('missingRoutes').textContent = approval.missing.length?'缺少路线，已跳过 '+approval.missing.join('、'):'';
   $('reviewCost').replaceChildren(art(resinIcon(approval.resin),label),label);
+  $('reviewCost').title = '本次上限按自然恢复折合约 '+
+    number(Math.round(approval.equivalent*100/current.plan.budget.dailyResin)/100)+' 天';
   $('agree').checked = false; $('approve').disabled = true;
   $('review').showModal();
 }
@@ -1934,7 +1949,7 @@ function interpretation(summary, questions=[], error=false) {
 function planCard(card, index, choiceId) {
   const p = card.patch, resin = p.resinPlan;
   const label = p.mode==='theater' ? '剧诗备战'+(p.theaterTarget?' · '+p.theaterTarget+' 人':'') :
-    p.mode==='stygian' ? '幽境困难' : (resin?.condensed?'1 浓缩 · 60 等值':(resin?.rounds || 1)*40+' 原粹')+
+    p.mode==='stygian' ? '幽境困难 · '+(resin?.condensed?'1 浓缩 · 60 等值':'20 原粹') : (resin?.condensed?'1 浓缩 · 60 等值':(resin?.rounds || 1)*40+' 原粹')+
     (resin?.includeCollect?' + 采集':'');
   const b = button('',()=>work(async()=>{
     const result = await api('apply_option',{choiceId,index});
@@ -2346,7 +2361,7 @@ async function start() {
   queueProgress(0);
   window.addEventListener('focus',()=>queueProgress());
   document.addEventListener('visibilitychange',()=>{ if (!document.hidden) queueProgress(); else if ($('login').open) loginOpen(false); });
-  heartbeat = setInterval(()=>api('ping').catch(()=>{
+  heartbeat = setInterval(()=>api('ping').then(refreshServerDay).catch(()=>{
     clearInterval(heartbeat); stopWatching(); ended = true; env = null; controls();
     toast('本地服务连接中断，请重新启动 BGI Compass。');
   }),25000);

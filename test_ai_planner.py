@@ -143,6 +143,15 @@ class PlannerTest(unittest.TestCase):
         self.assertFalse(self.api('ai_clear')['hasKey'])
         self.assertFalse((folder/'ai-key.dpapi').exists())
 
+    def test_context_uses_china_server_day(self):
+        self.api('ai_save',self.openai)
+        for time,day,weekday in [('03:59:59','28','一'),('04:00:00','29','二')]:
+            with patch.object(ai_planner,'datetime') as clock:
+                clock.now.return_value=datetime.fromisoformat('2026-12-29T'+time+'+08:00')
+                self.api('parse_nl',dict(text=TEXT))
+            context=json.loads(self.mock.calls[-1][2]['messages'][1]['content'])['context']
+            self.assertEqual((context['date'],context['weekday']),('2026-12-'+day,'星期'+weekday))
+
     def test_free_speech_and_public_context(self):
         self.api('ai_save',self.openai)
         self.api('workspace',dict(roster={'行秋':60},owned={'摩拉':10000}))

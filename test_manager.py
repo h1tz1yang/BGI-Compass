@@ -71,6 +71,33 @@ class Packaging(unittest.TestCase):
 
 
 class Flow(unittest.TestCase):
+    def test_queue_stops_on_missing_conflicting_or_replayed_receipt(self):
+        data=dict(report=dict(plan=dict(mode='grow',resin='original')))
+        good=dict(id='first',status='verified-spend',resin='original',
+                  delta=dict(original=40,condensed=0,fragile=0,transient=0))
+        for bad in [good,dict(good,id='second',delta={}),dict(good,id='second',resin='condensed'),
+                    dict(good,id='second',resin_uncertain=True),
+                    dict(good,id='second',delta=dict(good['delta'],original=39)),
+                    dict(good,id='second',delta=dict(good['delta'],fragile=True)),
+                    *[service.Failure(k) for k in ('RESIN_UNCERTAIN','SPEND_MISMATCH','OCR_AFTER','RESIN_REGEN_POSSIBLE')]]:
+            with patch.object(service,'single',side_effect=[good,bad]) as run, \
+                 patch.object(service.ctypes.windll.user32,'GetAsyncKeyState',return_value=0), \
+                 self.assertRaises(service.Failure) as error:
+                service.run_steps(data,0,4,[dict(kind='collection')])
+            diagnosis=error.exception.diagnosis
+            self.assertEqual((diagnosis['kind'],diagnosis['step']),('resin_uncertain',2))
+            self.assertFalse(diagnosis['safe_to_retry'])
+            self.assertEqual((run.call_count,diagnosis['max_retries']),(2,0))
+
+    def test_collection_cannot_retry_without_zero_delta(self):
+        route=dict(kind='collection',material='天云草实')
+        for delta in [None,{},dict(original=1,condensed=0,fragile=0,transient=0)]:
+            error=service.Failure('PATH_STUCK')
+            error.evidence=dict(stage='evidence',task=route,dispatched=True,delta=delta)
+            result=service.failure_diagnosis(error,route)
+            self.assertEqual(result['kind'],'resin_uncertain')
+            self.assertFalse(result['safe_to_retry'])
+
     def test_manual_stock(self):
         self.assertEqual(app.inventory('天云草实=4，摩拉=200'),{'天云草实':4,'摩拉':200})
         for text in ['摩拉=-4','摩拉=1，摩拉=2','摩拉:假']:
@@ -112,6 +139,7 @@ class Flow(unittest.TestCase):
         result=dict(id='current',action='single',task=req['task'],stage='done',status='verified-spend',
                     dispatched=True,resin='condensed',delta=dict(original=0,condensed=1,fragile=0,transient=0))
         for code,changes in [('REQUEST_MISMATCH',dict(id='other')),
+                             ('RESIN_UNCERTAIN',dict(code='resin_uncertain')),
                              ('REPORT_INVALID',dict(delta=dict(result['delta'],condensed=True))),
                              ('OCR_AFTER',dict(status='failed',code='OCR_AFTER')),
                              ('RESIN_REGEN_POSSIBLE',dict(status='failed',code='RESIN_REGEN_POSSIBLE')),

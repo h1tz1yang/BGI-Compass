@@ -14,7 +14,7 @@ import healer
 import onboarding
 import service
 from test_ai_planner import MockModel
-from test_compass import REAL_SINGLE, sandbox
+from test_compass import REAL_SINGLE, sandbox, verified
 from test_ui import fixture
 
 TEAM = ['雷电将军','行秋','香菱','班尼特']
@@ -157,10 +157,10 @@ class Integration(unittest.TestCase):
     def test_route_failure_must_be_bound_to_completed_job(self):
         route=dict(kind='collection',material='绝云椒椒')
         request=dict(id='x',task=route,approvedResin='none')
-        report=dict(id='x',task=route,resin='none',stage='dispatch',action='single',
+        report=dict(id='x',task=route,resin='none',stage='evidence',action='single',delta=verified('x','none')['delta'],
                     dispatched=True,code='PATH_STUCK',status='failed')
         job=dict(id=1,kind='javascript',running=False,cancelled=False)
-        for change in ({},{'delta':{}},{'task':{}},{'resin':'original'},{'stage':'evidence'}):
+        for change in ({},{'delta':{}},{'task':{}},{'resin':'original'},{'stage':'dispatch'}):
             with self.assertRaises(service.Failure) as raised:
                 service.validate_result(dict(report,**change),job,1,request)
             self.assertEqual(raised.exception.code,'REPORT_INVALID' if change else 'PATH_STUCK')
@@ -170,11 +170,14 @@ class Integration(unittest.TestCase):
 
     def test_only_stuck_collection_can_repeat(self):
         data=dict(report=dict(plan=dict(resin='original',mode='grow')))
-        ok=dict(id='ok',status='verified-spend')
+        ok=verified('ok')
         route=dict(kind='collection',material='绝云椒椒')
+        stuck=service.Failure('PATH_STUCK')
+        stuck.evidence=dict(task=route,stage='evidence',dispatched=True,delta=verified('route','none')['delta'])
         for code in ('SPEND_MISMATCH','RESIN_REGEN_POSSIBLE','OCR_AFTER','REPORT_INVALID','PATH_STUCK'):
             self.single.reset_mock()
-            self.single.side_effect=[ok,service.Failure(code),service.Failure(code)]
+            failure=stuck if code=='PATH_STUCK' else service.Failure(code)
+            self.single.side_effect=[ok,failure,failure]
             with self.assertRaises(service.Failure) as raised:
                 service.run_steps(data,0,1,[route])
             diagnosis=raised.exception.diagnosis
@@ -188,7 +191,7 @@ class Integration(unittest.TestCase):
         with patch.object(healer,'parse_recent_errors',return_value=[dict(reason='resin_uncertain')]) as logs:
             self.assertEqual(service.failure_diagnosis(exc,route)['kind'],'resin_uncertain')
             logs.assert_called_once()
-        self.single.side_effect=[ok,service.Failure('PATH_STUCK'),ok]
+        self.single.side_effect=[ok,stuck,verified('route','none')]
         self.assertEqual(len(service.run_steps(data,0,1,[route])['requestIds']),2)
 
 

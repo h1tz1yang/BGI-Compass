@@ -280,7 +280,8 @@ class Planner:
                         answer = name + '从' + answer
                 evidence.append(answer)
             request['replies'] = replies
-        now = datetime.now(timezone(timedelta(hours=8)))
+        # The server's material calendar changes at 04:00 Beijing time.
+        now = datetime.now(timezone(timedelta(hours=8))) - timedelta(hours=4)
         ctx = dict(date=now.date().isoformat(), weekday='星期'+'一二三四五六日'[now.weekday()],
                    schedules=schedules, roster=workspace.data['roster'], owned=workspace.data['owned'],
                    goals=workspace.data['goals'],

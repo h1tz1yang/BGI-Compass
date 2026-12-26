@@ -31,7 +31,8 @@ ERRORS = {
     'PLAN_MISMATCH':'计划或配置已变化，请重新预览并确认。',
     'APPROVAL_INVALID':'确认已失效，请重新预览并核对任务和树脂。',
     'PARAM_MISMATCH':'消费参数回读不一致，已阻止执行，请检查 BetterGI 版本。',
-    'RESIN_LOW':'当前树脂不足，请检查所选树脂。',
+    'RESIN_LOW':'所选树脂不足以完成剩余轮次，请减少轮次或等待恢复。',
+    'RESIN_UNCERTAIN':'树脂消耗无法确认，请手动核对树脂和掉落。',
     'OCR_BEFORE':'执行前未能识别四类树脂，已阻止执行，请检查画面和语言。',
     'OCR_AFTER':'执行后树脂识别失败，请手动核对树脂与掉落。',
     'DISPATCH_FAILED':'执行器拒绝或中断，请检查 BetterGI 任务记录。',
@@ -331,7 +332,25 @@ def save_plan(preview):
 
 
 ORIGINAL_COST = {'domain': 40, 'stygian': 20}
+CONDENSED_VALUE = 60
 DOMAIN_ROUNDS = (1, 2, 3, 4)
+
+
+def matches_spend(delta, kind, resin):
+    if kind == 'collection':
+        if resin != 'none':
+            return False
+    elif kind not in ORIGINAL_COST or resin not in ('original','condensed'):
+        return False
+    expected = dict(original=ORIGINAL_COST[kind] if resin=='original' else 0,
+                    condensed=int(resin=='condensed'), fragile=0, transient=0)
+    return isinstance(delta,dict) and all(type(v) is int for v in delta.values()) and delta==expected
+
+
+def uncertain_receipt(report):
+    return (report.get('uncertain') or report.get('resin_uncertain')
+            or str(report.get('code','')).upper()=='RESIN_UNCERTAIN'
+            or report.get('status')=='resin_uncertain')
 
 
 def validate_result(report,job,run_id,request):
@@ -340,13 +359,15 @@ def validate_result(report,job,run_id,request):
         raise Failure('JOB_CHANGED')
     if not isinstance(report,dict) or report.get('id')!=request['id'] or report.get('action')!='single':
         raise Failure('REQUEST_MISMATCH')
+    if uncertain_receipt(report):
+        raise Failure('RESIN_UNCERTAIN')
     if report.get('status')=='failed':
         code=report.get('code')
         if code=='PATH_STUCK' and not (request['task'].get('kind')=='collection'
                 and request.get('approvedResin')=='none' and job.get('cancelled') is False
                 and report.get('task')==request['task'] and report.get('resin')=='none'
-                and report.get('dispatched') is True and report.get('stage')=='dispatch'
-                and 'delta' not in report):
+                and report.get('dispatched') is True and report.get('stage')=='evidence'
+                and matches_spend(report.get('delta'),'collection','none')):
             raise Failure('REPORT_INVALID')
         raise Failure(code if isinstance(code,str) and code in ERRORS else 'JOB_FAILED')
     if not (job.get('cancelled') is False and job.get('problem') is False
@@ -354,16 +375,12 @@ def validate_result(report,job,run_id,request):
         raise Failure('JOB_FAILED')
     kind=request['task'].get('kind')
     collect=kind=='collection'
-    if not collect and kind not in ORIGINAL_COST:
-        raise Failure('REPORT_INVALID')
-    condensed=not collect and request['input'].get('condensed',False)
+    resin='none' if collect else 'condensed' if request['input'].get('condensed',False) else 'original'
     if not (report.get('id')==request['id'] and report.get('action')=='single'
             and report.get('status')=='verified-spend' and report.get('stage')=='done'
             and report.get('dispatched') is True and report.get('task')==request['task']
-            and report.get('resin')==('none' if collect else 'condensed' if condensed else 'original')
-            and isinstance(report.get('delta'),dict) and all(type(v) is int for v in report['delta'].values())
-            and report.get('delta')==dict(original=0 if condensed or collect else ORIGINAL_COST[kind],condensed=1 if condensed else 0,
-                                          fragile=0,transient=0)):
+            and report.get('resin')==resin and request.get('approvedResin',resin)==resin
+            and matches_spend(report.get('delta'),kind,resin)):
         raise Failure('REPORT_INVALID')
     return {k:report[k] for k in ('id','action','task','resin','delta','status','stage','dispatched')}
 
@@ -397,6 +414,14 @@ def failure_diagnosis(exc, route):
         except (ValueError, OSError, RuntimeError):
             pass
     step = dict(report, task=route or report.get('task', {}))
+    # A verified zero-cost route failure is the sole retryable dispatch.
+    if route and exc.code=='PATH_STUCK':
+        if (step.get('stage')=='evidence' and step.get('dispatched') is True
+                and report.get('task')==route and matches_spend(step.get('delta'),'collection','none')):
+            step.pop('delta')
+            step['stage']='dispatch'
+        else:
+            step['uncertain']=True
     state = dict(resin='none') if route else {}
     if report and report.get('dispatched') is not False and not route:
         state['uncertain'] = True
@@ -414,7 +439,8 @@ def failure_diagnosis(exc, route):
 
 def run_steps(data,index,rounds,routes,*,on_step=None):
     plan = data['report']['plan']
-    if (type(rounds) is not int or rounds not in DOMAIN_ROUNDS
+    if (plan['mode'] not in ('grow','stygian') or plan['resin'] not in ('original','condensed')
+            or type(rounds) is not int or rounds not in DOMAIN_ROUNDS
             or (plan['resin']=='condensed' and rounds!=1)
             or (plan['mode']!='grow' and (rounds!=1 or routes))):
         raise Failure('APPROVAL_INVALID')
@@ -436,8 +462,13 @@ def run_steps(data,index,rounds,routes,*,on_step=None):
                 try:
                     if stopped.is_set():
                         raise Failure('STOPPED')
-                    report = single(data,index,route=route,stop=stopped)
-                    if not isinstance(report,dict) or report.get('status')!='verified-spend' or not report.get('id'):
+                    report = single(data,index,route=route,stop=stopped,remaining_rounds=max(1,rounds-i+1))
+                    kind = 'collection' if route else 'domain' if plan['mode']=='grow' else 'stygian'
+                    resin = 'none' if route else plan['resin']
+                    if (not isinstance(report,dict) or report.get('status')!='verified-spend'
+                            or uncertain_receipt(report) or not isinstance(report.get('id'),str)
+                            or not report['id'] or report['id'] in ids or report.get('resin')!=resin
+                            or not matches_spend(report.get('delta'),kind,resin)):
                         raise Failure('REPORT_INVALID')
                     ids.append(report['id'])
                     break
@@ -460,7 +491,7 @@ def run_steps(data,index,rounds,routes,*,on_step=None):
         listener.join()
 
 
-def single(preview,index,*,route=None,stop=None):
+def single(preview,index,*,route=None,stop=None,remaining_rounds=1):
     ident=uuid.uuid4().hex
     report=dict(id=ident,action='single',status='blocked',stage='preflight',dispatched=False)
     folder=None
@@ -476,6 +507,7 @@ def single(preview,index,*,route=None,stop=None):
         if current['cfg']!=preview['cfg'] or plan!=preview['report']['plan'] or type(index) is not int or not 0<=index<len(plan['tasks']):
             raise Failure('PLAN_MISMATCH')
         request=dict(id=ident,input=current['input'],action='single',approved=True,approvedResin=plan['resin'],
+                     remainingRounds=remaining_rounds,
                      expires=int(time.time()*1000)+120000,task=plan['tasks'][index])
         fight = preview.get('fight')
         if fight and route is None:
@@ -597,5 +629,7 @@ def single(preview,index,*,route=None,stop=None):
                 failure.cleanup_failed = True
                 failure.args=((str(failure)+' '+extra).strip(),)
             else:
-                raise Failure(issues[0],extra+' 请核对游戏状态，切勿重复提交。',ident)
+                failure=Failure(issues[0],extra+' 请核对游戏状态，切勿重复提交。',ident)
+                failure.evidence=report
+                raise failure
 

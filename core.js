@@ -131,22 +131,25 @@ var Manager = (function () {
             '推荐补练（按差距从小到大）：'+(train.join('、')||'无'),
             '本期元素不符且非特邀：'+(excluded.join('、')||'无'));
     }
+    const DAILY_RESIN=180, NATURAL_CAP=200;
     // PlannerEngine.makeDomainTask uses hundredths of a purple item. Round once per family.
     function estimate(gaps,exp,domainCost) {
         const costs=PlannerContract.RESIN_PER_RUN, yields=PlannerContract.YIELD_PER_RUN;
         const families=new Map(), items=[], excluded=[];
         for(const x of gaps) {
-            if(!x.gap || x.category==='character-exp') continue;
+            if(x.category==='character-exp') continue;
             const talent=x.category==='talent-book';
             if(talent || x.category==='weapon-material') {
                 const key=x.category+':'+x.group;
-                if(!families.has(key)) families.set(key,{category:x.category,group:x.group,units:0,roles:new Set()});
+                if(!families.has(key)) families.set(key,{category:x.category,group:x.group,units:0,required:0,roles:new Set()});
                 const f=families.get(key);
                 const weight={'绿色':12,'蓝色':36,'紫色':100,'金色':300}[x.name.split('·').pop()];
                 check(x.group && Number.isSafeInteger(weight),'秘境材料品质异常');
+                f.required+=x.need*weight;
                 f.units+=x.gap*weight;
                 for(const a of x.allocations) if(a.gap) for(const i of a.roles) f.roles.add(i);
-            } else if(x.category==='boss') {
+            } else if(!x.gap) continue;
+            else if(x.category==='boss') {
                 // Same high-world-level estimate as Pro makeBossTask.
                 items.push({category:x.category,name:x.name,runs:Math.ceil(x.gap*10/22),cost:costs.boss});
             } else if(x.category==='mora') {
@@ -154,7 +157,8 @@ var Manager = (function () {
             } else excluded.push(x.name);
         }
         if(exp) items.push({category:'character-exp',runs:Math.ceil(exp/resinCalculation.calculateSingleRunExp(8).expectedExp),cost:costs.leylineBase});
-        for(const f of families.values()) {
+        for(const [key,f] of families) {
+            if(!f.units) { families.delete(key); continue; }
             const talent=f.category==='talent-book';
             // Pro gives yields per 20 resin. Round only after scaling to a full claim.
             const baseCost=talent?costs.talentDomain:costs.weaponDomain;
@@ -168,7 +172,7 @@ var Manager = (function () {
         return {families,items,resin,excluded};
     }
     function duration(resin) {
-        return {resin,days:Math.round(resin/180*100)/100};
+        return {resin,days:Math.round(resin*100/DAILY_RESIN)/100};
     }
     // WeaponPromoteExcelConfigData, in phase order. The two enemy chains are
     // elite then common, in lowest-tier units (1/3/9), matching catalog.items.
@@ -352,7 +356,7 @@ var Manager = (function () {
             return {...x,owned:n,gap:Math.max(0,x.need-n)};
         });
         // China server reset is 04:00 UTC+8.
-        const day=new Date(now+4*3600000).getUTCDay();
+        const day=new Date(now+(8-4)*3600000).getUTCDay() || 7;
         const domainCost=input.condensed?60:40;
         const estimateData=estimate(gaps,expGap,domainCost);
         for(const x of estimateData.families.values()) {
@@ -361,19 +365,25 @@ var Manager = (function () {
             const extra=db.domains?.[x.group];
             if(!pos && !extra) { notes.push(x.group+' 缺少秘境资料，需手动核对'); continue; }
             const domain=pos?Constants.domainNameByCountry[pos.country]:extra.name, row=pos?pos.row+1:extra.row;
-            const open=day===0||day===row||day===row+3;
+            const open=day===7||day===row||day===row+3;
             const line=x.group+' · '+domain+' · 周'+['一/四','二/五','三/六'][row-1]+'/日'+(open?'，今日开放':'');
             if(!notes.includes(line)) notes.push(line);
             if(input.mode==='grow'&&open&&domain) {
                 const roles=Array.from(x.roles).sort((a,b)=>a-b);
-                const reasons=[roles[0]===0?'主练':'第 '+(roles[0]+1)+' 顺位','今日开放'];
-                if(roles.length>1) reasons.push('服务 '+roles.length+' 名角色');
-                reasons.push('缺口约 '+x.runs+' 轮');
-                tasks.push({kind:'domain',group:x.group,domain,row,roles,estimatedRuns:x.runs,
+                const weapons=x.category==='weapon-material'?
+                    new Set(roles.map(i=>goals[i].weapon.weaponName)).size:0;
+                const gapRatio=x.units/x.required;
+                const reasons=['今日开放'];
+                if(weapons>1) reasons.push(weapons+' 把武器共用');
+                else if(roles.length>1) reasons.push('服务 '+roles.length+' 名角色');
+                else reasons.push(roles[0]===0?'主练':'第 '+(roles[0]+1)+' 顺位');
+                reasons.push('还缺 '+Math.ceil(gapRatio*100)+'%','缺口约 '+x.runs+' 轮');
+                tasks.push({kind:'domain',group:x.group,domain,row,roles,gapRatio,estimatedRuns:x.runs,
                     estimatedResin:x.runs*x.cost,reasons});
             }
         }
-        tasks.sort((a,b)=>a.roles[0]-b.roles[0] || b.roles.length-a.roles.length ||
+        // Count beneficiaries only after allocating stock to goals in user order.
+        tasks.sort((a,b)=>b.roles.length-a.roles.length || b.gapRatio-a.gapRatio || a.roles[0]-b.roles[0] ||
             b.estimatedResin-a.estimatedResin || (a.group<b.group?-1:a.group>b.group?1:0));
         tasks.forEach((task,i)=>task.priority=i+1);
         if(input.mode==='theater') {
@@ -387,20 +397,25 @@ var Manager = (function () {
                 theaterNotes(input,db,r,notes);
             } else notes.push('当前无有效名单，无法核对资格。请导入新排期或等待开放。');
         }
+        // Time-limited bosses require a separate approval, even during a growth plan.
+        const outbreaks=db.windows.filter(w=>w.WindowKind==='stygian-disorder-outbreak');
+        const win=windowAt(outbreaks,now), season=windowAt(db.hard,now);
+        const end=win && season && (Date.parse(win.End)<Date.parse(season.End)?win.End:season.End);
+        const left=Date.parse(end)-now;
+        const urgent=left>15*60000 && left<=86400000 && input.mode!=='theater';
+        const reminder=urgent?'幽境困难将在 24 小时内结束，建议先留出 20 原粹或 1 浓缩。':'';
+        if(reminder) notes.unshift(reminder);
         if(input.mode==='stygian') {
-            const win=windowAt(db.windows.filter(w=>w.WindowKind==='stygian-disorder-outbreak'),now);
-            notes.push('幽境困难 · '+schedule(db.windows,now), '仅领取一次，使用 20 原粹或 1 浓缩（等值 60 原粹）。');
-            const season=windowAt(db.hard,now);
-            if(win && season && Math.min(Date.parse(win.End),Date.parse(season.End))>now+15*60000)
-                tasks.push({kind:'stygian',boss:1,end:win.End});
-            else notes.push('缺少有效赛季与爆发期交集，或剩余不足 15 分钟，已禁止执行。');
+            notes.push('幽境困难 · '+schedule(outbreaks,now), '仅领取一次，使用 20 原粹或 1 浓缩（等值 60 原粹）。');
+            if(left>15*60000) tasks.push({kind:'stygian',boss:1,end});
+            else notes.push('缺少有效赛季与爆发期交集，或剩余不超过 15 分钟，已禁止执行。');
         }
         const roundCost=input.mode==='stygian'&&!input.condensed?20:domainCost;
         notes.push(...unavailable);
-        const budget={dailyResin:180,worldLevel:8,round:tasks.length?duration(roundCost):null,
+        const budget={dailyResin:DAILY_RESIN,naturalCap:NATURAL_CAP,worldLevel:8,round:tasks.length?duration(roundCost):null,
             total:input.mode==='stygian'?null:duration(estimateData.resin),
             items:estimateData.items,excluded:[...estimateData.excluded,...unavailable],unavailable};
-        return {goals,gaps,tasks,notes,budget,mode:input.mode,resin:input.condensed?'condensed':'original'};
+        return {goals,gaps,tasks,notes,budget,day,reminder,mode:input.mode,resin:input.condensed?'condensed':'original'};
     }
     // Each comparison starts from the same inventory. The combined growth plan spends it once.
     function theaterBudget(roster,inventory,period,target,db,defaults,now) {

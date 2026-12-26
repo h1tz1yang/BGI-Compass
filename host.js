@@ -31,6 +31,9 @@ async function managedRun() {
             write('request.json',{used:req.id});
             check(read('request.json').used===req.id,'无法锁定单次请求');
             const task=req.task, domain=task.kind==='domain', condensed=!collect && plan.resin==='condensed';
+            const remaining=req.remainingRounds===undefined?1:req.remainingRounds;
+            check(Number.isInteger(remaining) && remaining>=1 && remaining<=(domain&&!condensed?4:1),
+                '剩余轮次与授权不符','APPROVAL_INVALID');
             result.task=task;
             result.resin=collect?'none':plan.resin;
             const p=collect?null:domain?new AutoDomainParam(1):new AutoStygianOnslaughtParam();
@@ -55,29 +58,39 @@ async function managedRun() {
                 for (const k of Object.keys(locked)) p[k]=locked[k];
                 p.SetResinPriorityList(condensed?'浓缩树脂':'原粹树脂');
             }
+            const fields=['original','condensed','fragile','transient'];
             const snapshot=async()=>{
                 const v=await ResinInventory.queryAll();
-                for(const k of ['original','condensed','fragile','transient'])
+                for(const k of fields)
                     check(Number.isSafeInteger(v[k])&&v[k]>=0,'树脂识别失败');
                 check(v.original<=2000 && v.condensed<=5,'树脂识别异常');
-                return v;
+                return {...v};
             };
             result.stage='before';
             const began=Date.now();
             const before=await snapshot();
             const originalCost=collect||condensed?0:domain?40:20;
-            check(collect || before[plan.resin]>=(condensed?1:originalCost),'树脂不足','RESIN_LOW');
+            check(collect || before[plan.resin]>=(condensed?1:originalCost*remaining),'树脂不足','RESIN_LOW');
             result.stage='recheck';
             check(valid() && allowed(Manager.plan(req.input,read('effective.json'),db,SAFE_DEFAULTS,Date.now())),'确认或开放时间已过期');
             if(!collect) for(const k of Object.keys(locked)) check(p[k]===locked[k],'原生消费参数回读失败','PARAM_MISMATCH');
             result.stage='dispatch';
             result.dispatched=true;
-            const ret=collect?await pathingScript.runFile('collection.json'):domain?await dispatcher.runAutoDomainTask(p):await dispatcher.runAutoStygianOnslaughtTask(p);
+            let ret, stuck=false;
+            if(collect) {
+                try { ret=await pathingScript.runFile('collection.json'); }
+                catch(e) {
+                    const detail=String(e?.message || e);
+                    if(/树脂|原粹|体力|领奖|RESIN|SPEND|OCR_AFTER/i.test(detail) ||
+                        !/路径点执行超时|疑似卡死|路线卡住|传送失败|传送点未激活/.test(detail)) throw e;
+                    stuck=true;
+                }
+            } else ret=domain?await dispatcher.runAutoDomainTask(p):await dispatcher.runAutoStygianOnslaughtTask(p);
             check(ret!==false,'执行器拒绝');
             result.stage='evidence';
             const after=await snapshot();
             const delta={};
-            for(const k of ['original','condensed','fragile','transient']) delta[k]=before[k]-after[k];
+            for(const k of fields) delta[k]=before[k]-after[k];
             result.delta=delta;
             const recovered=originalCost-delta.original;
             const possible=Math.ceil(Math.max(1,Date.now()-began)/480000);
@@ -85,6 +98,7 @@ async function managedRun() {
                 '其他树脂变化与授权不符','SPEND_MISMATCH');
             check(delta.original===originalCost,'原粹差额未能核实',
                 recovered>0 && recovered<=possible?'RESIN_REGEN_POSSIBLE':'SPEND_MISMATCH');
+            check(!stuck,'采集路线卡住','PATH_STUCK');
             result.status='verified-spend';
         }
         result.stage='done';
@@ -94,9 +108,7 @@ async function managedRun() {
         result.status='failed';
         const detail=String(e?.message || e);
         const uncertain=result.stage==='dispatch' && /树脂|原粹|体力|领奖|RESIN|SPEND|OCR_AFTER/i.test(detail);
-        const stuck=result.task?.kind==='collection' && result.stage==='dispatch' &&
-            /路径点执行超时|疑似卡死|路线卡住|传送失败|传送点未激活/.test(detail);
-        result.code=(uncertain?'SPEND_MISMATCH':stuck?'PATH_STUCK':e?.managerCode) || ({request:'REQUEST_INVALID',readback:'PLAN_MISMATCH',
+        result.code=(uncertain?'SPEND_MISMATCH':e?.managerCode) || ({request:'REQUEST_INVALID',readback:'PLAN_MISMATCH',
             approval:'APPROVAL_INVALID',before:'OCR_BEFORE',recheck:'APPROVAL_INVALID',
             dispatch:'DISPATCH_FAILED',evidence:'OCR_AFTER',done:'REPORT_WRITE'})[result.stage];
         write('report.json',result);

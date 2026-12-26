@@ -16,6 +16,14 @@ import service
 from test_ui import fixture
 
 REAL_SINGLE = service.single
+
+
+def verified(ident, resin='original'):
+    return dict(id=ident,status='verified-spend',resin=resin,
+                delta=dict(original=40 if resin=='original' else 0,condensed=int(resin=='condensed'),
+                           fragile=0,transient=0))
+
+
 ROUTE = dict(info=dict(type='collect'),positions=[dict(type='teleport',x=2,y=3,action='')])
 ROSTER = dict.fromkeys('雷电将军 芙宁娜 行秋 神里绫华 甘雨 八重神子 菲谢尔 那维莱特 刻晴 神里绫人 申鹤 莫娜 久岐忍'.split(),80)
 ROSTER.update(夜兰=90,莱依拉=50,芭芭拉=68,枫原万叶=62,北斗=60,丽莎=31,凯亚=40,香菱=85)
@@ -46,7 +54,8 @@ class Compass(unittest.TestCase):
     def setUp(self):
         self.target,self.source,self.info=sandbox(self.enterContext(ExitStack()))
         self.desk=desktop.Desk()
-        self.single=self.enterContext(patch.object(service,'single',return_value=dict(id='test',status='verified-spend')))
+        self.single=self.enterContext(patch.object(service,'single',side_effect=lambda data,index,**kw:
+            verified(str(self.single.call_count),'none' if kw['route'] else data['report']['plan']['resin'])))
         self.name=fixture()['pair'][0]
 
     def preview(self,condensed=False):
@@ -144,13 +153,13 @@ class Compass(unittest.TestCase):
         self.single.assert_not_called()
 
     def test_error_or_f12_cancels_remaining_steps(self):
-        self.single.side_effect=[dict(id='ok',status='verified-spend'),service.Failure('SPEND_MISMATCH')]
+        self.single.side_effect=[verified('ok'),service.Failure('SPEND_MISMATCH')]
         with self.assertRaisesRegex(service.Failure,'第 2/4 步暂停'):
             self.desk.action('execute',self.review(4))
         self.assertEqual(self.single.call_count,2)
         def stop(*a,**kw):
             kw['stop'].set()
-            return dict(id='ok',status='verified-spend')
+            return verified('ok')
         self.single.side_effect=stop
         with self.assertRaisesRegex(service.Failure,'F12'):
             self.desk.action('execute',self.review(4))
@@ -225,7 +234,7 @@ def browser(interactive=False):
             return {}
         stack.enter_context(patch.object(service,'focus_bettergi',side_effect=focus))
         single=stack.enter_context(patch.object(service,'single',side_effect=[
-            dict(id='mock1',status='verified-spend'),service.Failure('SPEND_MISMATCH')]))
+            verified('mock1'),service.Failure('SPEND_MISMATCH')]))
         server=stack.enter_context(desktop.Server())
         server.desk.workspace.update(goals=[goal],roster=ROSTER,onboardingDone=True)
         thread=threading.Thread(target=server.run)
