@@ -274,6 +274,19 @@ class Web(unittest.TestCase):
         self.assertNotIn('private',str(result))
         self.single.assert_not_called()
 
+    def test_stygian_single_claim_limits(self):
+        now=datetime.now(timezone.utc).replace(microsecond=0)
+        dates=dict(Begin=(now-timedelta(hours=1)).isoformat(),End=(now+timedelta(hours=1)).isoformat())
+        db=desktop.load(service.PRO/'catalog.json')
+        schedules={k:[dict(db[k][-1],**dates)] for k in ('hard','windows')}
+        with patch.object(offline,'overrides',return_value=schedules):
+            for condensed,limit in [(False,20),(True,1)]:
+                ticket=self.preview(text='幽境困难',condensed=condensed)['ticket']
+                body=dict(ticket=ticket,index=0,rounds=1,collect=False)
+                self.assertEqual(self.api('prepare',body)['limit'],limit)
+                self.api('prepare',dict(body,rounds=2),400)
+        self.single.assert_not_called()
+
     def test_one_use_confirmation(self):
         # Pin task availability to avoid a weekday dependency. Dispatch is always mocked.
         with patch.object(service,'engine') as engine:
@@ -284,6 +297,7 @@ class Web(unittest.TestCase):
                             report=dict(plan=plan),cfg={'locked':True})
             engine.side_effect = fake
             first = self.preview()['ticket']
+            self.assertEqual(self.api('prepare',dict(ticket=first,index=0))['limit'],40)
             ticket = self.preview(condensed=True)['ticket']
             self.api('prepare',dict(ticket=first,index=0),400)
             for bad in [True, -1, 1, '0']:
@@ -291,6 +305,7 @@ class Web(unittest.TestCase):
             def prepare():
                 review = self.api('prepare',dict(ticket=ticket,index=0))
                 self.assertEqual(review['resin'],'condensed')
+                self.assertEqual(review['limit'],1)
                 return dict(ticket=ticket,approval=review['approval'],resin='condensed',confirmed=True)
             self.api('execute',dict(ticket=ticket,confirmed=True),400)
             for bad in [dict(confirmed=1),dict(confirmed=False),dict(resin='original'),dict(index=0),dict(approval='fake')]:

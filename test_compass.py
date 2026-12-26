@@ -126,15 +126,16 @@ class Compass(unittest.TestCase):
             self.assertEqual(check.call_count, 4)
 
     def test_all_limits_and_confirmation_binding(self):
-        for n in (1,2,4,6):
+        for n in (1,2,3,4):
             command=self.review(n)
-            self.assertEqual((len(command['steps']),command['limit']),(n,20*n))
+            self.assertEqual((len(command['steps']),command['limit']),(n,40*n))
             self.desk.action('execute',command)
             self.assertEqual(self.single.call_count,n)
             self.single.reset_mock()
             with self.assertRaises(service.Failure): self.desk.action('execute',command)
-        for n in (0,True,3,7,1.0):
+        for n in (0,True,5,6,7,1.0):
             with self.assertRaises(ValueError): self.review(n)
+        self.assertEqual(self.review(condensed=True)['limit'],1)
         with self.assertRaises(ValueError): self.review(2,condensed=True)
         for change in [dict(rounds=4),dict(collect=True),dict(limit=120),dict(steps=[]),dict(confirmed=1)]:
             command=self.review(2)
@@ -144,8 +145,8 @@ class Compass(unittest.TestCase):
 
     def test_error_or_f12_cancels_remaining_steps(self):
         self.single.side_effect=[dict(id='ok',status='verified-spend'),service.Failure('SPEND_MISMATCH')]
-        with self.assertRaisesRegex(service.Failure,'第 2/6 步暂停'):
-            self.desk.action('execute',self.review(6))
+        with self.assertRaisesRegex(service.Failure,'第 2/4 步暂停'):
+            self.desk.action('execute',self.review(4))
         self.assertEqual(self.single.call_count,2)
         def stop(*a,**kw):
             kw['stop'].set()

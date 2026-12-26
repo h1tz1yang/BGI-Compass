@@ -94,7 +94,7 @@ class App:
         bar.grid(row=4,column=0,sticky='ew')
         self.preview_btn=ttk.Button(bar,text='体检并预览',style='Go.TButton',command=self.preview)
         self.preview_btn.pack(side='left')
-        ttk.Checkbutton(bar,text='本次改用 1 个浓缩树脂',variable=self.condensed).pack(side='left',padx=12)
+        ttk.Checkbutton(bar,text='本次改用 1 浓缩（等值 60 原粹）',variable=self.condensed).pack(side='left',padx=12)
         self.cost=tk.StringVar()
         ttk.Label(bar,textvariable=self.cost,foreground='#895217').pack(side='right')
         ttk.Label(frame,text='始终禁用脆弱和须臾树脂、圣遗物强化与回收、稀缺材料消费。每次最多领取一次。',foreground='#536574').grid(row=5,column=0,sticky='w',pady=8)
@@ -202,7 +202,7 @@ class App:
         self.go_btn.configure(state='disabled')
         self.choice.set('')
         self.choice.configure(values=[])
-        self.cost.set('单次上限  ·  '+('浓缩树脂 1 个' if self.condensed.get() else '自然恢复的原粹树脂 20 点'))
+        self.cost.set('1 浓缩（等值 60 原粹）' if self.condensed.get() else '秘境 40 原粹 · 幽境困难 20 原粹')
         self.write(0,'点击“体检并预览”查看本次计划。')
         if not self.busy:
             self.status.set('尚未确认  ·  不会操作游戏')
@@ -224,6 +224,9 @@ class App:
             self.data=data
             if plan['mode']=='theater':
                 self.cost.set('剧诗只推荐和排期，不消费树脂')
+            elif not allowed:
+                kind='stygian' if plan['mode']=='stygian' else 'domain'
+                self.cost.set(f'1 次 · {service.ORIGINAL_COST[kind]} 原粹')
             self.save_btn.configure(state='normal')
             self.choice.configure(values=[task_name(t) for t in plan['tasks']])
             if plan['tasks']:

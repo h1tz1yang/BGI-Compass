@@ -80,6 +80,13 @@ def run():
         windows.return_value = dict(sid='S-1-0-0', installs=[str(p/'BetterGI.exe') for p in (target,source)])
         server.desk.workspace.update(onboardingDone=True)
         data = fixture()
+        # Exercise the single-claim Stygian review without touching real schedules.
+        schedules=Path(tmp)/'schedules'
+        schedules.mkdir(exist_ok=True)
+        db=desktop.load(service.PRO/'catalog.json')
+        for kind in ('hard','windows'):
+            row=dict(db[kind][-1], **{k:data['schedule'][0][k] for k in ('Begin','End')})
+            (schedules/(kind+'.json')).write_text(json.dumps([row]),encoding='utf8')
         calendar.schedule = data['schedule']
         data['scheduleUrl'] = f'http://127.0.0.1:{calendar.server_port}/schedule.json'
         threading.Thread(target=calendar.serve_forever,daemon=True).start()

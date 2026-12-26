@@ -631,7 +631,7 @@ class Desk:
             require(type(index) is int and 0 <= index < len(plan['tasks']))
             task = plan['tasks'][index]
             rounds, collect = body.get('rounds',1),body.get('collect',False)
-            require(type(rounds) is int and rounds in (1,2,4,6) and type(collect) is bool)
+            require(type(rounds) is int and rounds in service.DOMAIN_ROUNDS and type(collect) is bool)
             require(plan['resin']=='original' or rounds==1)
             require(task['kind']=='domain' or (rounds==1 and not collect))
             routes, missing = [], []
@@ -645,7 +645,7 @@ class Desk:
             token = secrets.token_urlsafe()
             steps = [task_label(task)]*rounds + [r['material']+' · '+Path(r['file']).name+' · 0 体力' for r in routes]
             review = dict(rounds=rounds,collect=collect,steps=steps,missing=missing,
-                          limit=rounds*20 if plan['resin']=='original' else 1)
+                          limit=rounds*service.ORIGINAL_COST[task['kind']] if plan['resin']=='original' else 1)
             self.approval = (token,index,time.monotonic()+60,review,routes,legacy)
             return dict(approval=token,task=task_label(task),resin=plan['resin'],**review)
         if name != 'execute' or not self.approval:

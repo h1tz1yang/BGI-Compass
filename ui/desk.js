@@ -770,6 +770,7 @@ function chooseTask() {
     b.classList.toggle('selected',active); pressed(b,active);
   }
 }
+const originalCost = kind => kind==='stygian'?20:40;
 function controls() {
   const ready = env && !env.reason;
   $('live').classList.toggle('ok',!!ready);
@@ -786,6 +787,7 @@ function controls() {
   $('collect').disabled = !gaps.length || refreshStock;
   if ($('collect').disabled) $('collect').checked = false;
   $('collect').parentNode.title = gaps.length?'仅采集 '+gaps.map(x=>x.name).join('、'):'当前没有采集缺口';
+  $('originalLabel').textContent = '1 次 · '+originalCost(current?.plan.mode)+' 原粹';
   pressed($('original'),!condensed && rounds===1); pressed($('condensed'),condensed);
   for (const b of all('#resins [data-rounds]')) {
     b.disabled = !grow;
@@ -992,7 +994,10 @@ function groups() {
   clearTimeout(poolTimer);
   const host = $('groups');
   host.replaceChildren(el('p','muted','正在核对角色与库存…'));
-  poolTimer = setTimeout(()=>{
+  poolTimer = setTimeout(function refreshBudget(){
+    if (version!==poolVersion || $('activity').hidden || ended) return;
+    // A foreground preview may have started since the budget was scheduled.
+    if (busy) { poolTimer = setTimeout(refreshBudget,100); return; }
     pending = pending.then(async()=>{
       if (version!==poolVersion || $('activity').hidden) return;
       if (dirty) await writeDraft();
@@ -1502,17 +1507,18 @@ async function prepare() {
   if (index<0) throw Error('今日任务有变化，请重新选择。');
   const collect = $('collect').checked;
   approval = await api('prepare',{ticket,index,rounds,collect});
-  if (approval.rounds!==rounds || approval.collect!==collect ||
-      approval.resin!==(condensed?'condensed':'original') || approval.limit!==(condensed?1:20*rounds))
-    throw Error('本次上限已变化，请重新核对。');
   const task = current.plan.tasks[index];
+  const cost = originalCost(task.kind);
+  if (approval.rounds!==rounds || approval.collect!==collect ||
+      approval.resin!==(condensed?'condensed':'original') || approval.limit!==(condensed?1:cost*rounds))
+    throw Error('本次上限已变化，请重新核对。');
   if (task.kind==='domain') {
     if (approval.task!==task.domain+' · '+task.group) throw Error('今日任务有变化，请重新选择。');
     $('reviewTask').replaceChildren(domainLabel(task));
   } else $('reviewTask').replaceChildren(bossArt(),approval.task);
-  const label = '本次上限 · '+(approval.resin==='condensed'?'1 个浓缩树脂':approval.limit+' 点原粹树脂');
+  const label = '本次上限 · '+(approval.resin==='condensed'?'1 浓缩（等值 60 原粹）':approval.limit+' 点原粹树脂');
   $('reviewSteps').replaceChildren(...approval.steps.map((step,i)=>el('li','',step+
-    (i<rounds?(condensed?' · 1 浓缩':' · 20 原粹'):''))));
+    (i<rounds?(condensed?' · 1 浓缩（60）':' · '+cost+' 原粹'):''))));
   $('missingRoutes').textContent = approval.missing.length?'缺少路线，已跳过 '+approval.missing.join('、'):'';
   $('reviewCost').replaceChildren(art(resinIcon(approval.resin),label),label);
   $('agree').checked = false; $('approve').disabled = true;

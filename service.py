@@ -323,6 +323,10 @@ def save_plan(preview):
     record(current['report'])
 
 
+ORIGINAL_COST = {'domain': 40, 'stygian': 20}
+DOMAIN_ROUNDS = (1, 2, 3, 4)
+
+
 def validate_result(report,job,run_id,request):
     if (not isinstance(job,dict) or type(run_id) is not int or run_id<1 or type(job.get('id')) is not int
             or job['id']!=run_id or job.get('kind')!='javascript' or job.get('running') is not False):
@@ -335,14 +339,17 @@ def validate_result(report,job,run_id,request):
     if not (job.get('cancelled') is False and job.get('problem') is False
             and job.get('results')==[{'status':'succeeded'}]):
         raise Failure('JOB_FAILED')
-    collect=request['task'].get('kind')=='collection'
+    kind=request['task'].get('kind')
+    collect=kind=='collection'
+    if not collect and kind not in ORIGINAL_COST:
+        raise Failure('REPORT_INVALID')
     condensed=not collect and request['input'].get('condensed',False)
     if not (report.get('id')==request['id'] and report.get('action')=='single'
             and report.get('status')=='verified-spend' and report.get('stage')=='done'
             and report.get('dispatched') is True and report.get('task')==request['task']
             and report.get('resin')==('none' if collect else 'condensed' if condensed else 'original')
             and isinstance(report.get('delta'),dict) and all(type(v) is int for v in report['delta'].values())
-            and report.get('delta')==dict(original=0 if condensed or collect else 20,condensed=1 if condensed else 0,
+            and report.get('delta')==dict(original=0 if condensed or collect else ORIGINAL_COST[kind],condensed=1 if condensed else 0,
                                           fragile=0,transient=0)):
         raise Failure('REPORT_INVALID')
     return {k:report[k] for k in ('id','action','task','resin','delta','status','stage','dispatched')}
@@ -350,7 +357,7 @@ def validate_result(report,job,run_id,request):
 
 def run_steps(data,index,rounds,routes,*,on_step=None):
     plan = data['report']['plan']
-    if (type(rounds) is not int or rounds not in (1,2,4,6)
+    if (type(rounds) is not int or rounds not in DOMAIN_ROUNDS
             or (plan['resin']=='condensed' and rounds!=1)
             or (plan['mode']!='grow' and (rounds!=1 or routes))):
         raise Failure('APPROVAL_INVALID')

@@ -38,8 +38,8 @@ async function managedRun() {
                 CondensedResinUseCount:condensed?1:0,TransientResinUseCount:0,FragileResinUseCount:0};
             if(!collect) {
                 if(domain) {
-                    Object.assign(locked,{DomainRoundNum:1,OriginalResin20UseCount:condensed?0:1,
-                        OriginalResin40UseCount:0,DomainName:task.domain,PartyName:'',
+                    Object.assign(locked,{DomainRoundNum:1,OriginalResin20UseCount:0,
+                        OriginalResin40UseCount:condensed?0:1,DomainName:task.domain,PartyName:'',
                         SundaySelectedValue:String(task.row),RewardRecognitionEnabled:true,
                         TrainingGuideCalculateRunsEnabled:false,TrainingTargetsJson:null});
                     p.CombatStrategyPath=p.SetCombatStrategyPath('根据队伍自动选择');
@@ -61,7 +61,8 @@ async function managedRun() {
             result.stage='before';
             const began=Date.now();
             const before=await snapshot();
-            check(collect || before[plan.resin]>=(condensed?1:20),'树脂不足','RESIN_LOW');
+            const originalCost=collect||condensed?0:domain?40:20;
+            check(collect || before[plan.resin]>=(condensed?1:originalCost),'树脂不足','RESIN_LOW');
             result.stage='recheck';
             check(valid() && allowed(Manager.plan(req.input,read('effective.json'),db,SAFE_DEFAULTS,Date.now())),'确认或开放时间已过期');
             if(!collect) for(const k of Object.keys(locked)) check(p[k]===locked[k],'原生消费参数回读失败','PARAM_MISMATCH');
@@ -74,11 +75,11 @@ async function managedRun() {
             const delta={};
             for(const k of ['original','condensed','fragile','transient']) delta[k]=before[k]-after[k];
             result.delta=delta;
-            const recovered=(condensed||collect?0:20)-delta.original;
+            const recovered=originalCost-delta.original;
             const possible=Math.ceil(Math.max(1,Date.now()-began)/480000);
             check(delta.fragile===0&&delta.transient===0&&delta.condensed===(condensed?1:0),
                 '其他树脂变化与授权不符','SPEND_MISMATCH');
-            check(recovered===0,'原粹差额未能核实',
+            check(delta.original===originalCost,'原粹差额未能核实',
                 recovered>0 && recovered<=possible?'RESIN_REGEN_POSSIBLE':'SPEND_MISMATCH');
             result.status='verified-spend';
         }

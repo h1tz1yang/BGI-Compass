@@ -126,7 +126,7 @@ var Manager = (function () {
             '本期元素不符且非特邀：'+(excluded.join('、')||'无'));
     }
     // PlannerEngine.makeDomainTask uses hundredths of a purple item. Round once per family.
-    function estimate(gaps,exp) {
+    function estimate(gaps,exp,domainCost) {
         const costs=PlannerContract.RESIN_PER_RUN, yields=PlannerContract.YIELD_PER_RUN;
         const families=new Map(), items=[], excluded=[];
         for(const x of gaps) {
@@ -148,8 +148,11 @@ var Manager = (function () {
         if(exp) items.push({category:'character-exp',runs:Math.ceil(exp/resinCalculation.calculateSingleRunExp(8).expectedExp),cost:costs.leylineBase});
         for(const f of families.values()) {
             const talent=f.category==='talent-book';
-            f.runs=Math.ceil(f.units/Math.round(100*(talent?yields.talentBookPurpleEq:yields.weaponMaterialPurpleEq)));
-            f.cost=talent?costs.talentDomain:costs.weaponDomain;
+            // Pro gives yields per 20 resin. Round only after scaling to a full claim.
+            const baseCost=talent?costs.talentDomain:costs.weaponDomain;
+            const baseYield=Math.round(100*(talent?yields.talentBookPurpleEq:yields.weaponMaterialPurpleEq));
+            f.cost=domainCost;
+            f.runs=Math.ceil(f.units*baseCost/(baseYield*f.cost));
             items.push({category:f.category,group:f.group,runs:f.runs,cost:f.cost});
         }
         const resin=items.reduce((sum,x)=>sum+x.runs*x.cost,0);
@@ -290,7 +293,8 @@ var Manager = (function () {
         });
         // China server reset is 04:00 UTC+8.
         const day=new Date(now+4*3600000).getUTCDay();
-        const estimateData=estimate(gaps,expGap);
+        const domainCost=input.condensed?60:40;
+        const estimateData=estimate(gaps,expGap,domainCost);
         for(const x of estimateData.families.values()) {
             const alias={'诤言':'净言','今昔剧画':'今昔剧话','悠古弦音':'幽谷弦音'};
             const pos=(x.category==='talent-book'?Constants.bookToPosition:Constants.weaponMaterialToPosition)[alias[x.group]||x.group];
@@ -324,13 +328,14 @@ var Manager = (function () {
         }
         if(input.mode==='stygian') {
             const win=windowAt(db.windows.filter(w=>w.WindowKind==='stygian-disorder-outbreak'),now);
-            notes.push('幽境困难 · '+schedule(db.windows,now));
+            notes.push('幽境困难 · '+schedule(db.windows,now), '仅领取一次，使用 20 原粹或 1 浓缩（等值 60 原粹）。');
             const season=windowAt(db.hard,now);
             if(win && season && Math.min(Date.parse(win.End),Date.parse(season.End))>now+15*60000)
                 tasks.push({kind:'stygian',boss:1,end:win.End});
             else notes.push('缺少有效赛季与爆发期交集，或剩余不足 15 分钟，已禁止执行。');
         }
-        const budget={dailyResin:180,worldLevel:8,round:tasks.length?duration(input.condensed?40:20):null,
+        const roundCost=input.mode==='stygian'&&!input.condensed?20:domainCost;
+        const budget={dailyResin:180,worldLevel:8,round:tasks.length?duration(roundCost):null,
             total:input.mode==='stygian'?null:duration(estimateData.resin),
             items:estimateData.items,excluded:estimateData.excluded};
         return {goals,gaps,tasks,notes,budget,mode:input.mode,resin:input.condensed?'condensed':'original'};

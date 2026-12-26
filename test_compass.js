@@ -51,10 +51,22 @@ const {url}=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
     assert.equal(await $('.check:has-text("已覆盖")').count(),2);
     await click('[data-page=planner]');
     const observations=calls.filter(x=>x==='/api/observe').length;
+    assert.deepEqual(await $('#resins button').allTextContents(),
+      ['1 次 · 40 原粹','1 浓缩（60）','2 次 · 80','3 次 · 120','4 次 · 160']);
+    for(const rounds of [1,2,3]) {
+      await click(rounds===1?'#original':'[data-rounds="'+rounds+'"]');
+      await click('#run');
+      assert.equal(await $('#reviewSteps li').count(),rounds);
+      assert.equal(await $('#reviewCost').innerText(),'本次上限 · '+rounds*40+' 点原粹树脂');
+      await click('#cancel');
+    }
     await click('[data-rounds="4"]');
     await click('#collect'); await click('#run');
     assert.equal(await $('#reviewSteps li').count(),6);
-    assert.match(await $('#reviewCost').innerText(),/80 点原粹/);
+    assert.match(await $('#reviewCost').innerText(),/160 点原粹/);
+    const steps=await $('#reviewSteps li').allTextContents();
+    assert(steps.slice(0,4).every(t=>t.endsWith(' · 40 原粹')));
+    assert(steps.slice(4).every(t=>t.endsWith(' · 0 体力')));
     assert.ok(await $('#approve').isDisabled());
     await click('#agree');
     await $('#toast .notice').last().waitFor({state:'hidden'});

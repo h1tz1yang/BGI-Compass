@@ -90,9 +90,15 @@ class Flow(unittest.TestCase):
     def test_transport_and_report_both_required(self):
         req=dict(id='unique',task={'kind':'domain'},input={'condensed':False})
         report=dict(id='unique',task=req['task'],status='verified-spend',action='single',stage='done',
-                    dispatched=True,resin='original',delta=dict(original=20,condensed=0,fragile=0,transient=0))
+                    dispatched=True,resin='original',delta=dict(original=40,condensed=0,fragile=0,transient=0))
         job=dict(id=7,kind='javascript',running=False,cancelled=False,problem=False,results=[{'status':'succeeded'}])
         self.assertEqual(service.validate_result(report,job,7,req),report)
+        for kind,cost,wrong in [('domain',40,20),('stygian',20,40)]:
+            request=dict(req,task=dict(kind=kind))
+            receipt=dict(report,task=request['task'],delta=dict(report['delta'],original=cost))
+            self.assertEqual(service.validate_result(receipt,job,7,request),receipt)
+            with self.assertRaises(service.Failure):
+                service.validate_result(dict(receipt,delta=dict(receipt['delta'],original=wrong)),job,7,request)
         for bad in [{},dict(report,id='old'),dict(report,delta={}),dict(report,status='planned')]:
             with self.assertRaises(ValueError):
                 service.validate_result(bad,job,7,req)
@@ -190,7 +196,7 @@ class Flow(unittest.TestCase):
                     self.assertEqual(req['task'],task)
                     build.save(path/'report.json',dict(id=req['id'],action='single',status='verified-spend',
                         stage='done',task=task,resin='original',dispatched=True,
-                        delta=dict(original=20,condensed=0,fragile=0,transient=0)))
+                        delta=dict(original=40,condensed=0,fragile=0,transient=0)))
                     return {'job':{'id':7}}
                 return {'processId':14,'job':dict(id=7,kind='javascript',running=False,cancelled=False,
                         problem=False,results=[{'status':'succeeded'}])}
@@ -211,7 +217,9 @@ class Flow(unittest.TestCase):
             with patch.object(app.messagebox,'askokcancel',return_value=True), patch.object(service,'record') as sink:
                 ui.save()
                 self.assertEqual(sink.call_args.args[0]['status'],'planned')
+            self.assertEqual(ui.cost.get(),'1 次 · 40 原粹')
             ui.condensed.set(True)
+            self.assertIn('等值 60 原粹',ui.cost.get())
             self.assertIsNone(ui.data)
             self.assertTrue(ui.save_btn.instate(['disabled']))
 
@@ -292,6 +300,7 @@ class Offline(unittest.TestCase):
         offline.import_schedule(self.src)
         data=service.engine(text='幽境困难')
         self.assertEqual(len(data['report']['plan']['tasks']),1)
+        self.assertEqual(data['report']['plan']['budget']['round']['resin'],20)
         self.assertFalse(data['report']['dispatched'])
 
     def test_health_client_and_resources(self):

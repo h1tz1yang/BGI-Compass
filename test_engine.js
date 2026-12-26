@@ -85,6 +85,13 @@ test('stygian needs two live schedules and enough time in both',async()=>{
         [[{...win,End:date(5)}],[win],0],[[win],[{...win,End:date(-1)}],0]]) {
         const result=await preview({text:'幽境困难',schedules:{hard,windows}});
         assert.equal(result.report.plan.tasks.length,expected);
+        assert.deepEqual(result.report.plan.budget.round,expected?{resin:20,days:0.11}:null);
+        if(expected) {
+            const c=await preview({text:'幽境困难',condensed:true,schedules:{hard,windows}});
+            assert.deepEqual(c.report.plan.budget.round,{resin:60,days:0.33});
+            assert.equal(c.cfg.plannerStygianOriginalResinUseCount,'0');
+            assert.equal(c.cfg.plannerStygianCondensedResinUseCount,'1');
+        }
         assert.equal(result.report.dispatched,false);
     }
 });
@@ -147,9 +154,9 @@ test('stable role order, family ranking, reallocation and manual alternatives',a
 test('budget uses Pro grouped yields and only outstanding quantities',async()=>{
     const a=await preview({text:sample});
     const p=sunday(a.input,a.cfg);
-    assert.deepEqual(p.budget.round,{resin:20,days:0.11});
-    assert.equal(p.budget.items.find(x=>x.category==='talent-book').runs,52);
-    assert.equal(p.budget.items.find(x=>x.category==='weapon-material').runs,36);
+    assert.deepEqual(p.budget.round,{resin:40,days:0.22});
+    assert.equal(p.budget.items.find(x=>x.category==='talent-book').runs,26);
+    assert.equal(p.budget.items.find(x=>x.category==='weapon-material').runs,18);
     assert.equal(p.budget.items.find(x=>x.category==='boss').runs,15);
     assert.equal(p.budget.items.find(x=>x.category==='mora').runs,Math.ceil(3679260/60000));
     assert.equal(p.budget.items.find(x=>x.category==='character-exp').runs,Math.ceil((251*20000+3*5000)/122500));
@@ -159,8 +166,19 @@ test('budget uses Pro grouped yields and only outstanding quantities',async()=>{
     assert.deepEqual(b.report.plan.budget.total,{resin:0,days:0});
     assert.equal(b.report.plan.budget.round,null);
     const c=await preview({text:sample,condensed:true});
-    assert.deepEqual(sunday(c.input,c.cfg).budget.round,{resin:40,days:0.22});
-    assert.deepEqual(c.report.plan.budget.total,p.budget.total);
+    const q=sunday(c.input,c.cfg);
+    assert.deepEqual(q.budget.round,{resin:60,days:0.33});
+    for(const [plan,cost,books,weapon] of [[p,40,26,18],[q,60,18,12]]) {
+        for(const [group,runs] of [['天光',books],['今昔剧画',weapon]]) {
+            const task=plan.tasks.find(t=>t.group===group);
+            assert.equal(task.estimatedRuns,runs);
+            assert.equal(task.estimatedResin,runs*cost);
+            assert.ok(task.reasons.includes('缺口约 '+runs+' 轮'));
+            assert.equal(plan.budget.items.find(i=>i.group===group).cost,cost);
+        }
+    }
+    // The last condensed claim rounds the talent family up to 1080 instead of 1040.
+    assert.equal(q.budget.total.resin,p.budget.total.resin+40);
 });
 test('experience stock offsets all qualities once, with Pro XP and ley line yields',async()=>{
     const text='香菱从89级到90级';
@@ -185,7 +203,7 @@ test('experience stock offsets all qualities once, with Pro XP and ley line yiel
     const saved=await preview({text:'雷神从70级到90级',inventory:{流浪者的经验:5035}});
     assert.ok(books(saved.report.plan).every(x=>!x.gap));
 });
-async function fixture({condensed=false,hard=false,behavior='',before=100,group='天光'}={}) {
+async function fixture({condensed=false,hard=false,behavior='',before=100,stock=2,charge=hard?20:40,group='天光'}={}) {
     const db=clone(catalog);
     const window={Begin:'2026-12-26T00:00:00+08:00',End:'2026-12-28T00:00:00+08:00',WindowKind:'stygian-disorder-outbreak'};
     db.windows=[window]; db.hard=[window];
@@ -212,7 +230,7 @@ async function fixture({condensed=false,hard=false,behavior='',before=100,group=
         snapshot:async()=>{
             const spent=scans++>0&&behavior!=='noop';
             if(behavior==='badBefore' || (spent&&behavior==='badAfter')) throw Error('private OCR error');
-            return {original:before-(spent&&!condensed?20:0)+(spent&&behavior==='regen'?1:0),condensed:2-(spent&&condensed?1:0),
+            return {original:before-(spent&&!condensed?charge:0)+(spent&&behavior==='regen'?1:0),condensed:stock-(spent&&condensed?1:0),
                     fragile:spent&&behavior==='unexpected'?0:1,transient:0};
         }};
     const run=()=>vm.runInNewContext(code.replace('async function managedRun()',
@@ -221,14 +239,16 @@ async function fixture({condensed=false,hard=false,behavior='',before=100,group=
 }
 for(const hard of [false,true]) for(const condensed of [false,true])
     test('one verified claim '+JSON.stringify({hard,condensed}),async()=>{
-        const f=await fixture({condensed,hard});
+        const f=await fixture({condensed,hard,before:condensed?0:hard?20:40,stock:1});
         const r=await f.run();
         assert.equal(r.status,'verified-spend');
         assert.equal(f.calls.length,1);
         const p=f.calls[0];
         assert.equal(p.SpecifyResinUse,true);
         assert.equal(p.OriginalResinUseCount,hard&&!condensed?1:0);
-        if(!hard) assert.equal(p.OriginalResin20UseCount,condensed?0:1);
+        assert.equal(p.OriginalResin20UseCount,hard?undefined:0);
+        assert.equal(p.OriginalResin40UseCount,hard?undefined:condensed?0:1);
+        assert.deepEqual(clone(r.delta),{original:condensed?0:hard?20:40,condensed:condensed?1:0,fragile:0,transient:0});
         assert.equal(p.CondensedResinUseCount,condensed?1:0);
         assert.equal(p.AutoArtifactSalvage,false);
         assert.equal(p.FragileResinUseCount+p.TransientResinUseCount,0);
@@ -243,7 +263,8 @@ test('manual selection may run the second open domain without expanding consent'
     assert.equal(report.task.group,'今昔剧画');
     assert.equal(f.calls.length,1);
     assert.equal(f.calls[0].DomainName,'砂流之庭');
-    assert.equal(f.calls[0].OriginalResin20UseCount,1);
+    assert.equal(f.calls[0].OriginalResin20UseCount,0);
+    assert.equal(f.calls[0].OriginalResin40UseCount,1);
     assert.equal(f.calls[0].CondensedResinUseCount,0);
     await assert.rejects(f.run());
     assert.equal(f.calls.length,1);
@@ -268,9 +289,20 @@ test('typed failure evidence stays private and regeneration never counts as succ
     }
 });
 test('insufficient resin never dispatches',async()=>{
-    const f=await fixture({before:19});
-    await assert.rejects(f.run());
-    assert.equal(f.calls.length,0);
+    for(const opts of [{before:39},{hard:true,before:19},{condensed:true,stock:0}]) {
+        const f=await fixture(opts);
+        await assert.rejects(f.run());
+        assert.equal(f.files['report.json'].code,'RESIN_LOW');
+        assert.equal(f.calls.length,0);
+    }
+});
+test('rejects the other activity’s original resin charge',async()=>{
+    for(const opts of [{charge:20},{hard:true,charge:40}]) {
+        const f=await fixture(opts);
+        await assert.rejects(f.run());
+        assert.equal(f.files['report.json'].code,'SPEND_MISMATCH');
+        assert.equal(f.calls.length,1);
+    }
 });
 test('stale or changed approvals and effective settings fail before OCR',async()=>{
     for(const change of [r=>r.approved=false,r=>r.expires=now,r=>r.task.kind='artifact',

@@ -276,8 +276,11 @@ async function test() {
     await click(button('养成'));
     await click($('#condensed'));
     assert.equal(await $('#condensed').getAttribute('aria-pressed'),'true');
+    assert.match(await $('#budget').getAttribute('title'),/本轮折合 60 原粹/);
     const selectedImage = await $('.domain.selected .domainArt img').getAttribute('src');
     await click($('#run'));
+    assert.match(await $('#reviewCost').innerText(),/1 浓缩（等值 60 原粹）/);
+    assert.match(await $('#reviewSteps').innerText(),/1 浓缩（60）/);
     assert.equal(await $('#reviewTask .domainArt img').getAttribute('src'),selectedImage);
     assert(await focus($('#cancel')));
     await page.keyboard.press('Shift+Tab'); assert(await focus($('#agree')));
@@ -331,9 +334,16 @@ async function test() {
     await click($('#heroes .remove').last());
     await button('撤回').waitFor(); await button('撤回').waitFor({state:'hidden'});
     assert.deepEqual(await names(),[first,second]);
-    await $('#goal').fill('幽境困难一轮');
-    await click($('#preview'));
+    await click(button('活动'));
+    await click(button('排入单次任务'));
+    assert.equal(await $('#original').textContent(),'1 次 · 20 原粹');
+    assert.equal(await $('[data-rounds]:disabled').count(),3);
+    await click($('#run'));
+    assert.match(await $('#reviewCost').innerText(),/20 点原粹/);
+    assert.match(await $('#reviewSteps').innerText(),/20 原粹/);
+    await click($('#cancel'));
     await click(button('返回养成计划'));
+    assert.equal(await $('#original').textContent(),'1 次 · 40 原粹');
     assert.deepEqual(await names(),[first,second]);
     assert.equal(await $('#original').getAttribute('aria-pressed'),'true');
     const teams = [
@@ -357,7 +367,7 @@ async function test() {
     assert.deepEqual(errors,[]);
     console.log('OK  草稿恢复、树脂重置、错误原因与建议、无意外控制台错误');
   } catch (error) {
-    console.error({errors,calls,feedback:await $('#toast,#pickerError').allTextContents()});
+    console.error({errors,calls,feedback:await $('#toast,#pickerError').allTextContents().catch(()=>[])});
     throw error;
   } finally { await browser.close(); }
 }
