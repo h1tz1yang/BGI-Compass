@@ -167,8 +167,8 @@ def application(dest, work):
     copy_public(ROOT / "ui/icons", dest / "ui/icons", icons,
                 "64a027357063883caed50c870e5519ce965e2b7cf15f4c0e524aafee3a781596")
     guide = (ROOT / "使用说明.md").read_text("utf-8-sig")
-    intro = "绿色版适用于 Windows x64，已内置 Python 和 Node.js，无需安装。请保留完整目录并解压到可写位置。" \
-            "运行 `BGI Compass.exe --smoke` 可做离线自检，需查看输出时使用 `启动 BGI Compass.cmd --smoke`。绿色版仅提供浏览器窗口。"
+    intro = "Windows x64 独立版已内置 Python 和 Node.js，无需另行安装。请保留完整目录并解压到可写位置。" \
+            "运行 `BGI Compass.exe --smoke` 可做离线自检，需查看输出时使用 `启动 BGI Compass.cmd --smoke`。独立版仅提供浏览器窗口。"
     guide = re.sub(r"(?m)^本机需要 Python .*", intro, guide)
     (dest / "使用说明.md").write_text(guide, encoding="utf8")
     (dest / ENTRY).write_text(LAUNCHER, encoding="ascii", newline="\r\n")
