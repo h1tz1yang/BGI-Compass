@@ -37,7 +37,8 @@ NODE = "22.24.0"
 PY_SHA = "9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38"
 NODE_SHA = "4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366"
 ACCOUNT_FILES = {"installer.py", "good_import.py", "good_keys.json", "mhy_sync.py"}
-APP = ACCOUNT_FILES | {
+QR_FILES = {"passport_qr.py", "qr_svg.py"}
+APP = ACCOUNT_FILES | QR_FILES | {
     "game_data.py", "update_data.py",
     "desktop.py", "service.py", "offline.py", "ai_planner.py", "good.py",
     "onboarding.py", "fetch_icons.py", "build.py", "core.js", "engine.js",
@@ -262,6 +263,8 @@ def main():
             previous_files = allowed - {EXE, ICO} if legacy else allowed
             if not any((DEST / name).exists() for name in ACCOUNT_FILES):
                 previous_files = previous_files - ACCOUNT_FILES
+            if not any((DEST / name).exists() for name in QR_FILES):
+                previous_files = previous_files - QR_FILES
             audit(DEST, previous_files)
             DEST.rename(previous)
         try:

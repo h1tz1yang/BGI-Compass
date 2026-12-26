@@ -94,13 +94,10 @@
       <input type="file" id="accountFile" accept=".json" hidden>
       <button id="latestAccount" class="soft" title="只读查找下载、桌面和文档中的 GOOD 文件">导入最新 GOOD</button>
       <button id="accountGood" class="soft">导入 GOOD 文件</button>
-      <button id="accountMhy" class="primary" aria-expanded="false" aria-controls="login">米游社同步</button>
+      <button id="accountMhy" class="primary" aria-expanded="false" aria-controls="login" aria-haspopup="dialog">扫码登录</button>
       <button id="clearMhy" class="link" hidden>清除凭据</button>
     </div>
-    <div class="syncLine" id="login" hidden>
-      <input id="cookie" type="password" aria-label="米游社 Cookie" placeholder="粘贴米游社 Cookie" maxlength="8192" autocomplete="off" spellcheck="false">
-      <small>仅在本机加密保存</small><button class="primary" id="syncMhy">只读同步</button>
-    </div>
+
   </article></div>
   <div id="aiHome"><article class="card" id="aiSettings">
     <div class="aiRow">
@@ -135,6 +132,28 @@
   <button class="soft" id="reopenWizard">重新打开引导</button>
 </section>
 </div></main>
+<dialog id="login" aria-labelledby="qrTitle">
+  <button class="round close" id="qrClose" aria-label="关闭扫码登录" autofocus>×</button>
+  <h2 id="qrTitle">扫码登录</h2>
+  <p id="qrGuide">打开米游社 App 扫一扫</p>
+  <div id="qrFrame">
+    <img id="qrImage" class="loaded" alt="米游社登录二维码" hidden>
+    <button class="soft" id="qrRetry" hidden>刷新二维码</button>
+    <span id="qrMark" aria-hidden="true"></span>
+  </div>
+  <div id="qrStatus" role="status"></div>
+  <small id="qrTime"></small>
+  <button id="savedMhy" class="link" hidden>使用已保存的账号同步</button>
+  <small id="qrPrivacy">仅读取角色、等级、天赋和武器<br>登录凭据由 Windows 在本机加密保存</small>
+  <details id="qrAdvanced">
+    <summary>高级：手动粘贴 Cookie</summary>
+    <div class="syncLine">
+      <input id="cookie" type="password" aria-label="米游社 Cookie" placeholder="粘贴米游社 Cookie" maxlength="8192" autocomplete="off" spellcheck="false">
+      <button class="primary" id="syncMhy">只读同步</button>
+    </div>
+    <small id="manualError" role="alert"></small>
+  </details>
+</dialog>
 <dialog id="switchDialog">
   <h2>切换到 BetterGI-MCP</h2>
   <p id="switchMessage"></p>

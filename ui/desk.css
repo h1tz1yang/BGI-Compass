@@ -417,12 +417,35 @@ main:has(#wizard:not([hidden]))>.wrap{display:grid;place-items:center;min-height
 #wizard #accountMhy,#wizard #accountGood{width:min(100%,356px);min-height:42px;border-radius:12px;font-size:15px}
 #wizard #accountMhy{order:1}
 #wizard #accountGood{order:2}
-#wizard #login{justify-content:center}
-#wizard #login input{min-width:min(100%,218px)}
 .syncLine,.installActions,.runtimeTip{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .syncLine>div:first-child,.syncLine input,.installActions button{flex:1}
 .syncLine small{margin-top:4px}
-#login{margin-top:16px;border-top:1px solid var(--line);padding-top:16px}
+#login{width:min(92vw,396px);padding:28px 26px 18px;text-align:center;max-height:94dvh;overflow:auto;
+ border:1px solid var(--line);box-shadow:0 24px 90px #0005}
+#login .close{position:absolute;top:16px;right:16px}
+#login h2{font-size:22px;letter-spacing:-.5px}
+#qrGuide{margin:6px 0 20px;color:var(--muted);font-size:15px}
+#qrFrame{display:grid;place-items:center;width:min(228px,100%,42vh);aspect-ratio:1;margin:auto;
+ background:var(--canvas);border-radius:18px;overflow:hidden}
+#qrImage{width:100%;height:100%;background:#fff}
+#qrMark{font-size:52px;color:var(--green)}
+#qrMark:empty{width:28px;height:28px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--link)}
+@media(prefers-reduced-motion:no-preference){#qrMark:empty{animation:qrSpin .85s linear infinite}}
+@keyframes qrSpin{to{transform:rotate(360deg)}}
+#qrStatus{font-size:16px;font-weight:600;margin-top:16px}
+#login[data-phase=waiting] #qrStatus:before,#login[data-phase=scanned] #qrStatus:before{
+ content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--link);margin:0 8px 3px 0}
+#login[data-phase=scanned] #qrStatus:before{background:var(--green)}
+#login[data-phase=confirmed] #qrStatus{color:var(--green)}
+#qrTime{margin-top:3px}
+#qrPrivacy{line-height:1.65;margin:18px 0 14px}
+#qrAdvanced{border-top:1px solid var(--line);padding-top:13px}
+#qrAdvanced summary{font-size:12px;color:var(--muted);padding:4px}
+#qrAdvanced .syncLine{margin-top:12px;gap:8px}
+#qrAdvanced input{width:100%;font-size:13px}
+#manualError{color:var(--red);margin-top:6px}
+#savedMhy{margin-top:8px}
+#login[data-manual] :is(#qrFrame,#qrTime,#qrStatus,#qrGuide,#savedMhy){display:none}
 #login input,#destination{background:var(--canvas);padding:0 12px;min-height:38px;border-radius:10px;min-width:150px}
 #clearMhy{color:var(--red)}
 #poolSync{margin-left:auto;margin-right:12px}

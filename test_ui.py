@@ -12,6 +12,8 @@ from unittest.mock import patch
 import ai_planner
 import desktop
 import mhy_sync
+import passport_qr
+from test_accounts import Local
 import onboarding
 import offline
 import service
@@ -138,12 +140,16 @@ def wizard(preview=False):
             patch.object(service,'windows',return_value=dict(sid='S-1-0-0',installs=[])), \
             patch.object(service,'single',side_effect=AssertionError('no dispatch')), \
             patch.object(service,'pipe_available',side_effect=probe) as pipe, \
+            ThreadingHTTPServer(('127.0.0.1',0),Local) as qr, \
+            patch.object(passport_qr,'PASSPORT',f'http://127.0.0.1:{qr.server_port}/'), \
             patch.object(mhy_sync,'collect',return_value=(synced,'100***789')) as collect, \
             patch.object(onboarding,'launch',side_effect=[dict(conflict=True,message='请先退出当前的 BetterGI。'),
                                                          dict(message='已请求启动')]) as launch, \
             patch.object(ai_planner.Planner,'online_models',return_value=dict(models=['test-model'])), \
             patch.object(ai_planner.Planner,'test',return_value=dict(message='连接成功')), \
             desktop.Server() as server:
+        qr.calls, qr.steps = [], []
+        threading.Thread(target=qr.serve_forever,args=(.03,),daemon=True).start()
         fixture_health['setup'].update(target=str(Path(tmp)/'BetterGI-MCP'), source=str(Path(tmp)/'BetterGI'))
         thread = threading.Thread(target=server.run)
         thread.start()
@@ -162,6 +168,7 @@ def wizard(preview=False):
                 launch.assert_not_called()
                 collect.assert_not_called()
         finally:
+            qr.shutdown()
             server.stop=True
             thread.join(5)
 

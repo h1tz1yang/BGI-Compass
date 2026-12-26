@@ -56,7 +56,7 @@ def read_list(url, cookie, device, payload=None):
     if result.get('retcode') == 1034:
         raise SyncError('请先在米游社完成验证，再重新同步。')
     if result.get('retcode') != 0:
-        raise SyncError('米游社未授权，请重新填写 Cookie。')
+        raise SyncError('米游社未授权，请重新扫码登录。')
     rows = result['data']['list']
     if type(rows) is not list:
         raise SyncError('米游社返回的角色列表不完整。')
@@ -68,25 +68,33 @@ def avatar_id(row):
     return int(base.get('id') or base.get('avatar_id'))
 
 
-def collect(cookie, ws):
+def collect(cookie, ws, *, active=lambda: True, on_bound=None):
+    def query_list(*args):
+        if not active():
+            raise SyncError('已取消同步。')
+        return read_list(*args)
+
     device = str(uuid.uuid4()).upper()
-    roles = [r for r in read_list(BIND, cookie, device) if r.get('region') in ('cn_gf01','cn_qd01')]
+    roles = [r for r in query_list(BIND, cookie, device) if r.get('region') in ('cn_gf01','cn_qd01')]
     if not roles:
         raise SyncError('没有找到已绑定的原神国服角色。')
     role = next((r for r in roles if r.get('is_chosen') is True), roles[0])
     uid = str(role['game_uid'])
     if not re.fullmatch('[0-9]{9,10}', uid):
         raise SyncError('未能确认游戏账号。')
+    masked = uid[:3]+'***'+uid[-3:]
+    if on_bound:
+        on_bound(masked)
     query = dict(role_id=uid, server=role['region'], sort_type=1)
     by_id = {v['id']:name for name,v in ws.chars.items()}
-    ids = list(dict.fromkeys(avatar_id(r) for r in read_list(RECORD+'list', cookie, device, query)))
+    ids = list(dict.fromkeys(avatar_id(r) for r in query_list(RECORD+'list', cookie, device, query)))
     ids = [i for i in ids if i in by_id]
     if not ids:
         raise SyncError('未找到可同步角色，请检查米游社角色展示设置。')
     chars = {}
     for i in range(0, len(ids), 8):
         chunk = ids[i:i+8]
-        rows = read_list(RECORD+'detail', cookie, device, dict(query, character_ids=chunk))
+        rows = query_list(RECORD+'detail', cookie, device, dict(query, character_ids=chunk))
         if len(rows) != len(chunk) or {avatar_id(r) for r in rows} != set(chunk):
             raise SyncError('角色详情不完整，本地角色未更改。')
         for row in rows:
@@ -100,7 +108,7 @@ def collect(cookie, ws):
                 entry['weapon'] = dict(name=key, level=weapon['level'])
             chars[name] = entry
     ws.validate(dict(ws.data, accountChars=chars))
-    return chars, uid[:3]+'***'+uid[-3:]
+    return chars, masked
 
 
 class Account:
@@ -128,6 +136,23 @@ class Account:
         # Background requests never rewrite credentials, even if cleared in flight.
         return collect(self._read()['cookie'], ws)[0]
 
+    def save(self, cookie, masked):
+        blob = ai_planner._dpapi(json.dumps(dict(cookie=cookie, uid=masked)).encode())
+        ai_planner._write(self.path, json.dumps({'dpapi':base64.b64encode(blob).decode()}).encode())
+
+    def stage(self, cookie, masked):
+        # Retain only the previous ciphertext until the role update commits.
+        path = ai_planner._safe(self.path)
+        previous = path.read_bytes() if path.exists() else None
+        self.save(cookie, masked)
+
+        def rollback():
+            if previous is None:
+                ai_planner._safe(path).unlink(missing_ok=True)
+            else:
+                ai_planner._write(path, previous)
+        return rollback
+
     def sync(self, cookie, ws):
         try:
             if cookie == '':
@@ -136,8 +161,7 @@ class Account:
                     or '=' not in cookie):
                 raise SyncError('请填写有效的米游社 Cookie。')
             chars, masked = collect(cookie, ws)
-            blob = ai_planner._dpapi(json.dumps(dict(cookie=cookie, uid=masked)).encode())
-            ai_planner._write(self.path, json.dumps({'dpapi':base64.b64encode(blob).decode()}).encode())
+            self.save(cookie, masked)
             return chars
         except SyncError:
             raise

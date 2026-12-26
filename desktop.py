@@ -19,6 +19,7 @@ import good
 import good_import
 import installer
 import mhy_sync
+import passport_qr
 import onboarding
 import offline
 import fetch_icons
@@ -215,6 +216,7 @@ class Desk:
         self.workspace = offline.Workspace(state_dir if state_dir is not None else offline.local_dir('state'))
         self.ai = ai_planner.Planner(self.workspace.path.parent)
         self.workspace_revision = 0
+        self.qr = passport_qr.Login()
         self.account = mhy_sync.Account(self.workspace.path.parent)
         self.next_refresh = 0
         self.refresh_lock = threading.Lock()
@@ -470,11 +472,25 @@ class Desk:
                     and pending[1] == self.account_epoch and time.monotonic() < pending[2])
             self.refresh_result = None
             return self.apply_sync(pending[3], {}, silent=True)
+        if name == 'mhy_qr_start' and not body:
+            return self.qr.start()
+        if name in ('mhy_qr_poll', 'mhy_qr_cancel'):
+            if name == 'mhy_qr_cancel' and not body:
+                return self.qr.cancel()
+            require(type(body.get('qrId')) is str and 0 < len(body['qrId']) <= 128)
+            if name == 'mhy_qr_poll' and body == dict(qrId=body['qrId'], phaseOnly=True):
+                return dict(status=self.qr.phase(body['qrId']))
+            require(body.keys() == {'qrId'})
+            if name == 'mhy_qr_cancel':
+                return self.qr.cancel(body['qrId'])
+            return self.qr.poll(body['qrId'], self)
         if name == 'mhy_sync':
             require(body.keys() == {'cookie'} and type(body['cookie']) is str)
+            self.qr.cancel()
             self.next_refresh = time.monotonic() + 600
             return self.apply_sync(self.account.sync(body['cookie'], self.workspace), {})
         if name == 'mhy_clear' and not body:
+            self.qr.cancel()
             self.account_epoch += 1
             return self.account.clear()
         if name == 'sync_undo' and body.keys() == {'token'}:
@@ -684,6 +700,7 @@ class Server(ThreadingHTTPServer):
         self.desk = Desk(smoke, Path(self.sandbox.name).resolve()/'state' if smoke else None)
 
     def server_close(self):
+        self.desk.qr.cancel()
         self.desk.installer.cancel()
         if self.desk.installer.thread:
             self.desk.installer.thread.join()
@@ -774,6 +791,10 @@ class Handler(BaseHTTPRequestHandler):
             require(len(raw) == length)
             body = json.loads(raw.decode('utf-8'), object_pairs_hook=offline.unique_keys)
             require(isinstance(body, dict))
+            if name == 'leave' and not body:
+                srv.desk.qr.cancel()
+            if name == 'mhy_qr_cancel' or (name == 'mhy_qr_poll' and body.get('phaseOnly') is True):
+                return self.send_data(200, srv.desk.action(name, body))
             if name in ('start', 'ping', 'leave') and not body:
                 return self.send_data(200, dict(session=srv.session) if name == 'start' else {})
             if name == 'progress' and not srv.desk.smoke:
@@ -865,7 +886,7 @@ def smoke(server):
         info = request(server, 'info', key)[1]
         require(len(info['schedules']) == 3 and not info['mhy']['hasCookie']
                 and info['install']['stage'] == 'idle' and info['workspace']['accountChars'] == {})
-        for endpoint in ('install_start', 'mhy_sync', 'mhy_clear', 'sync_undo'):
+        for endpoint in ('install_start', 'mhy_sync', 'mhy_clear', 'mhy_qr_start', 'mhy_qr_poll', 'mhy_qr_cancel', 'sync_undo'):
             require(request(server, endpoint, key)[0] == 400)
         require(request(server, 'template', key)[1]['projects'][0]['status'] == 'Disabled')
         status, result = request(server, 'preview', key, dict(text=EXAMPLE, owned={}, roster={}, condensed=False, inspect=False))

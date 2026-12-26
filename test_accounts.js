@@ -7,6 +7,17 @@ async function run() {
   const browser = await chromium.launch({headless:true});
   const page = await browser.newPage({viewport:{width:1280,height:900},colorScheme:'dark',reducedMotion:'reduce'});
   const errors = [];
+  let qrPolls = 0;
+  page.on('request',request=>{
+    if (request.url().endsWith('/api/mhy_qr_poll')) qrPolls++;
+    if (!request.url().startsWith(new URL(url).origin+'/') && !request.url().startsWith('data:')) errors.push('非本地请求');
+  });
+  page.on('response',async response=>{
+    if (response.url().includes('/api/mhy_qr_')) {
+      const raw = await response.text().catch(()=>'');
+      if (/isolated-demo-|ltoken_v2|ltmid_v2|stoken|game_token|cookie_token|DROP_SECRET/.test(raw)) errors.push('响应包含凭据');
+    }
+  });
   page.on('pageerror',e=>errors.push(e.message));
   page.setDefaultTimeout(7000);
   const $ = selector=>page.locator(selector);
@@ -56,6 +67,34 @@ async function run() {
     assert.equal(await $('#launchMcp').innerText(),'启动 BetterGI-MCP');
     await models();
     await click('#accountMhy');
+    await $('#qrImage').waitFor();
+    assert(await $('#cookie').isHidden());
+    assert.match(await $('#qrImage').getAttribute('src'),/^data:image\/svg\+xml;base64,/);
+    await $('#qrRetry').waitFor();
+    assert.match(await $('#qrStatus').innerText(),/已过期/);
+    await click('#qrRetry');
+    await $('#qrImage').waitFor();
+    assert.equal(await $('#qrStatus').innerText(),'等待扫码');
+    await shot('mhy_qr_dark');
+    await $('#qrStatus:has-text("已扫码")').waitFor();
+    await $('#qrStatus:has-text("正在同步角色")').waitFor();
+    await $('#qrStatus:has-text("已同步 1 名角色")').waitFor();
+    await $('#login').waitFor({state:'hidden'});
+    assert.match(await $('#accountHint').innerText(),/100\*\*\*789/);
+    await click('#clearMhy');
+    await click('#accountMhy');
+    await $('#qrImage').waitFor();
+    const cancelled = page.waitForResponse(r=>r.url().endsWith('/api/mhy_qr_cancel'));
+    await page.keyboard.press('Escape');
+    await $('#login').waitFor({state:'hidden'});
+    await cancelled;
+    const count = qrPolls;
+    await page.waitForTimeout(1700);
+    assert.equal(qrPolls,count);
+    assert.equal(await $('#qrImage').getAttribute('src'),null);
+    await click('#accountMhy');
+    await $('#qrImage').waitFor();
+    await click('#qrAdvanced summary');
     await $('#cookie').fill(cookie);
     await click('#syncMhy');
     assert.equal(await $('#cookie').inputValue(),'');
@@ -79,7 +118,7 @@ async function run() {
     await click('#wizardNext');
     assert.equal(await $('#stepCount').innerText(),'4 / 5');
     assert.match(await $('#wizard #accountHint').innerText(),/已同步 6 名角色/);
-    assert.equal(await $('#accountMhy').innerText(),'重新同步');
+    assert.equal(await $('#accountMhy').innerText(),'扫码登录');
     assert.equal(await $('#wizardNext').innerText(),'继续');
     const subset = {format:'GOOD',characters:good.characters.slice(-2)};
     await $('#wizard #accountFile').setInputFiles({name:'subset.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(subset))});
@@ -116,7 +155,7 @@ async function run() {
     assert.deepEqual(errors,[]);
     console.log('OK  本地安装、自动复检、两处模型切换、账号同步与撤回、剧诗微调、引导和首页、装备与天赋预填');
   } catch (e) {
-    console.error(errors,await $('#toast,#pickerError').allTextContents());
+    console.error(errors,await $('#toast,#pickerError,#manualError').allTextContents());
     throw e;
   } finally {
     await browser.close();

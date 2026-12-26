@@ -19,11 +19,14 @@ import desktop
 import good_import
 import installer
 import mhy_sync
+import passport_qr
 import offline
 import service
 
 
 COOKIE = 'test=' + os.urandom(12).hex()
+AID, MID, L_TOKEN = '8347793351', 'm_'+os.urandom(12).hex(), 'v2_'+os.urandom(16).hex()+'=='
+QR_COOKIE = f'ltuid_v2={AID}; ltmid_v2={MID}; ltoken_v2={L_TOKEN}'
 UID = '100' + '0' * 3 + '789'
 
 
@@ -72,14 +75,24 @@ class Local(BaseHTTPRequestHandler):
         if self.path != '/bind':
             self.send_error(404)
             return
+        if hasattr(self.server,'bound'):
+            self.server.bound.set()
+            self.server.resume.wait(4)
+        if getattr(self.server,'slow',False):
+            time.sleep(.8)
         self.reply([dict(game_uid=UID,region='cn_gf01')])
 
     def do_POST(self):
         self.server.calls.append(self.path)
         data = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        if self.path in ('/createQRLogin','/queryQRLoginStatus'):
+            return self.passport(data)
         if data.get('role_id') != UID or 'DS' not in self.headers:
             return self.send_error(400)
         if self.path == '/list':
+            if hasattr(self.server, 'listing'):
+                self.server.listing.set()
+                self.server.resume.wait(4)
             self.reply([dict(id=10000052)])
         elif self.path == '/detail' and data['character_ids']==[10000052]:
             self.reply([dict(base=dict(id=10000052,level=79),
@@ -88,8 +101,41 @@ class Local(BaseHTTPRequestHandler):
         else:
             self.send_error(404)
 
+    def passport(self, data):
+        server = self.server
+        device = self.headers.get('x-rpc-device_id')
+        if (not device or self.headers.get('x-rpc-app_id') != 'bll8iq97cem8'
+                or self.headers.get('Cookie')):
+            return self.send_error(403)
+        cookies, code = [], 0
+        if self.path == '/createQRLogin':
+            server.device = device
+            ticket = 'isolated-demo-' + os.urandom(8).hex()
+            server.ticket = ticket
+            url = (f'https://user.mihoyo.com/login-platform/mobile.html?expire={int(time.time())+120}'
+                   f'&tk={ticket}&token_types=4#/login/qr')
+            payload = dict(ticket=ticket, url=getattr(server, 'qr_url', url))
+        else:
+            if device != server.device or data != dict(ticket=server.ticket):
+                return self.send_error(400)
+            step = server.steps.pop(0) if server.steps else 'Created'
+            payload = dict(status=step, tokens=[])
+            if type(step) is int:
+                code, payload = step, None
+            elif step == 'Confirmed':
+                payload['user_info'] = dict(aid=AID, mid=MID)
+                cookies = getattr(server, 'qr_cookies', QR_COOKIE.split('; ') + ['stoken=DROP_SECRET',
+                                  'cookie_token=DROP_SECRET', 'game_token=DROP_SECRET'])
+        raw = json.dumps(dict(retcode=code, data=payload, message=QR_COOKIE)).encode()
+        self.send_response(200)
+        for cookie in cookies:
+            self.send_header('Set-Cookie', cookie+'; Path=/; Secure; HttpOnly')
+        self.send_header('Content-Length',str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
     def reply(self, rows):
-        if self.headers.get('Cookie') != COOKIE:
+        if self.headers.get('Cookie') not in (COOKIE, QR_COOKIE):
             self.send_error(403)
             return
         raw = json.dumps(dict(retcode=self.server.retcode, message=COOKIE+UID, data=dict(list=rows))).encode()
@@ -112,6 +158,8 @@ class Isolated(unittest.TestCase):
         self.mock.resume = threading.Event()
         self.mock.resume.set()
         self.url = f'http://127.0.0.1:{self.mock.server_port}/'
+        self.mock.steps = []
+        self.enterContext(patch.object(passport_qr,'PASSPORT',self.url))
         self.enterContext(patch.object(mhy_sync,'BIND',self.url+'bind'))
         self.enterContext(patch.object(mhy_sync,'RECORD',self.url))
         threading.Thread(target=self.mock.serve_forever,args=(.03,),daemon=True).start()
@@ -138,7 +186,9 @@ class Isolated(unittest.TestCase):
         code, result = desktop.request(self.srv,name,self.key,body,**kwargs)
         self.assertEqual(code,status,result)
         for secret in (COOKIE,UID,COOKIE.split('=')[1]):
-            self.assertNotIn(secret,json.dumps(result))
+            self.assertTrue(secret not in json.dumps(result))
+        for secret in (MID, AID, L_TOKEN, 'DROP_SECRET', 'ltoken_v2', 'cookie_token', 'stoken', 'game_token'):
+            self.assertTrue(secret not in json.dumps(result))
         return result
 
     def test_progress_cancel_fallback_size_and_hash(self):
@@ -280,6 +330,114 @@ class Isolated(unittest.TestCase):
         self.assertFalse(saved.exists())
         self.assertTrue(self.api('info')['workspace']['accountChars'])
 
+    def test_qr_private_login_and_refresh(self):
+        for name in ('mhy_qr_start', 'mhy_qr_poll', 'mhy_qr_cancel'):
+            self.api(name, {}, 403, Origin='null')
+            self.assertEqual(desktop.request(self.srv, name, 'bad-key')[0], 403)
+        self.assertEqual(self.mock.calls, [])
+        self.mock.steps = ['Created', 'Scanned', 'Confirmed']
+        started = self.api('mhy_qr_start')
+        self.assertTrue(started['image'].startswith('data:image/svg+xml;base64,'))
+        self.assertTrue(0 < started['expiresIn'] <= 120)
+        self.assertNotIn(self.mock.ticket, json.dumps(started))
+        body = dict(qrId=started['qrId'])
+        for phase in ('waiting', 'scanned', 'confirmed'):
+            result = self.api('mhy_qr_poll', body)
+            self.assertEqual(result['status'], phase)
+        self.assertEqual(result['uid'], '100***789')
+        self.assertEqual(result['characterCount'], 1)
+        self.assertEqual(result['accountChars']['雷电将军'],
+                         dict(level=79,talents=[6,7,8],weapon=dict(name='渔获',level=69)))
+        self.assertEqual(self.mock.calls, ['/createQRLogin']+['/queryQRLoginStatus']*3+['/bind','/list','/detail'])
+        self.assertIsNone(self.desk.qr.current)
+        self.assertEqual(self.api('mhy_qr_poll', body)['status'], 'expired')
+        self.assertEqual(set(desktop.load(self.desk.account.path)), {'dpapi'})
+        self.assertTrue(self.desk.account._read()['cookie'] == QR_COOKIE)
+        self.api('mhy_sync', dict(cookie=''))
+        for path in (self.root/'state').iterdir():
+            for secret in (UID, AID, MID, L_TOKEN, 'DROP_SECRET', self.mock.ticket, 'ltoken_v2'):
+                self.assertTrue(secret.encode() not in path.read_bytes())
+        self.api('mhy_clear')
+        self.assertFalse(self.desk.account.path.exists())
+
+    def test_qr_expiration_failure_and_cancellation(self):
+        def start():
+            return dict(qrId=self.api('mhy_qr_start')['qrId'])
+        first, second = start(), start()
+        self.assertEqual(self.api('mhy_qr_poll', first)['status'], 'expired')
+        self.api('mhy_qr_cancel', first)
+        self.assertEqual(self.api('mhy_qr_poll', second)['status'], 'waiting')
+        self.api('mhy_qr_cancel', second)
+        self.assertIsNone(self.desk.qr.current)
+        self.assertEqual(self.api('mhy_qr_poll', second)['status'], 'expired')
+        for step in (-3501, -3505, -3001, 'Unexpected', 'Confirmed'):
+            self.mock.steps = [step]
+            self.mock.qr_cookies = ['ltoken_v2=invalid with spaces']
+            reply = self.api('mhy_qr_poll', start())
+            self.assertEqual(reply['status'], 'expired' if step==-3501 else 'error')
+            self.assertIsNone(self.desk.qr.current)
+        del self.mock.qr_cookies
+        self.mock.retcode, self.mock.steps = 1034, ['Confirmed']
+        self.assertEqual(self.api('mhy_qr_poll', start())['status'], 'error')
+        self.assertIsNone(self.desk.qr.current)
+        self.assertFalse(self.desk.account.path.exists())
+        self.assertFalse(self.desk.workspace.data['accountChars'])
+        body = start()
+        self.desk.qr.current['deadline'] = 0
+        self.assertEqual(self.api('mhy_qr_poll', body)['status'], 'expired')
+        self.mock.qr_url = 'https://example.invalid/?tk=DROP_SECRET'
+        self.assertEqual(self.api('mhy_qr_start')['status'], 'error')
+        self.assertIsNone(self.desk.qr.current)
+
+    def test_cancel_restores_previous_encrypted_login(self):
+        self.api('mhy_sync', dict(cookie=COOKIE))
+        previous = self.desk.account.path.read_bytes()
+        self.mock.steps = ['Confirmed']
+        self.mock.listing = threading.Event()
+        self.mock.resume.clear()
+        body = dict(qrId=self.api('mhy_qr_start')['qrId'])
+        result = []
+        worker = threading.Thread(target=lambda:result.append(self.api('mhy_qr_poll', body)))
+        worker.start()
+        try:
+            self.assertTrue(self.mock.listing.wait(3))
+            self.assertTrue(self.desk.account._read()['cookie'] == QR_COOKIE)
+            self.assertTrue(L_TOKEN.encode() not in self.desk.account.path.read_bytes())
+            self.api('mhy_qr_cancel', body)
+            self.assertTrue(self.desk.account.path.read_bytes() == previous)
+        finally:
+            self.mock.resume.set()
+            worker.join(4)
+        self.assertNotEqual(result[0]['status'], 'confirmed')
+        self.assertEqual(self.mock.calls.count('/detail'), 1)
+        self.mock.steps = ['Confirmed']
+        body = dict(qrId=self.api('mhy_qr_start')['qrId'])
+        with patch.object(self.desk,'apply_sync',side_effect=ValueError(QR_COOKIE)):
+            self.assertEqual(self.api('mhy_qr_poll',body)['status'],'error')
+        self.assertTrue(self.desk.account.path.read_bytes() == previous)
+        self.assertIsNone(self.desk.qr.current)
+
+    def test_cancel_during_sync(self):
+        self.mock.steps = ['Confirmed']
+        self.mock.resume.clear()
+        self.mock.bound = threading.Event()
+        body = dict(qrId=self.api('mhy_qr_start')['qrId'])
+        result = []
+        worker = threading.Thread(target=lambda:result.append(self.api('mhy_qr_poll',body)))
+        worker.start()
+        try:
+            self.assertTrue(self.mock.bound.wait(3))
+            self.assertEqual(self.api('mhy_qr_poll',dict(body,phaseOnly=True))['status'],'syncing')
+            self.api('mhy_qr_cancel',body)
+            self.assertIsNone(self.desk.qr.current)
+        finally:
+            self.mock.resume.set()
+            worker.join(4)
+        self.assertNotEqual(result[0]['status'],'confirmed')
+        self.assertNotIn('/list', self.mock.calls)
+        self.assertFalse(self.desk.account.path.exists())
+        self.assertFalse(self.desk.workspace.data['accountChars'])
+
     def test_dpi_and_resolution(self):
         def rect(hwnd, ptr):
             ptr._obj.right, ptr._obj.bottom = 3840,2160
@@ -309,6 +467,8 @@ class Isolated(unittest.TestCase):
                                 ('战斗策略','warn',False,'0 个','可在 BetterGI 中添加。')]],blocks=['未连接'])
 
     def browser(self):
+        self.mock.steps = [-3501, 'Created', 'Scanned', 'Confirmed']
+        self.mock.slow = True
         with patch.object(service,'health',side_effect=self.fixture), \
                 patch.object(desktop.ai_planner.Planner,'online_models',return_value=dict(models=['deepseek-flash','deepseek-chat'])):
             data = dict(url=self.srv.origin+'/?token='+self.srv.start_token, target=str(self.target),

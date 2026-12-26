@@ -44,7 +44,7 @@ async function api(name, body = {}, key = session) {
   let response;
   try {
     response = await fetch('/api/' + name, {
-      method:'POST', credentials:'omit', mode:'same-origin', keepalive:name === 'leave' || name === 'workspace',
+      method:'POST', credentials:'omit', mode:'same-origin', keepalive:['leave','workspace','mhy_qr_cancel'].includes(name),
       headers:{'Content-Type':'application/json','X-Desk-Key':key}, body:JSON.stringify(body)
     });
   } catch {
@@ -634,10 +634,115 @@ async function refreshProgress(manual=false) {
   } catch { syncLabel('进度暂未更新'); }
   finally { checking = false; $('refreshProgress').disabled = false; }
 }
+let qrSession = null;
+function stopQr() {
+  const state = qrSession;
+  qrSession = null;
+  $('qrImage').removeAttribute('src');
+  if (!state) return;
+  clearInterval(state.clock);
+  clearTimeout(state.poll);
+  clearTimeout(state.probe);
+  if (!state.done) api('mhy_qr_cancel',state.id ? {qrId:state.id} : {}).catch(()=>{});
+}
+function qrPhase(phase, text) {
+  $('login').dataset.phase = phase;
+  $('qrStatus').textContent = text;
+  const showCode = phase==='waiting';
+  const retry = phase==='expired' || phase==='error';
+  $('qrImage').hidden = !showCode;
+  $('qrRetry').hidden = !retry;
+  $('qrMark').hidden = showCode || retry;
+  $('qrMark').textContent = phase==='scanned' || phase==='confirmed' ? '✓' : '';
+  if (!showCode) $('qrImage').removeAttribute('src');
+  if (!showCode && phase!=='scanned') $('qrTime').textContent = '';
+}
+function qrFailure(result) {
+  stopQr();
+  if (result.status==='expired') qrPhase('expired','二维码已过期');
+  else qrPhase('error',result.message || '无法完成登录，请刷新重试。');
+}
+async function pollQr(state) {
+  if (state!==qrSession) return;
+  const qrId = state.id;
+  // Peek only at local state while a slow role sync owns the operation lock.
+  const probe = async()=>{
+    if (state!==qrSession || !state.polling) return;
+    const phase = await api('mhy_qr_poll',{qrId,phaseOnly:true}).catch(()=>null);
+    if (state!==qrSession || !state.polling) return;
+    if (phase?.status==='syncing') {
+      clearInterval(state.clock);
+      qrPhase('syncing','正在同步角色…');
+    } else state.probe = setTimeout(probe,650);
+  };
+  state.polling = true;
+  state.probe = setTimeout(probe,400);
+  let result;
+  try {
+    result = await api('mhy_qr_poll',{qrId});
+  } catch (err) {
+    if (err.code==='BUSY') result = {status:'waiting'};
+    else result = {status:'error'};
+  } finally {
+    state.polling = false;
+    clearTimeout(state.probe);
+  }
+  if (state!==qrSession) return;
+  if (result.status==='confirmed') {
+    clearInterval(state.clock);
+    state.done = true;
+    qrPhase('syncing','正在同步角色…');
+    await work(()=>acceptSync(result),'',true);
+    if (state!==qrSession) return;
+    qrPhase('confirmed','已同步 '+result.characterCount+' 名角色');
+    $('qrTime').textContent = 'UID '+result.uid;
+    $('savedMhy').hidden = true;
+    state.poll = setTimeout(()=>loginOpen(false),1500);
+    return;
+  }
+  if (result.status==='scanned') qrPhase('scanned','已扫码，请在手机上确认');
+  else if (result.status!=='waiting') return qrFailure(result);
+  state.poll = setTimeout(()=>pollQr(state),1500);
+}
+async function startQr() {
+  stopQr();
+  const state = qrSession = {};
+  qrPhase('loading','正在获取二维码…');
+  let result;
+  try { result = await api('mhy_qr_start'); }
+  catch { result = {status:'error'}; }
+  if (state!==qrSession) {
+    if (result.qrId) api('mhy_qr_cancel',{qrId:result.qrId}).catch(()=>{});
+    return;
+  }
+  if (!result.qrId) return qrFailure(result);
+  state.id = result.qrId;
+  const deadline = Date.now()+result.expiresIn*1000;
+  const tick = ()=>{
+    const seconds = Math.max(0,Math.ceil((deadline-Date.now())/1000));
+    $('qrTime').textContent = seconds+' 秒后过期';
+    if (!seconds && !state.polling) qrFailure({status:'expired'});
+  };
+  $('qrImage').src = result.image;
+  qrPhase('waiting','等待扫码');
+  state.clock = setInterval(tick,1000);
+  tick();
+  state.poll = setTimeout(()=>pollQr(state),1500);
+}
 function loginOpen(show) {
-  $('login').hidden = !show;
+  const dialog = $('login');
   $('accountMhy').setAttribute('aria-expanded', String(show));
-  if (show) $('cookie').focus(); else $('cookie').value = '';
+  $('cookie').value = $('manualError').textContent = '';
+  if (!show) {
+    stopQr();
+    if (dialog.open) dialog.close();
+    return;
+  }
+  dialog.removeAttribute('data-manual');
+  $('qrAdvanced').open = false;
+  $('savedMhy').hidden = !info.mhy.hasCookie;
+  dialog.showModal();
+  startQr();
 }
 function bindAccount() {
   $('refreshProgress').onclick = ()=>refreshProgress(true);
@@ -655,12 +760,34 @@ function bindAccount() {
     const files = [...$('accountFile').files]; $('accountFile').value = '';
     if (files.length) importBag(files,true);
   };
-  $('accountMhy').onclick = ()=>loginOpen($('login').hidden);
+  $('accountMhy').onclick = ()=>work(()=>loginOpen(true),'',true);
+  $('qrClose').onclick = ()=>loginOpen(false);
+  $('login').onclose = ()=>{ if (!$('login').open) loginOpen(false); };
+  $('qrRetry').onclick = startQr;
+  $('qrAdvanced').ontoggle = ()=>{
+    if (!$('login').open) return;
+    const manual = $('qrAdvanced').open;
+    $('login').toggleAttribute('data-manual',manual);
+    $('manualError').textContent = '';
+    if (manual) { stopQr(); $('cookie').focus(); }
+    else {
+      $('cookie').value = '';
+      if (!qrSession) startQr();
+    }
+  };
+  $('savedMhy').onclick = ()=>{ stopQr(); $('syncMhy').click(); };
   $('syncMhy').onclick = ()=>work(async()=>{
     const cookie = $('cookie').value.trim();
     $('cookie').value = '';
-    if (!cookie && !info.mhy.hasCookie) throw Error('请先粘贴米游社 Cookie。');
-    const result = await api('mhy_sync',{cookie});
+    let result;
+    try {
+      if (!cookie && !info.mhy.hasCookie) throw Error('请先粘贴米游社 Cookie。');
+      result = await api('mhy_sync',{cookie});
+    } catch (err) {
+      if ($('qrAdvanced').open) $('manualError').textContent = explain(err);
+      else qrFailure({message:'已保存的账号无法同步，请重新扫码。'});
+      return;
+    }
     loginOpen(false);
     await acceptSync(result);
   });
@@ -1136,7 +1263,7 @@ function renderWizard() {
   $('wizardNext').textContent = step===5?'进入主页':deferSync?'稍后再同步':step===3?'跳过这一步':'继续';
   $('wizardNext').className = step===1 && !connected || step===3 || deferSync ? 'soft':'primary';
   if (step===4) {
-    $('accountMhy').textContent = synced?'重新同步':'米游社同步';
+    $('accountMhy').textContent = '扫码登录';
     $('accountMhy').className = synced?'soft':'primary';
     $('account').classList.toggle('synced',synced);
     body.replaceChildren($('account'));
@@ -1199,7 +1326,7 @@ function leaveWizardStep() {
     loginOpen(false);
     $('accountHome').append($('account'));
     $('account').classList.remove('synced');
-    $('accountMhy').textContent = '米游社同步';
+    $('accountMhy').textContent = '扫码登录';
     $('accountMhy').className = 'primary';
   }
 }
@@ -1841,7 +1968,7 @@ function bind() {
       if (e.target===$('cancel')) dialog.close();
     }
     if (e.key==='Tab') {
-      const items = [...dialog.querySelectorAll('button:enabled, input:enabled, select:enabled')].filter(x=>x.getClientRects().length);
+      const items = [...dialog.querySelectorAll('button:enabled, input:enabled, select:enabled, summary')].filter(x=>x.getClientRects().length);
       const first = items[0], last = items.at(-1);
       if (e.shiftKey && e.target===first || !e.shiftKey && e.target===last) {
         e.preventDefault(); (e.shiftKey?last:first).focus();
@@ -1939,12 +2066,13 @@ async function start() {
   else showHome();
   queueProgress(0);
   window.addEventListener('focus',()=>queueProgress());
-  document.addEventListener('visibilitychange',()=>{ if (!document.hidden) queueProgress(); });
+  document.addEventListener('visibilitychange',()=>{ if (!document.hidden) queueProgress(); else if ($('login').open) loginOpen(false); });
   heartbeat = setInterval(()=>api('ping').catch(()=>{
     clearInterval(heartbeat); stopWatching(); ended = true; env = null; controls();
     toast('本地服务连接中断，请重新启动 BGI Compass。');
   }),25000);
   window.addEventListener('pagehide',e=>{
+    loginOpen(false);
     stopWatching();
     if (ended || e.persisted) return;
     clearTimeout(timer);
