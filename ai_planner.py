@@ -29,7 +29,7 @@ goals 按优先级排列，最多12人，不重复。示例 [{"name":"雷电将�
 只填涉及的项目，角色名用名录全名，from 为当前等级，to 必须是 20/40/50/60/70/80/90。可选天赋按普攻、战技、爆发排列，各为1至10的整数，不降级。只在明确要求时加适配武器。
 优先考虑原话、当前等级、有效排期和库存。剧诗选人排除开幕角色，考虑元素与特邀，优先接近门槛者。缺排期不声称已核对。不得编造已有角色、当前等级或材料，尤其剧诗未知等级必须省略 from。
 summary 用一句简短中文解释选择或顺序。开放或模糊需求（不知道练谁、准备剧诗、随便刷点）给出 options 数组，2～3 个不同方案，每个为 {"title":"方案名","reason":"简短理由","patch":{"mode":"grow","goals":[{"name":"行秋","to":80}]}}。patch 可含任意规划参数，不含对话字段。缺信息用 questions 追问一两句并给 2～4 个字符串 quickReplies。
-theaterTarget 为 10/14/18/22。战斗仅能匹配现有战斗策略，限本地或脚本仓库的 BetterGI 策略。teamStrategy 仅为现有策略名。resinPlan 示例 {"rounds":3,"condensed":false,"includeCollect":true}，原粹每次40、最多4次，浓缩仅1次等值60，幽境仅1次不采集，剧诗只规划。默认1次原粹、不采集。禁止操作、授权、脆弱、须臾、圣遗物或稀缺材料设置。"""
+theaterTarget 入场人数为 8/12/16/22，也可选 10/14/18 人备战。战斗仅能匹配现有战斗策略，限本地或脚本仓库的 BetterGI 策略。teamStrategy 仅为现有策略名。resinPlan 示例 {"rounds":3,"condensed":false,"includeCollect":true}，原粹每次40、最多4次，浓缩仅1次等值60，幽境仅1次不采集，剧诗只规划。默认1次原粹、不采集。禁止操作、授权、脆弱、须臾、圣遗物或稀缺材料设置。"""
 
 
 class PlannerError(ValueError):
@@ -573,22 +573,24 @@ def theater_request(words,ws,schedules,current):
     if '剧诗' not in words or not (count or missing):
         return None
     target = int(count[1]) if count else current.get('theaterTarget',0)
-    check(not count or target in (10,14,18,22),'剧诗支持 10、14、18 或 22 人目标。')
+    check(not count or target in (8,10,12,14,16,18,22),'剧诗入场人数为 8、12、16 或 22，也可选 10、14 或 18 人备战。')
     period = next((r for r in schedules if r['item']=='剧诗' and r['state']=='本期'),None)
     result = dict(mode='theater',goals=[],summary='暂无本期剧诗排期，请先导入排期核对角色。')
     if target:
         result['theaterTarget'] = target
     if period:
-        budget = service.engine(op='theaterBudget',roster=account_levels(ws),period=period,
-                                target=target,inventory=ws.data['owned'])
-        n = int(missing[1]) if missing else budget['gap']
-        check(0<=n<=32,'请核对补练人数。')
-        result['theaterTarget'] = target or (next((k for k in (10,14,18,22) if k>=budget['count']+n),22)
-                                              if missing else budget['target'])
-        result['goals'] = [{'name':r['name'],'from':r['from'],'to':70} for r in budget['candidates'][:min(n,12)]]
-        result['summary'] = f"本期已够 {budget['count']} 人，优先补练 {len(result['goals'])} 人。"
-        if n>len(result['goals']):
-            result['summary'] += '还有 '+str(n-len(result['goals']))+' 人待补，请核对角色池。'
+        requested = int(missing[1]) if missing else 0
+        check(0<=requested<=32,'请核对补练人数。')
+        budget = service.engine(op='theaterBudget',roster=ws.data['roster'],period=period,
+                                goals=ws.data['goals'],target=target,missing=requested,inventory=ws.data['owned'])
+        n = requested if missing else budget['gap']
+        result['theaterTarget'] = budget['target']
+        result['goals'] = [{'name':name,'from':ws.data['roster'][name],'to':budget['level']}
+                           for name in budget['picks'][:min(n,12)]]
+        result['summary'] = f"本期达标 {budget['count']} 人，优先补练 {len(result['goals'])} 人。"
+        remaining = n-len(result['goals'])-budget['covered']
+        if remaining>0:
+            result['summary'] += '还有 '+str(remaining)+' 人待补，请核对角色池。'
     return result
 
 
@@ -682,7 +684,7 @@ def validate_patch(patch, ws, text, current, questions, choosing):
     value = dict(mode=mode, goals=goals, questions=questions)
     if 'theaterTarget' in patch or 'theaterTarget' in previous:
         target = patch.get('theaterTarget', previous.get('theaterTarget'))
-        check(type(target) is int and target in (10,14,18,22))
+        check(type(target) is int and target in (8,10,12,14,16,18,22))
         value['theaterTarget'] = target
     if 'teamStrategy' in patch or 'teamStrategy' in previous:
         name = patch.get('teamStrategy', previous.get('teamStrategy'))

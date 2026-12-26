@@ -1022,8 +1022,7 @@ function refreshServerDay() {
 function renderTasks() {
   const plan = current?.plan;
   const day = plan?.day || serverDay();
-  $('resinReminder').textContent = plan?.reminder || '';
-  $('resinReminder').hidden = !plan?.reminder;
+  renderResinReminder();
   $('today').textContent = '星期'+'一二三四五六日'[day-1];
   const previousCards = new Map(all('.domain').map(card=>[card.dataset.key,card]));
   const nextCards = [];
@@ -1097,7 +1096,8 @@ function controls() {
   for (const b of all('.move')) b.disabled = changed || b.dataset.edge==='true';
   $('condensed').disabled = !current || changed || current.plan.mode==='theater';
   $('save').disabled = !current || changed || (current.plan.mode==='theater' && !ticket);
-  $('task').disabled = !$('task').value || changed;
+  const closed = current?.plan.mode==='stygian' && !stygianStatus().canRun;
+  $('task').disabled = !$('task').value || changed || closed;
   $('run').disabled = !ready || $('task').disabled || !current || refreshStock;
   const grow = current?.plan.mode==='grow' && !changed;
   if (current?.plan.mode!=='grow' || condensed) rounds = 1;
@@ -1255,44 +1255,89 @@ function edit(name,g) {
     el('div','dialogActions',button(g?'取消':'重选角色',()=>g?$('picker').close():picker()),button(g?'保存修改':'加入计划',submit,'primary')));
 }
 function dateLabel(s) {
-  if (!s) return '暂无日期';
-  return s.slice(0,10).replaceAll('-','.');
+  const time = Date.parse(s);
+  if (!Number.isFinite(time)) return '';
+  return new Date(time+8*3600000).toISOString().slice(0,16).replaceAll('-','.').replace('T',' ');
 }
-function countdown(d) {
-  const now = Date.now(), end = Date.parse(d.end), begin = Date.parse(d.begin);
-  if (!end) return '等待排期';
-  const days = Math.abs((now-(begin>now?begin:end))/86400000);
-  if (now>=end) return days<1?'今日结束':'已结束 '+Math.floor(days)+' 天';
-  return (begin>now?'距开放 ':'剩余 ')+(days<1?Math.ceil(days*24)+' 小时':Math.ceil(days)+' 天');
+function countdown(d,now=Date.now()) {
+  const end = Date.parse(d.end), begin = Date.parse(d.begin);
+  if (!Number.isFinite(end) || !Number.isFinite(begin)) return '暂无排期';
+  if (now>=end) return '已结束 · 待更新';
+  const left = (begin>now?begin:end)-now;
+  const minutes = Math.ceil(left/60000), hours = Math.floor(minutes/60), days = Math.floor(hours/24);
+  const time = days ? days+' 天'+(hours%24?' '+hours%24+' 小时':'') :
+    hours ? hours+' 小时'+(minutes%60?' '+minutes%60+' 分钟':'') : minutes+' 分钟';
+  return (begin>now?'距开放 ':'剩余 ')+time;
 }
-function active(d) {
-  return Date.parse(d.begin)<=Date.now() && Date.now()<Date.parse(d.end);
+function active(d,now=Date.now()) {
+  return Date.parse(d.begin)<=now && now<Date.parse(d.end);
 }
-function activities() {
+function stygianStatus(now=Date.now()) {
+  const [,hard,outbreak] = dates;
+  const end = Math.min(Date.parse(hard.end),Date.parse(outbreak.end));
+  const live = active(hard,now) && active(outbreak,now);
+  return {hard,outbreak,end,live,canRun:live && end-now>900000};
+}
+function renderResinReminder(now=Date.now()) {
+  const hint = $('resinReminder');
+  const {end,live,canRun} = stygianStatus(now);
+  hint.hidden = !current || current.plan.mode==='theater' || !live || end-now>86400000;
+  hint.textContent = hint.hidden?'':canRun?'幽境困难将在 24 小时内结束，建议先留出 20 原粹或 1 浓缩。':
+    '幽境剩余不超过 15 分钟，已停止排入任务。';
+}
+let dateTimer;
+function activities(updatePool=true) {
+  clearTimeout(dateTimer);
+  const now = Date.now(), {hard,outbreak,end,live,canRun} = stygianStatus(now);
+  // Refresh the selected rows at a boundary, including when a suspended window resumes.
+  const boundary = Math.min(...dates.flatMap(d=>[Date.parse(d.begin),Date.parse(d.end)]).filter(t=>t>now));
+  const alarm = Math.min(boundary,...[end-86400000,end-900000].filter(t=>t>now));
+  dateTimer = setTimeout(async function tick(){
+    if (ended) return;
+    if (Date.now()>=boundary) {
+      try {
+        const prior = dates;
+        const reply = await api('schedules');
+        if (dates!==prior) return;
+        dates = reply.schedules;
+      } catch {
+        if (current?.plan.mode==='stygian') controls();
+        dateTimer = setTimeout(tick,2000);
+        return;
+      }
+    }
+    if (current?.plan.mode==='stygian' && Date.now()>=alarm) {
+      ticket = null; controls();
+    }
+    activities(Date.now()>=boundary);
+  },Math.min(60000,alarm-now+1));
+  renderResinReminder(now);
   $('summary').replaceChildren(...dates.slice(0,2).map((d,i)=>{
-    const upcoming = Date.now()<Date.parse(d.begin);
-    const label = active(d)?'截止':upcoming?'开放':'已结束';
-    return span('',i?'幽境':'剧诗',small(dateLabel(upcoming?d.begin:d.end).slice(5)+' '+label));
+    const upcoming = now<Date.parse(d.begin);
+    const label = active(d,now)?'截止':upcoming?'开放':'已结束';
+    return span('',i?'幽境':'剧诗',small(d.end?dateLabel(upcoming?d.begin:d.end).slice(5)+' '+label:'暂无排期'));
   }));
   if ($('activity').hidden) return;
   $('dates').replaceChildren(...dates.map((d,i)=>{
+    const urgent = i>0 && active(d,now) && Date.parse(d.end)-now<=86400000;
+    const range = d.end?dateLabel(d.begin)+' – '+dateLabel(d.end):'请刷新或导入排期';
     const card = el('article','date',el('h3','',['幻想真境剧诗','幽境赛季','紊乱爆发期'][i]),symbol(i+3),
-      strong(countdown(d)),small(dateLabel(d.begin)+' – '+dateLabel(d.end)));
+      strong(countdown(d,now)),small(range));
+    if (urgent) card.classList.add('urgent');
     card.dataset.el = ['雷','水','岩'][i];
     return card;
   }));
-  const hard = dates[1], outbreak = dates[2];
-  const end = Math.min(Date.parse(hard.end),Date.parse(outbreak.end));
-  const canRun = active(hard) && active(outbreak) && end>Date.now()+900000;
-  const desc = canRun ? (end-Date.now()<=86400000?'即将结束':'首领 1')+' · '+dateLabel(Date.parse(hard.end)<Date.parse(outbreak.end)?hard.end:outbreak.end)+' 截止' :
-    !active(hard) ? dateLabel(hard.end)+(Date.now()>=Date.parse(hard.end)?' 已结束':' 赛季未开放') :
-    active(outbreak)?'本期即将结束':'等待紊乱爆发期';
+  const desc = live ? (canRun?(end-now<=86400000?'24 小时内结束':'首领 1'):'剩余不超过 15 分钟，停止排入')+
+    ' · '+dateLabel(Date.parse(hard.end)<Date.parse(outbreak.end)?hard.end:outbreak.end)+' 截止' :
+    !hard.end?'暂无赛季排期':!active(hard,now)?(now>=Date.parse(hard.end)?'赛季已结束，请更新排期':'赛季尚未开放'):
+    now>=Date.parse(outbreak.end)?'常规期 · 紊乱爆发期已结束':'常规期 · 等待紊乱爆发期';
   const hardButton = canRun ? button('排入单次任务',()=>work(async()=>{
     await preview('幽境困难一轮',true,false);
     if (current.plan.tasks.length) openPage('planner'); else toast('本期任务已结束');
   }),'primary') : button('导入排期',()=>$('file').click(),'link');
-  $('hard').replaceChildren(canRun?bossArt():symbol(4),el('div','',el('h3','','幽境困难'),small(desc)),hardButton);
-  renderPool();
+  $('hard').replaceChildren(canRun?bossArt():symbol(4),el('div','',el('h3','','幽境困难'),small(desc),
+    small('每次领取一次 · 20 原粹或 1 浓缩（等值 60 原粹）')),hardButton);
+  if (updatePool) renderPool();
 }
 function renderPool() {
   const d = dates[0], valid = active(d);
@@ -1303,7 +1348,7 @@ function renderPool() {
     return el('div','poolRow',portrait(name),span('',name),step(name+'等级',level,1,90,n=>{roster[name]=n; persist(); groups();}),del);
   }));
   if (!list.length) $('pool').append(el('div','emptyNote','添加角色，填写当前等级'));
-  $('period').textContent = (valid?'本期':Date.now()<Date.parse(d.begin)?'下期':'上期')+' · '+(d.elements || []).join(' / ');
+  $('period').textContent = valid?'本期 · '+(d.elements || []).join(' / '):'暂无有效本期名单';
   groups();
 }
 let tier = 0, poolVersion = 0, poolTimer;
@@ -1311,6 +1356,11 @@ function groups() {
   const version = ++poolVersion;
   clearTimeout(poolTimer);
   const host = $('groups');
+  if (!active(dates[0])) {
+    host.replaceChildren(el('p','emptyNote',Date.now()<Date.parse(dates[0].begin)?
+      '下期尚未开放，届时将按新名单核对。':'本期名单暂不可用，请刷新或导入排期。'));
+    return;
+  }
   host.replaceChildren(el('p','muted','正在核对角色与库存…'));
   poolTimer = setTimeout(function refreshBudget(){
     if (version!==poolVersion || $('activity').hidden || ended) return;
@@ -1324,54 +1374,54 @@ function groups() {
     }).catch(err=>{ if (version===poolVersion) host.replaceChildren(el('p','warn',explain(err))); });
   },100);
 }
-function addTraining(rows) {
+function addTraining(names,token) {
   return work(async()=>{
-    const before = goalList().map(goalText);
-    const additions = rows.filter(x=>!goalList().some(g=>g.characterName===x.name));
-    if (!additions.length) return toast('推荐角色已在养成计划中');
-    const next = [...before,...additions.map(x=>x.name+'从'+x.from+'级升到70级')];
-    await preview(next.join('；'),false,false);
-    const added = new Map(goalList().slice(before.length).map(g=>[g.characterName,goalText(g)]));
+    if (changed) return toast('请先预览或取消尚未保存的养成修改。');
+    let result;
+    try { result = await api('training_add',{names,token}); }
+    catch (err) { groups(); throw err; }
     openPage('planner');
-    toast('已将 '+added.size+' 人加入养成计划',()=>work(async()=>{
-      const keep = goalList().filter(g=>added.get(g.characterName)!==goalText(g));
-      if (keep.length) await preview(keep.map(goalText).join('；'),false,false);
-      else { await api('clear'); resetPlan(); }
+    resume(result);
+    toast('已将 '+names.length+' 人加入养成计划',()=>work(async()=>{
+      const restored = await api('training_undo',{token});
+      if (restored.plan) resume(restored); else resetPlan();
       openPage('activity');
     }));
   });
 }
-function renderBudget({period:d,count,target,gap,shortage,candidates,ready}) {
-  const valid = active(d);
-  const prefix = valid?'本期':Date.now()<Date.parse(d.begin)?'下期':'上期';
-  $('period').textContent = (valid?'本期':'暂无有效本期排期 · '+prefix+'参考预演')+' · '+d.elements.join(' / ');
+function renderBudget({period:d,count,target,gap,shortage,candidates,ready,level,minimum,extra,covered,picks,offer}) {
+  if (!active(d)) return;
+
+  $('period').textContent = '本期 · '+d.elements.join(' / ');
   const choices = el('div','tierSwitch');
-  [10,14,18,22].forEach((value,i)=>{
+  [8,12,16,22].forEach((value,i)=>{
     const b = button(['轻简','普通','困难','卓越'][i]+' '+value,()=>{tier=value; groups();});
-    pressed(b,value===target); choices.append(b);
+    pressed(b,value===minimum); choices.append(b);
   });
-  const picks = candidates.slice(0,gap);
-  const planned = name=>goalList().some(g=>g.characterName===name);
-  const add = button('一键将推荐 '+picks.length+' 人加入养成',()=>addTraining(picks),'primary');
-  add.disabled = picks.every(x=>planned(x.name));
-  const header = el('div','heading',el('h3','','最省资源优先练'));
-  if (picks.length) header.append(add);
+  const header = el('div','heading',el('h3','',gap?'优先补练':'备选角色'));
+  if (picks.length) header.append(button('一键将推荐 '+picks.length+' 人加入养成',()=>addTraining(picks,offer),'primary'));
   const host = $('groups');
-  host.replaceChildren(choices, el('div','theaterCount',el('strong','','当前 '+count+' / '+target+' 人 · '+(gap?'还差 '+gap+' 人':'已达标')),
-    small('开幕试用 '+d.opening.length+' 人 + 自有达标 '+ready.length+' 人 · 70 级备战线')),header);
+  const summary = el('div','theaterCount',el('strong','','当前 '+count+' / '+target+' 人 · '+(gap?'还差 '+gap+' 人':'已达标')),
+    small('开幕试用 '+d.opening.length+' 人 + 自有达标 '+ready.length+' 人 · 入场需 '+minimum+' 人 · '+level+' 级'));
+  if (extra!==minimum) summary.append(button(target===minimum?'备战 '+extra+' 人':'按入场人数',()=>{
+    tier=target===minimum?extra:minimum; groups();
+  },'link'));
+  host.replaceChildren(choices,summary,header);
   if (shortage) host.append(el('p','warn','全部补练后仍差 '+shortage+' 人，请补充符合条件的角色。'));
-  if (candidates.length) host.append(small('按单人扣除现有库存估算，合并计划后共享材料只抵扣一次。'));
-  candidates.forEach((x,i)=>{
-    const cost = x.resin?'≈ '+number(x.resin)+' 体力':x.missing.length?'0 体力 · 缺采集':'材料够直拉';
-    const b = button(planned(x.name)?'已加入':'＋ 加入养成',()=>addTraining([x]),'link');
-    b.disabled = planned(x.name);
-    const row = el('div','training'+(i<gap?' pick':''),portrait(x.name),
-      el('div','',strong(x.name),small(x.from+' 级 → 70'+(d.special.includes(x.name)?' · 特邀':''))),
-      span('cost',cost),i<gap?span('rank','推荐 #'+(i+1)):span(''),b);
+  if (gap && covered) host.append(small('已有 '+covered+' 人计划练到 '+level+' 级或以上，达标后计入。'));
+  if (candidates.length) host.append(small('按单人库存估算原粹，合并后库存只抵扣一次。相同消耗优先高等级和共用材料。'));
+  candidates.forEach(x=>{
+    const cost = x.resin?'约 '+number(x.resin)+' 原粹':x.missing.length?'0 原粹 · 缺采集':'材料已备齐';
+    const b = button(x.plannedTo?'已计划 '+x.plannedTo+' 级':'＋ 加入养成',()=>addTraining([x.name],offer),'link');
+    b.disabled = !!x.plannedTo;
+    const rank = picks.indexOf(x.name)+1;
+    const row = el('div','training'+(rank?' pick':''),portrait(x.name),
+      el('div','',strong(x.name),small(x.from+' 级 → '+level+(d.special.includes(x.name)?' · 特邀':''))),
+      span('cost',cost,small(x.reason)),rank?span('rank','推荐 #'+rank):span(''),b);
     if (x.missing.length) row.title = '另缺 '+x.missing.join('、');
     host.append(row);
   });
-  for (const [title,names] of [[prefix+'开幕',d.opening],['自有达标',ready],[prefix+'特邀',d.special]]) {
+  for (const [title,names] of [['本期开幕',d.opening],['自有达标',ready],['本期特邀',d.special]]) {
     const members = names.map(name=>{ const m=span('member',portrait(name)); m.title=name; return m; });
     host.append(el('div','groupRow',strong(title),el('div','',...(members.length?members:[small('暂无')]))));
   }
@@ -1907,8 +1957,8 @@ function importSchedule(files) {
     } catch {
       throw Error('无法读取排期，请检查 JSON 格式和 UTF-8 编码。');
     }
-    ticket = null;
     const result = await api('import',{content});
+    ticket = null;
     dates = result.schedules; activities();
     if (current?.plan.mode==='stygian') await preview(command,true,false);
     toast('排期已更新');
@@ -1996,7 +2046,9 @@ function displayIntent(result, text, replies=[]) {
   } else command = result.plan.mode==='stygian' ? '幽境困难一轮' : '剧诗备战';
   renderPlan(); activities();
   if (result.plan.mode==='theater' && (result.theaterTarget || !info.ai.ready && !replies.length)) {
-    for (const g of result.plan.goals) roster[g.characterName] = g.levelFrom;
+    for (const g of result.plan.goals) if (g.levelSource==='manual' && roster[g.characterName]!==g.levelFrom) {
+      roster[g.characterName] = g.levelFrom; persist();
+    }
     openPage('activity');
   }
 }

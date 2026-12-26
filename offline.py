@@ -288,7 +288,7 @@ def import_schedule(path):
 
 def _install(data):
     if isinstance(data,dict):
-        if set(data) != {'version','source','updatedAt','schedules'} or data['version'] != 3 or \
+        if set(data) != {'version','source','updatedAt','schedules'} or type(data['version']) is not int or data['version'] != 3 or \
                 data['source'] != 'mihoyo-official-sources-mirror':
             raise ValueError('幽境爆发期文件格式无效')
         timestamp(data['updatedAt'])
@@ -299,12 +299,18 @@ def _install(data):
     else:
         raise ValueError('请选择 RoleCombat 或 HardChallenge 排期文件')
     rows = validate(data, kind, catalog()['chars'], datetime.now(timezone.utc), importing=True)
+    # Reject documents that would fail the same size check on the next read.
+    payload = json.dumps(rows, ensure_ascii=False, separators=(',',':')).encode('utf8')
+    if len(payload) > MAX_BYTES:
+        raise ValueError('排期文件不能超过 512 KiB。')
     folder = local_dir('schedules')
     folder.mkdir(exist_ok=True)
     tmp = folder / (uuid.uuid4().hex+'.tmp')
     try:
-        with tmp.open('x', encoding='utf8') as f:
-            json.dump(rows, f, ensure_ascii=False, separators=(',',':'))
+        with tmp.open('xb') as f:
+            f.write(payload)
+            f.flush()
+            os.fsync(f.fileno())
         tmp.replace(folder/(kind+'.json'))
     finally:
         tmp.unlink(missing_ok=True)

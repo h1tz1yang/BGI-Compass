@@ -29,13 +29,37 @@ const {url}=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
     assert.equal(await $('.theaterCount strong').innerText(),'当前 19 / 22 人 · 还差 3 人');
     assert.equal(await $('.training.pick').count(),3);
     await shot('theater_light');
-    for (const n of [10,14,18,22]) {
+    const clock=await page.evaluate(()=>{
+      const saved=dates;
+      const start='2026-12-20T04:00:00+08:00', end='2026-12-27T20:00:00Z';
+      const window={begin:start,end}, reset=Date.parse(end);
+      try {
+        dates=[saved[0],{begin:start,end:'2027-01-26T04:00:00+08:00'},window];
+        return [dateLabel(end),countdown(window,reset-86400000),countdown(window,reset-1),
+          countdown(window,reset),countdown({begin:'',end:''},reset),
+          stygianStatus(reset-900001).canRun,stygianStatus(reset-900000).canRun,
+          stygianStatus(reset).live];
+      } finally { dates=saved; }
+    });
+    assert.deepEqual(clock,['2026.12.28 04:00','剩余 1 天','剩余 1 分钟','已结束 · 待更新','暂无排期',true,false,false]);
+    assert.match(await $('.training.pick .cost').first().innerText(),/原粹.*\s+只差 2 级/);
+    for (const n of [8,12,16,22]) {
       await click('.tierSwitch button:has-text("'+n+'")');
       await $('.theaterCount strong').waitFor();
-      assert.match(await $('.theaterCount strong').innerText(),new RegExp('19 / '+n+' 人'));
+      assert.match(await $('.theaterCount strong').innerText(),new RegExp((n<16?22:19)+' / '+n+' 人'));
+      assert.match(await $('.theaterCount small').innerText(),new RegExp((n<16?60:70)+' 级'));
+      if (n!==22) {
+        await click('.theaterCount button');
+        await $('.theaterCount strong').waitFor();
+        assert.ok((await $('.theaterCount strong').innerText()).includes(' / '+(n+2)+' 人'));
+      }
     }
     await click('#groups .primary');
     assert.equal(await $('#heroes .hero').count(),4);
+    await click('[data-page=activity]');
+    await $('.training').first().waitFor();
+    assert.equal(await $('.training button:disabled').count(),3);
+    assert.equal(await $('#groups .primary').count(),0);
     await click('#toast button:has-text("撤回")');
     assert.equal(await $('#heroes .hero').count(),1);
     await page.emulateMedia({colorScheme:'dark'});

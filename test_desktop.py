@@ -375,6 +375,49 @@ class Web(unittest.TestCase):
         self.preview(400,text='剧诗备战',condensed=True)
         self.single.assert_not_called()
 
+    def test_schedule_reset_hides_past_and_future_cast(self):
+        db = desktop.load(service.PRO/'catalog.json')
+        boundary = datetime.fromisoformat('2026-12-28T04:00:00+08:00')
+        row = dict(db['theater'][-1],Begin='2026-12-01T04:00:00+08:00',End='2026-12-27T20:00:00Z')
+        future = dict(row,Id=row['Id']+1,Begin='2027-01-01T04:00:00+08:00',End='2027-02-01T04:00:00+08:00')
+        with patch.object(offline,'overrides',return_value={'theater':[row,future]}):
+            self.assertEqual(len(desktop.schedule_status(boundary-timedelta(milliseconds=1))[0]['opening']),6)
+            upcoming=desktop.schedule_status(boundary)[0]
+            self.assertNotIn('opening',upcoming)
+            self.assertEqual(upcoming['begin'],future['Begin'])
+        with patch.object(offline,'overrides',return_value={'theater':[row]}):
+            expired=desktop.schedule_status(boundary)[0]
+            self.assertEqual(expired['state'],'已过期')
+            self.assertNotIn('opening',expired)
+
+    def test_import_and_refresh_keep_all_previous_files_on_failure(self):
+        db = desktop.load(service.PRO/'catalog.json')
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        times = dict(Begin=(now-timedelta(hours=1)).isoformat(),End=(now+timedelta(days=2)).isoformat())
+        rows = {k:dict(db[k][-1],**times) for k in offline.LABELS}
+        for row in rows.values():
+            self.api('import',dict(content=json.dumps([row])))
+        folder = self.root/'schedules'
+        def snapshot():
+            return {p.name:p.read_bytes() for p in folder.iterdir()}
+        before = snapshot()
+        clash = dict(rows['theater'],SpecialAvatars=rows['theater']['InitialAvatars'][:4])
+        self.api('import',dict(content=json.dumps([clash])),400)
+        with patch.object(Path,'replace',side_effect=OSError('模拟写入失败')):
+            failure = self.api('import',dict(content=json.dumps([dict(rows['hard'],Id=123)])),500)
+            self.assertEqual(failure['code'],'IO_FAILURE')
+        with patch.object(offline.urllib.request,'build_opener') as opener:
+            response = opener.return_value.open.return_value.__enter__.return_value
+            response.status = 200
+            response.length = 0
+            response.read1.side_effect = [b'[{"Id":12,"Id":34}]',b'']
+            self.api('schedule_refresh',dict(url='https://example.invalid/data.json'),400)
+            response.length = 100
+            response.read1.side_effect = [json.dumps([dict(rows['hard'],Id=456)]).encode(),b'']
+            self.api('schedule_refresh',dict(url='https://example.invalid/data.json'),400)
+        self.assertEqual(snapshot(),before)
+        self.assertEqual(offline.overrides(),{k:[v] for k,v in rows.items()})
+
     def test_export_only_disabled(self):
         self.api('export',expected=400)
         template = self.api('template')

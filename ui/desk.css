@@ -136,7 +136,7 @@ aside{display:grid;gap:16px}aside .card{padding:0 18px 12px}.domain{display:bloc
 footer{border-top:1px solid var(--line)}footer .wrap{height:59px;white-space:nowrap;gap:12px}#resins{margin-right:auto}#resins button{width:102px;height:31px}#resins:before{width:calc((100% - 6px)/2)}#resins img{width:21px;height:21px}
 select{padding:7px 12px;border-radius:10px;background:var(--card);border:1px solid var(--line)}#task{width:190px;font-size:13px}
 #dates,.stage{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-bottom:26px}.date{padding:20px;display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center}
-.date b{font-size:19px}.date small{grid-column:1/-1;font-size:13px}.date svg{width:22px;height:22px;color:var(--el)}.stage{grid-template-columns:39% 1fr;margin-bottom:16px}
+.date b{font-size:19px;grid-column:1/-1}.date.urgent b{color:var(--orange)}.date small{grid-column:1/-1;font-size:13px}.date svg{width:22px;height:22px;color:var(--el)}.stage{grid-template-columns:39% 1fr;margin-bottom:16px}
 .poolRow,.groupRow,.check{border-top:1px solid var(--line);gap:10px;min-height:56px}.poolRow .avatar,.groupRow .avatar{width:35px;border-radius:50%}
 .poolRow .step{margin-left:auto}.poolRow .step input{width:38px}.poolRow .round{color:var(--muted)}.groupRow{gap:15px}.groupRow>b{width:95px;font-size:13px;flex:none}
 .groupRow>div{display:flex;flex-wrap:wrap;gap:8px;padding:8px 0;align-items:center}.member{align-items:center;display:flex;gap:6px;font-size:12px}
@@ -496,14 +496,16 @@ main:has(#wizard:not([hidden]))>.wrap{display:grid;place-items:center;min-height
 .tierSwitch{display:flex;gap:3px;background:var(--track);border-radius:13px;padding:3px;margin-top:18px}
 .tierSwitch button{flex:1;font-size:13px}
 .tierSwitch [aria-pressed=true],#resins [aria-pressed=true]{background:var(--active);box-shadow:var(--button-shadow);font-weight:600}
-.theaterCount{padding:18px 0 12px;border-bottom:1px solid var(--line)}
+.theaterCount{padding:18px 0 12px;border-bottom:1px solid var(--line);display:grid;grid-template-columns:1fr auto;align-items:center}
+.theaterCount small{grid-column:1/-1}
+.theaterCount button{grid-area:1/2;font-size:13px}
 .theaterCount strong{font-size:23px;letter-spacing:-.6px}
 .theaterCount small,.training small{margin-top:3px}
 #groups{min-width:0;padding-bottom:12px;align-self:start}
 #groups .heading{flex-wrap:wrap;padding:10px 0}
 #groups .heading button{font-size:13px}
 #groups>small,#groups>p{margin:0 0 12px}
-.training{display:grid;grid-template-columns:44px 1fr 1fr 72px auto;align-items:center;gap:10px;padding:10px 12px;margin-bottom:7px;border-radius:14px}
+.training{display:grid;grid-template-columns:44px minmax(95px,1fr) 1.5fr 62px auto;align-items:center;gap:10px;padding:10px 12px;margin-bottom:7px;border-radius:14px}
 .training .avatar{width:44px;border-radius:12px}
 .training.pick{background:color-mix(in srgb,var(--link) 8%,var(--card))}
 .training .rank{color:var(--link);font-size:12px;font-weight:600}

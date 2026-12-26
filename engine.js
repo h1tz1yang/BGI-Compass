@@ -58,7 +58,7 @@ async function preview(req) {
     if(req.op==='parseGoals') return m.parse(req.text,db,true);
     if(req.op==='bookDays') return {days:m.bookDays(db)};
     if(req.op==='theaterBudget')
-        return m.theaterBudget(req.roster,req.inventory,req.period,req.target,db,box.SAFE_DEFAULTS,Date.now());
+        return m.theaterBudget(req.roster,req.inventory,req.period,req.target,db,box.SAFE_DEFAULTS,Date.now(),req.goals,req.missing);
     const input=req.input?{...req.input}:{...parseDesktop(req.text,m,db),condensed:req.condensed??false,owned:req.owned===undefined?{}:req.owned};
     // Normalize only identical requests before approval. Conflicting targets still
     // reach convert's duplicate check, and host readback never rewrites the request.

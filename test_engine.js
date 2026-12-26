@@ -131,7 +131,8 @@ test('expiring season takes precedence in reminders without authorizing a boss',
     for(const m of [15,16,1440,1441]) {
         const db={...merged,hard:[{Begin:date(-60),End:date(m)}],windows:[win]};
         const p=sunday(grow.input,grow.cfg,db), q=sunday(hard.input,hard.cfg,db);
-        assert.equal(!!p.reminder,m>15&&m<=1440);
+        assert.equal(!!p.reminder,m<=1440);
+        if(m===15) assert.match(p.reminder,/停止排入/);
         assert.ok(p.tasks.length && p.tasks.every(t=>t.kind==='domain'));
         assert.equal(q.tasks[0]?.end,m>15?date(m):undefined);
     }
@@ -574,13 +575,14 @@ test('theater counts six unique trials, eligibility, tiers, shortages and stock-
     const trials=Object.fromEntries(period.opening.map((name,i)=>[name,i%2?1:90]));
     const calc=(n,target=0,inventory={})=>preview({op:'theaterBudget',period,target,inventory,
         roster:{...trials,...Object.fromEntries(ready.slice(0,n).map(n=>[n,70])),芭芭拉:68,北斗:60,枫原万叶:50,香菱:90}});
-    for(const [n,t] of [[0,10],[4,14],[8,18],[12,22],[13,22]]) {
+    for(const [n,t] of [[0,12],[4,16],[8,16],[12,22],[13,22]]) {
         const r=await calc(n);
-        assert.equal(r.count,6+n);
+        const easy=t<=14;
+        assert.equal(r.count,6+n+(easy?2:0));
         assert.equal(r.target,t);
-        assert.equal(r.gap,t-6-n);
-        assert.equal(r.shortage,Math.max(0,r.gap-3));
-        assert.deepEqual(Array.from(r.candidates,x=>x.name),['芭芭拉','北斗','枫原万叶']);
+        assert.equal(r.gap,t-r.count);
+        assert.equal(r.shortage,Math.max(0,r.gap-(easy?1:3)));
+        assert.deepEqual(Array.from(r.candidates,x=>x.name),easy?['枫原万叶']:['芭芭拉','北斗','枫原万叶']);
     }
     for(const t of [10,14,18,22]) assert.equal((await calc(13,t)).gap,Math.max(0,t-19));
     const one=(await preview({text:'北斗从60级到70级'})).report.plan;
@@ -591,6 +593,48 @@ test('theater counts six unique trials, eligibility, tiers, shortages and stock-
     assert.equal(result.candidates.find(x=>x.name==='北斗').resin,0);
     assert.equal(result.candidates.find(x=>x.name==='北斗').missing.length,0);
     await assert.rejects(calc(0,15));
+});
+test('theater uses the selected minimum level, counting each eligible name only once',async()=>{
+    const period={opening:['夜兰','夜兰','无此人'],special:['夜兰','枫原万叶','枫原万叶','行秋','可莉'],elements:['水元素']};
+    const roster={夜兰:1,行秋:70,芭芭拉:60,枫原万叶:69,香菱:90};
+    for(const [target,minimum,level] of [[8,8,60],[10,8,60],[12,12,60],[14,12,60],[16,16,70],[18,16,70],[22,22,70]]) {
+        const result=await preview({op:'theaterBudget',period,target,inventory:{},roster});
+        assert.equal(result.level,level);
+        assert.equal(result.minimum,minimum);
+        assert.equal(result.count,level===60?4:2);
+        assert.equal(result.shortage,target-4);
+        assert.deepEqual(Array.from(result.candidates,x=>x.name),level===60?[]:['枫原万叶','芭芭拉']);
+    }
+});
+test('theater compares resin, then level, then unmet shared resources and skips planned picks',async()=>{
+    const period={opening:[],special:[],elements:['水元素','雷元素','冰元素']};
+    const roster={芭芭拉:65,八重神子:65,凯亚:66,北斗:60};
+    const calc=goals=>preview({op:'theaterBudget',period,target:22,inventory:{},roster,goals});
+    const plain=await calc([]);
+    assert.deepEqual(Array.from(plain.candidates,x=>x.name),['凯亚','芭芭拉','八重神子','北斗']);
+    const goals=[{name:'雷电将军',from:80,to:90,talents:[1,8,8]},{name:'凯亚',from:66,to:70},{name:'北斗',from:60,to:60}];
+    const r=await calc(goals);
+    assert.equal(r.covered,1);
+    assert.deepEqual(Array.from(r.picks),['八重神子','芭芭拉']);
+    assert.match(r.candidates[1].reason,/雷电将军.*共刷/);
+    const materials=await calc([{name:'雷泽',from:60,to:70}]);
+    assert.match(materials.candidates.at(-1).reason,/与雷泽共用/);
+});
+test('stygian UTC boundaries follow Beijing 04:00, including normal season and the final minute',async()=>{
+    const {input,cfg}=await preview({text:'幽境困难'});
+    const reset=Date.parse('2026-12-28T04:00:00+08:00');
+    const win={Begin:'2026-12-25T20:00:00Z',End:'2026-12-27T20:00:00Z',WindowKind:'stygian-disorder-outbreak'};
+    const db={...merged,hard:[{...win,End:'2027-01-30T04:00:00+08:00'}],windows:[win]};
+    for(const [ms,urgent,canRun] of [[86400001,false,true],[86400000,true,true],[900001,true,true],
+            [900000,true,false],[1,true,false],[0,false,false],[-1,false,false]]) {
+        const plan=sunday(input,cfg,db,reset-ms);
+        assert.equal(!!plan.reminder,urgent);
+        assert.equal(plan.tasks.length,Number(canRun));
+        if(ms>0) assert.match(plan.notes.join(' '),/2026-12-28 04:00/);
+        else assert.match(plan.notes.join(' '),/爆发期 · 已过期/);
+    }
+    assert.equal(sunday(input,cfg,db,Date.parse(win.Begin)-1).tasks.length,0);
+    assert.equal(sunday(input,cfg,db,Date.parse(win.Begin)).tasks.length,1);
 });
 test('only a zero-cost route with an unambiguous failure can signal PATH_STUCK',async()=>{
     for (const [behavior,expected] of Object.entries({stuck:'PATH_STUCK',uncertain:'SPEND_MISMATCH',

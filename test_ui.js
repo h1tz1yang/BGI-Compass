@@ -287,6 +287,11 @@ async function test() {
     await click($('#poolAdd')); assert(await focus($('#find')));
     await $('#find').fill(guest); await click(button(guest,'#grid'));
     await $('#pool input').fill('60');
+    await click(button('轻简 8'));
+    await $('.theaterCount strong').waitFor();
+    assert.match(await $('.theaterCount strong').innerText(),/7 \/ 8 人/);
+    assert.equal(await $('.training').count(),0);
+    await click(button('卓越 22'));
     await click(button('＋ 加入养成'));
     assert.deepEqual(await names(),[first,second,guest]);
     assert.match(await $('#toast').innerText(),/加入养成计划/);

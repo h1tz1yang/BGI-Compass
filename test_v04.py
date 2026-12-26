@@ -162,6 +162,15 @@ class Integration(unittest.TestCase):
         self.assertEqual(result['theaterTarget'],22)
         self.assertFalse(result['plan']['tasks'])
 
+    def test_theater_uses_edited_pool_and_selected_level(self):
+        period=dict(item='剧诗',state='本期',opening=['香菱'],special=['可莉'],elements=['水元素'])
+        self.desk.workspace.update(roster={'行秋':60,'可莉':59},
+                                   accountChars={'芙宁娜':dict(level=58,talents=[1,1,1])})
+        with patch.object(desktop,'public_schedule',return_value=[period]):
+            result=self.desk.parse_nl('帮我凑够 8 人打剧诗')
+        self.assertEqual(result['theaterTarget'],8)
+        self.assertEqual([(g['characterName'],g['levelTo']) for g in result['plan']['goals']],[('可莉',60)])
+
     def test_unsafe_nested_options_are_atomic(self):
         for unsafe in [budget(True),budget(1,1),budget(5),budget(2,False,True),dict(budget(),fragile=True),
                        dict(budget(),transient=True),dict(budget(),maxResin=999)]:

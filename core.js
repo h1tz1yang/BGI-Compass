@@ -144,15 +144,16 @@ var Manager = (function () {
     function schedule(list,now) {
         const active=windowAt(list,now);
         const next=list.filter(r=>Date.parse(r.Begin)>now).sort((a,b)=>Date.parse(a.Begin)-Date.parse(b.Begin))[0];
-        const last=list.map(r=>r.End).sort().pop();
-        return active?'进行中，截止 '+active.End.slice(0,10):next?'下期 '+next.Begin.slice(0,10):'已过期 '+(last||'未知').slice(0,10);
+        const beijing=s=>new Date(Date.parse(s)+8*3600000).toISOString().slice(0,16).replace('T',' ');
+        return active?'进行中，截止 '+beijing(active.End):next?'下期 '+beijing(next.Begin):
+            list.length?'已过期，请更新排期':'暂无排期';
     }
     function theaterNotes(input,db,r,notes) {
         const elements={1:'火元素',2:'水元素',3:'草元素',4:'雷元素',5:'冰元素',7:'风元素',8:'岩元素'};
         const allowed=r.Elements.map(i=>elements[i]);
         const names=ids=>Object.keys(db.chars).filter(n=>ids.includes(db.chars[n].id));
         const opening=names(r.InitialAvatars), special=names(r.SpecialAvatars);
-        notes.push('可用元素：'+allowed.join('、'),'开幕角色（单列）：'+opening.join('、'),'特邀角色：'+special.join('、'));
+        notes.push('可用元素：'+allowed.join('、'),'开幕角色（免费试用）：'+opening.join('、'),'特邀角色：'+special.join('、'));
         const pool={...input.roster};
         for(const g of input.goals) if(g.from!==undefined) pool[g.name]=g.from;
         if(!Object.keys(pool).length) {
@@ -167,7 +168,11 @@ var Manager = (function () {
             else if(lv>=70) ready.push(label);
             else train.push(label+' → 70级');
         }
-        notes.push('按自有角色 70 级备战线估算，开幕角色不重复计入。各难度实际要求以游戏为准。',
+        const eligible=Object.keys(pool).filter(n=>!opening.includes(n)&&(special.includes(n)||allowed.includes(db.chars[n].element)));
+        const tiers=theaterTiers.map(([min,,level],i)=>['轻简','普通','困难','卓越'][i]+' '+
+            (opening.length+eligible.filter(n=>pool[n]>=level).length)+'/'+min+'（'+level+'级）');
+        notes.push('含开幕试用 '+opening.length+' 人 · '+tiers.join(' · '),
+            '以下按自有角色 70 级备战线估算，开幕角色不重复计入。',
             '符合元素或特邀且达标 '+ready.length+' 人：'+(ready.join('、')||'无'),
             '推荐补练（按差距从小到大）：'+(train.join('、')||'无'),
             '本期元素不符且非特邀：'+(excluded.join('、')||'无'));
@@ -443,11 +448,12 @@ var Manager = (function () {
         const win=windowAt(outbreaks,now), season=windowAt(db.hard,now);
         const end=win && season && (Date.parse(win.End)<Date.parse(season.End)?win.End:season.End);
         const left=Date.parse(end)-now;
-        const urgent=left>15*60000 && left<=86400000 && input.mode!=='theater';
-        const reminder=urgent?'幽境困难将在 24 小时内结束，建议先留出 20 原粹或 1 浓缩。':'';
+        const urgent=left>0 && left<=86400000 && input.mode!=='theater';
+        const reminder=!urgent?'':left<=15*60000?'幽境爆发期或赛季剩余不超过 15 分钟，已停止排入任务。':
+            '幽境困难将在 24 小时内结束，建议先留出 20 原粹或 1 浓缩。';
         if(reminder) notes.unshift(reminder);
         if(input.mode==='stygian') {
-            notes.push('幽境困难 · '+schedule(outbreaks,now), '仅领取一次，使用 20 原粹或 1 浓缩（等值 60 原粹）。');
+            notes.push('幽境赛季 · '+schedule(db.hard,now),'紊乱爆发期 · '+schedule(outbreaks,now), '仅领取一次，使用 20 原粹或 1 浓缩（等值 60 原粹）。');
             if(left>15*60000) tasks.push({kind:'stygian',boss:1,end});
             else notes.push('缺少有效赛季与爆发期交集，或剩余不超过 15 分钟，已禁止执行。');
         }
@@ -458,29 +464,64 @@ var Manager = (function () {
             items:estimateData.items,excluded:[...estimateData.excluded,...unavailable],unavailable};
         return {goals,gaps,tasks,notes,budget,day,reminder,mode:input.mode,resin:input.condensed?'condensed':'original'};
     }
-    // Each comparison starts from the same inventory. The combined growth plan spends it once.
-    function theaterBudget(roster,inventory,period,target,db,defaults,now) {
-        const opening=new Set(period.opening), special=new Set(period.special);
-        const ready=[], candidates=[];
+    // Minimum cast (including trials), optional preparation goal and required level.
+    const theaterTiers=[[8,10,60],[12,14,60],[16,18,70],[22,22,70]];
+    function theaterBudget(roster,inventory,period,target,db,defaults,now,goals=[],missing=0) {
+        const known=name=>Object.hasOwnProperty.call(db.chars,name);
+        const opening=new Set(period.opening.filter(known));
+        const special=new Set(period.special.filter(name=>known(name)&&!opening.has(name)));
+        const eligible=[];
         for(const [name,from] of Object.entries(roster)) {
-            const ch=db.chars[name];
-            check(ch && number(from,90),'角色池等级无效');
-            if(opening.has(name)||(!special.has(name)&&!period.elements.includes(ch.element))) continue;
-            if(from>=70) { ready.push(name); continue; }
-            const input={mode:'grow',goals:[{name,from,to:70}]};
-            const cfg=convert(input,db,defaults);
-            const rows=plan(input,cfg,db,defaults,now).gaps;
-            input.owned=Object.fromEntries(rows.filter(x=>Object.hasOwnProperty.call(inventory,x.name))
-                .map(x=>[x.name,inventory[x.name]]));
-            const result=plan(input,cfg,db,defaults,now);
-            candidates.push({name,from,resin:result.budget.total.resin,missing:result.budget.excluded});
+            check(known(name)&&number(from,90),'角色池等级无效');
+            if(!opening.has(name)&&(special.has(name)||period.elements.includes(db.chars[name].element)))
+                eligible.push([name,from]);
         }
-        candidates.sort((a,b)=>a.resin-b.resin||b.from-a.from||db.chars[a.name].id-db.chars[b.name].id);
-        const count=opening.size+ready.length, tiers=[10,14,18,22];
-        check(target===0||tiers.includes(target),'剧诗难度无效');
-        target=target||tiers.find(t=>t>count)||22;
-        const gap=Math.max(0,target-count);
-        return {ready,candidates,count,target,gap,shortage:Math.max(0,gap-candidates.length)};
+        const countAt=lv=>opening.size+eligible.filter(([,from])=>from>=lv).length;
+        if(target===0&&missing) {
+            const tier=theaterTiers.find(([,extra,lv])=>extra-countAt(lv)>=missing)||theaterTiers[3];
+            target=tier[0]-countAt(tier[2])>=missing?tier[0]:tier[1];
+        }
+        const tier=target===0?theaterTiers.find(([min,,lv])=>countAt(lv)<min)||theaterTiers[3]:
+            theaterTiers.find(([min,extra])=>target===min||target===extra);
+        check(tier,'剧诗难度无效');
+        const [minimum,extra,level]=tier;
+        target=target||minimum;
+        const planned=new Map(goals.map(g=>[g.name,g.to]));
+        // Compare each candidate against the same stock. Only the merged plan allocates stock once.
+        function estimateGrowth(list) {
+            const input={mode:'grow',goals:list}, cfg=convert(input,db,defaults);
+            const base=plan(input,cfg,db,defaults,now);
+            if(!Object.keys(inventory).length) return base;
+            input.owned=Object.fromEntries(base.gaps.filter(x=>Object.hasOwnProperty.call(inventory,x.name))
+                .map(x=>[x.name,inventory[x.name]]));
+            return plan(input,cfg,db,defaults,now);
+        }
+        const materials=new Map(), books=new Map();
+        if(goals.length) for(const row of estimateGrowth(goals).gaps) {
+            if(!row.gap) continue;
+            const name=goals[row.allocations.find(a=>a.gap).priority].name;
+            if(row.category==='talent-book') books.set(row.group,name);
+            if(['boss','local-specialty','enemy','gem'].includes(row.category)) materials.set(row.name,name);
+        }
+        const ready=[], candidates=[];
+        for(const [name,from] of eligible) {
+            if(from>=level) { ready.push(name); continue; }
+            const result=estimateGrowth([{name,from,to:level}]);
+            const common=result.gaps.find(x=>x.gap&&materials.has(x.name)&&materials.get(x.name)!==name);
+            const peer=books.get(result.goals[0].materials.talentBookName);
+            const shared=common?'与'+materials.get(common.name)+'共用'+common.name:
+                peer&&peer!==name?'后续天赋可与'+peer+'共刷':'';
+            const reason=shared||((level-from<=5?'只差 ':'还差 ')+(level-from)+' 级');
+            candidates.push({name,from,resin:result.budget.total.resin,missing:result.budget.excluded,
+                shared,reason,plannedTo:planned.get(name)||0});
+        }
+        candidates.sort((a,b)=>a.resin-b.resin||b.from-a.from||Number(!!b.shared)-Number(!!a.shared)||
+            db.chars[a.name].id-db.chars[b.name].id);
+        const count=opening.size+ready.length, gap=Math.max(0,target-count);
+        const covered=candidates.filter(x=>x.plannedTo>=level).length;
+        const picks=candidates.filter(x=>!x.plannedTo).slice(0,Math.max(0,gap-covered)).map(x=>x.name);
+        return {ready,candidates,count,target,gap,minimum,extra,level,covered,picks,
+            shortage:Math.max(0,gap-candidates.length)};
     }
     return {parse,convert,plan,check,same,schedule,theaterBudget,bookDays};
 })();

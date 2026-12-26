@@ -122,10 +122,10 @@ def require(condition, message='请求格式无效，请重新预览。'):
         raise ValueError(message)
 
 
-def schedule_status():
+def schedule_status(now=None):
     db = offline.catalog()
     local = offline.overrides()
-    now = datetime.now(timezone.utc)
+    now = now or datetime.now(timezone.utc)
     result = []
     for key, label in offline.LABELS.items():
         rows = local.get(key, db[key])
@@ -136,7 +136,7 @@ def schedule_status():
         state = service.period(rows, now).split('，')[0].split('（')[0] if rows else '无效，已停用'
         result.append(dict(item=label, state=state, source='本地导入' if key in local else '内置',
                            begin=row['Begin'] if row else '', end=row['End'] if row else ''))
-        if key == 'theater' and row:
+        if key == 'theater' and active:
             names = {v['id']: n for n,v in db['chars'].items()}
             result[-1].update(opening=[names[i] for i in row['InitialAvatars'] if i in names],
                               special=[names[i] for i in row['SpecialAvatars'] if i in names],
@@ -218,6 +218,8 @@ class Desk:
         self.workspace = offline.Workspace(state_dir if state_dir is not None else offline.local_dir('state'))
         self.ai = ai_planner.Planner(self.workspace.path.parent)
         self.workspace_revision = 0
+        self.training_offer = None
+        self.training_undo = {}
         self.qr = passport_qr.Login()
         self.account = mhy_sync.Account(self.workspace.path.parent)
         self.next_refresh = 0
@@ -519,6 +521,56 @@ class Desk:
                                tip='还缺 '+'、'.join(need) if need else '')
         return env
 
+    def theater_budget(self, body):
+        require(body.keys()=={'roster','target'} and type(body['target']) is int
+                and body['target'] in (0,8,10,12,14,16,18,22))
+        saved = self.workspace.data
+        self.workspace.validate({**saved,'roster':body['roster']})
+        period = schedule_status()[0]
+        require(period.get('opening'), '暂无本期名单，请更新排期。')
+        result = service.engine(op='theaterBudget',roster=body['roster'],target=body['target'],
+                                goals=saved['goals'],inventory=saved['owned'],period=period)
+        result.pop('schedules',None)
+        token = secrets.token_urlsafe()
+        offers = {r['name']:{'name':r['name'],'from':r['from'],'to':result['level']}
+                  for r in result['candidates'] if not r['plannedTo']}
+        self.training_offer = (token,period,body['roster'],saved['goals'],saved['owned'],offers,result['picks'])
+        return dict(result,period=period,offer=token)
+
+    def training(self, body, undo):
+        saved = self.workspace.data
+        token = body.get('token')
+        require(type(token) is str)
+        if undo:
+            require(body.keys()=={'token'} and token in self.training_undo, '撤回已失效。')
+            added = self.training_undo[token]
+            goals = [g for g in saved['goals'] if g not in added]
+            require(len(goals)<len(saved['goals']), '新增目标已修改或移除，保留当前计划。')
+        else:
+            require(body.keys()=={'token','names'} and self.training_offer, '请重新核对推荐。')
+            key,period,roster,prior,owned,offers,picks = self.training_offer
+            require(token==key and saved['roster']==roster and saved['goals']==prior and saved['owned']==owned
+                    and schedule_status()[0]==period, '排期、角色池或计划已更新，请重新核对。')
+            names = body['names']
+            require(type(names) is list and names and (len(names)==1 or names==picks)
+                    and all(type(n) is str and n in offers for n in names), '角色已加入或不在推荐中。')
+            added = [offers[n] for n in names]
+            goals = prior+added
+            require(len(goals)<=32, '计划最多容纳 32 人，请先整理已有目标。')
+        data = service.engine(input=dict(mode='grow',goals=goals,condensed=False),
+                              inventory=saved['owned'],breakdown=True) if goals else None
+        self.workspace.update(goals=goals)
+        self.reset_dialogue()
+        self.reset()
+        self.training_offer = None
+        if undo:
+            del self.training_undo[token]
+        else:
+            if len(self.training_undo)>=32:
+                self.training_undo.pop(next(iter(self.training_undo)))
+            self.training_undo[token] = added
+        return self.present(data) if data else {}
+
     def action(self, name, body):
         if name == 'preview':
             return self.preview(body)
@@ -537,16 +589,12 @@ class Desk:
             self.template = offline.group_template()
             return self.template
         require(not self.smoke, '自检模式禁止写入与执行。')
+        if name == 'schedules' and not body:
+            return dict(schedules=schedule_status())
         if name == 'theater_budget':
-            require(body.keys()=={'roster','target'} and type(body['target']) is int
-                    and body['target'] in (0,10,14,18,22))
-            self.workspace.validate({**self.workspace.data,'roster':body['roster']})
-            period = schedule_status()[0]
-            require(period.get('opening'), '暂无参考名单，请先导入剧诗排期。')
-            result = service.engine(op='theaterBudget',roster=body['roster'],target=body['target'],
-                                    inventory=self.workspace.data['owned'],period=period)
-            result.pop('schedules',None)
-            return dict(result,period=period)
+            return self.theater_budget(body)
+        if name in ('training_add','training_undo'):
+            return self.training(body, name=='training_undo')
         if name == 'install_start':
             require(body.keys() == {'path','confirmed'} and body['confirmed'] is True
                     and type(body['path']) is str and len(body['path']) <= 240)
@@ -735,12 +783,12 @@ class Desk:
             require(body.keys() == {'content'} and isinstance(body['content'], str))
             raw = body['content'].encode('utf-8')
             require(len(raw) <= offline.MAX_BYTES, '文件不能超过 512 KiB。')
-            self.reset()
             # Never accept filesystem paths from the browser. Reuse the original file validator.
             with tempfile.TemporaryDirectory() as folder:
                 path = Path(folder)/'schedule.json'
                 path.write_bytes(raw)
                 message = offline.import_schedule(path)
+            self.reset()
             return dict(message=message, schedules=schedule_status())
         if not self.data or body.get('ticket') != self.ticket:
             raise service.Failure('STALE_PREVIEW', '预览已失效，请重新体检并预览。')

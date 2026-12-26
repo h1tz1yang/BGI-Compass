@@ -198,6 +198,40 @@ class Compass(unittest.TestCase):
         self.assertEqual(len(dispatched),1)
         self.assertEqual(list(scripts.iterdir()),[])
 
+    def test_training_appends_only_unplanned_candidates_and_undo_preserves_edits(self):
+        write(self.target.parent/'schedules/theater.json',fixture()['schedule'])
+        goals = [{'name':'雷电将军','from':70,'to':90,'currentTalents':[1,6,6],'talents':[1,9,9],
+                  'weapon':{'name':'渔获','from':60,'to':90}}, {'name':'北斗','from':60,'to':70}]
+        self.desk.workspace.update(goals=goals,roster=ROSTER)
+        def budget():
+            return self.desk.action('theater_budget',dict(roster=self.desk.workspace.data['roster'],target=22))
+        result=budget()
+        self.assertEqual(result['covered'],1)
+        self.assertEqual(result['picks'],['芭芭拉','枫原万叶'])
+        with self.assertRaises(ValueError):
+            self.desk.action('training_add',dict(names=['北斗'],token=result['offer']))
+        request=dict(names=result['picks'],token=result['offer'])
+        self.desk.workspace.update(roster={**ROSTER,'芭芭拉':67})
+        with self.assertRaises(ValueError):
+            self.desk.action('training_add',request)
+        result=budget()
+        request=dict(names=result['picks'],token=result['offer'])
+        self.desk.action('training_add',request)
+        with self.assertRaises(ValueError):
+            self.desk.action('training_add',request)
+        saved=self.desk.workspace.data['goals']
+        self.assertEqual(saved[:2],goals)
+        self.assertEqual(saved[2],{'name':'芭芭拉','from':67,'to':70})
+        self.assertFalse(budget()['picks'])
+        edited=dict(saved[2],to=80)
+        self.desk.workspace.update(goals=goals+[edited,saved[3]])
+        undo=dict(token=result['offer'])
+        self.desk.action('training_undo',undo)
+        self.assertEqual(self.desk.workspace.data['goals'],goals+[edited])
+        with self.assertRaises(ValueError):
+            self.desk.action('training_undo',undo)
+        self.single.assert_not_called()
+
     def test_zero_delta_collection_evidence(self):
         req=dict(id='id',input=dict(condensed=True),task=dict(kind='collection'))
         job=dict(id=1,kind='javascript',running=False,cancelled=False,problem=False,results=[dict(status='succeeded')])
