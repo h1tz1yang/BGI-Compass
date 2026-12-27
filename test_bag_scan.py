@@ -130,6 +130,25 @@ class BagTests(unittest.TestCase):
         self.assertEqual(job.items[0]['name'],'摩拉')
         self.click.assert_not_called()
 
+    def test_require_unambiguous_bag_tab_before_input(self):
+        for title in ('背包','背包 / 武器','背包容量不足','背包 / 材料 / 养成道具','未打开背包 / 材料'):
+            self.reader.read.return_value = screen(name=title)
+            with self.subTest(title=title), self.assertRaisesRegex(ValueError,'未确认背包'):
+                self.job().collect()
+        self.click.assert_not_called()
+        self.scroll.assert_not_called()
+
+    def test_two_empty_bag_tabs_stop_without_claiming_completion(self):
+        one = grid([0])
+        for first in ([grid([])], [one,one,header(),detail('未收录物品',1),one]):
+            job = self.job()
+            self.reader.read.side_effect = [header(),*first,header('材料'),grid([])]
+            job.collect()
+            self.assertTrue(job.stop.is_set())
+            self.assertIn('连续两个', job.message)
+            self.assertNotIn('末页', job.message)
+            self.assertEqual([item['name'] for item in job.items], ['摩拉'])
+
     def test_empty_tab_and_stale_detail(self):
         job = self.job()
         self.reader.read.side_effect = [header(),grid([]),header('材料'),grid([0]),grid([0]),
@@ -146,6 +165,56 @@ class BagTests(unittest.TestCase):
 
 
 class Commands(unittest.TestCase):
+    def input_user(self):
+        user = Mock()
+        user.SetThreadDpiAwarenessContext.return_value = 1
+        user.WindowFromPoint.return_value = 7
+        user.GetSystemMetrics.side_effect = lambda key: {76:0,77:0,78:1920,79:1080}[key]
+        user.GetAsyncKeyState.return_value = 0
+        self.enterContext(patch.object(service.ctypes.windll,'user32',user))
+        self.enterContext(patch.object(service,'client_size',return_value=(1920,1080)))
+        self.enterContext(patch.object(service,'scan_foreground',return_value=True))
+        return user
+
+    def test_partial_click_only_releases_injected_down(self):
+        user = self.input_user()
+        for sent in (0,1,2,3):
+            with self.subTest(sent=sent):
+                job = scan.AutoScan()
+                user.SendInput.reset_mock()
+                user.SendInput.side_effect = [sent,1]
+                if sent == 3:
+                    service.scan_click(7,'level',job.stop)
+                else:
+                    with self.assertRaisesRegex(ValueError,'UIPI'):
+                        service.scan_click(7,'level',job.stop)
+                self.assertEqual(user.SendInput.call_count, 2 if sent==2 else 1)
+                if sent==2:
+                    count, events, size = user.SendInput.call_args.args
+                    self.assertEqual((count,len(events),events[0].mouse.flags),(1,1,4))
+        user.SendInput.side_effect = [2,0]
+        with self.assertRaisesRegex(ValueError,'手动'):
+            service.scan_click(7,'level',job.stop)
+
+    def test_recent_or_held_stop_key_latched_and_rechecked_before_input(self):
+        user = self.input_user()
+        for key in (0x1B,0x7B):
+            for bits in (1, -32768):
+                with self.subTest(key=key,bits=bits):
+                    job = scan.AutoScan()
+                    user.GetAsyncKeyState.side_effect = lambda code: bits if code==key else 0
+                    self.assertTrue(service.scan_key())
+                    with self.assertRaisesRegex(ValueError,'取消'):
+                        service.scan_click(7,'weapon',job.stop)
+                    with self.assertRaisesRegex(ValueError,'取消'):
+                        service.scan_scroll(7,'top',job.stop)
+                    job.deadline = 0
+                    job.guard()
+                    self.assertIn('Esc', job.message)
+                    user.GetAsyncKeyState.side_effect = None
+                    self.assertFalse(job.move('next'))
+        user.SendInput.assert_not_called()
+
     def test_scroll_obeys_foreground_keys_and_uipi(self):
         user = Mock()
         user.SetThreadDpiAwarenessContext.return_value = 1

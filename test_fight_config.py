@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import fight_config as fight
 
@@ -90,16 +91,68 @@ class FightConfigTest(unittest.TestCase):
         (self.folder / '编码错误.txt').write_bytes(b'\xff\x80')
         self.assertEqual(fight.match_strategies(self.root, ['钟离']), [])
 
-    def test_linked_directory_is_ignored(self):
-        outside = self.root / 'outside'
-        outside.mkdir()
-        (outside / '外部.txt').write_text('琴 e()', encoding='utf-8')
-        self.folder.parent.mkdir()
+    def link_folder(self, outside):
         if os.name == 'nt':
             import _winapi
             _winapi.CreateJunction(str(outside), str(self.folder))
         else:
             self.folder.symlink_to(outside, target_is_directory=True)
+
+    def test_directory_swapped_after_validation_is_rejected(self):
+        name = next(iter(fight._GENERIC))
+        outside = self.root / 'outside'
+        outside.mkdir()
+        self.folder.mkdir(parents=True)
+        original = fight.checked
+        def swap(*args):
+            path = original(*args)
+            self.folder.rename(self.root / 'old')
+            self.link_folder(outside)
+            return path
+        with patch.object(fight,'checked',side_effect=swap), self.assertRaises((ValueError,OSError)):
+            fight._publish(self.root,name,b'sample')
+        self.assertEqual(list(outside.iterdir()),[])
+
+    def test_directories_pinned_during_publish(self):
+        name = next(iter(fight._GENERIC))
+        self.folder.mkdir(parents=True)
+        outside = self.root / 'outside'
+        outside.mkdir()
+        old = self.root / 'old'
+        def try_swap(_):
+            if os.name == 'nt':
+                for folder in (self.folder, self.folder.parent, self.root):
+                    with self.assertRaises(PermissionError):
+                        folder.rename(folder.with_name(folder.name+'-renamed'))
+            else:
+                self.folder.rename(old)
+                self.link_folder(outside)
+            return 'stage'
+        with patch.object(fight.secrets,'token_hex',side_effect=try_swap) as swap:
+            self.assertTrue(fight._publish(self.root,name,b'sample'))
+            swap.assert_called_once()
+        self.assertEqual(list(outside.iterdir()),[])
+        actual = self.folder if os.name=='nt' else old
+        self.assertEqual((actual/name).read_bytes(),b'sample')
+        self.assertEqual(list(actual.iterdir()),[actual/name])
+
+    def test_concurrent_publisher_wins_without_overwrite(self):
+        name = next(iter(fight._GENERIC))
+        target = self.folder / name
+        def publish_first(_):
+            target.write_bytes(b'first')
+            return 'stage'
+        with patch.object(fight.secrets,'token_hex',side_effect=publish_first):
+            self.assertFalse(fight._publish(self.root,name,b'second'))
+        self.assertEqual(target.read_bytes(),b'first')
+        self.assertEqual(list(self.folder.iterdir()),[target])
+
+    def test_linked_directory_is_ignored(self):
+        outside = self.root / 'outside'
+        outside.mkdir()
+        (outside / '外部.txt').write_text('琴 e()', encoding='utf-8')
+        self.folder.parent.mkdir()
+        self.link_folder(outside)
         self.assertEqual(fight.match_strategies(self.root, ['琴']), [])
 
     def test_linked_file_is_never_followed(self):

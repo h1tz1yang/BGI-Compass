@@ -371,8 +371,13 @@ def scan_foreground(hwnd):
     return user.GetForegroundWindow() == hwnd and not user.IsIconic(wintypes.HWND(hwnd))
 
 
+# The watcher must latch a recent press before the input thread can poll again.
+SCAN_KEY_LOCK = threading.Lock()
+
+
 def scan_key():
-    return any(ctypes.windll.user32.GetAsyncKeyState(k) & 0x8000 for k in (0x1B,0x7B))
+    user = ctypes.windll.user32
+    return bool((user.GetAsyncKeyState(0x1B) | user.GetAsyncKeyState(0x7B)) & 0x8001)
 
 
 def scan_focus(hwnd):
@@ -409,18 +414,24 @@ def scan_click(hwnd, tab, stopped, *, wheel=0):
             inputs = (_Input*2)(move, _Input(0,_Mouse(0,0,wheel,0x0800)))
         else:
             inputs = (_Input*3)(move, _Input(0,_Mouse(0,0,0,2)), _Input(0,_Mouse(0,0,0,4)))
-        if stopped.is_set() or scan_key() or not scan_foreground(hwnd):
-            raise ValueError('已取消或切出游戏窗口。')
-        if user.SendInput(len(inputs),inputs,ctypes.sizeof(_Input)) != len(inputs):
+        with SCAN_KEY_LOCK:
+            if stopped.is_set() or not scan_foreground(hwnd) or scan_key():
+                raise ValueError('已取消或切出游戏窗口。')
+            sent = user.SendInput(len(inputs), inputs, ctypes.sizeof(_Input))
+        if sent != len(inputs):
+            if not wheel and sent == 2:  # MOVE and LEFTDOWN only. Never replay a click.
+                release = (_Input*1)(inputs[2])
+                if user.SendInput(1, release, ctypes.sizeof(_Input)) != 1:
+                    raise ValueError('Windows 未接受左键释放，请手动按下并松开鼠标左键。')
             raise ValueError('Windows 未接受输入，可能受权限或 UIPI 限制。')
     finally:
         if previous:
             user.SetThreadDpiAwarenessContext(ctypes.c_void_p(previous))
 
 
-def read_frame(*, scan=False, expected=None):
+def frame_source(expected=None):
     info = windows()
-    if expected and info.get('hwnd') != expected:
+    if expected is not None and info.get('hwnd') != expected:
         raise ValueError('游戏窗口已更换。')
     target, _ = onboarding.installations(info)
     if not target or not info.get('pid') or not info.get('runningPath') or Path(info['runningPath']) != target/'BetterGI.exe':
@@ -428,8 +439,15 @@ def read_frame(*, scan=False, expected=None):
     state = engine(op='ipc', sid=info['sid'])
     if state.get('processId') != info['pid'] or state.get('gameAttached') is not True:
         raise Failure('PIPE_DISCONNECTED', '未连接游戏，请在 BetterGI 启动截图器。')
-    if expected and (state.get('taskRunning') or state.get('inputBlocked')):
-        raise ValueError('BetterGI 任务运行中或输入受限。')
+    if expected is not None and (state.get('taskRunning') is not False
+                                 or state.get('inputBlocked') is not False
+                                 or state.get('actionsAllowed') is not True):
+        raise ValueError('无法确认 BetterGI 任务空闲、输入未受限且允许操作，已停止自动扫描。')
+    return info
+
+
+def read_frame(*, scan=False, expected=None):
+    info = frame_source(expected)
     size, _ = game_info(info['hwnd'])
     if scan:
         if not info['hwnd'] or not size or min(size) <= 0 or size[0]*9 != size[1]*16:

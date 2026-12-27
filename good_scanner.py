@@ -409,10 +409,11 @@ AUTO_LIMIT = 150
 
 def auto_frame(hwnd):
     rows = recognize(service.read_frame(scan=True, expected=hwnd)['image'])
-    menu = ''.join(clean(r['text']) for r in rows if r['side']=='left' and r['y']>=120)
-    item = extract(rows)
-    if not item and sum(label in menu for label in ('属性','武器','圣遗物','命之座','天赋')) < 2:
+    menu = {clean(r['text']).strip('·•|/<>›') for r in rows
+            if r['side']=='left' and 120 <= r['y'] < 520}
+    if len(menu.intersection({'属性','武器','圣遗物','命之座','天赋'})) < 2:
         raise ValueError('未确认角色页，请在游戏中按 C 打开角色属性。')
+    item = extract(rows)
     if item and item['kind']=='material':
         raise ValueError('请先按 C 打开角色页。')
     return item
@@ -444,9 +445,11 @@ class AutoScan:
 
     def guard(self):
         while not self.stop.wait(.03):
-            if service.scan_key():
-                self.finish('已按 Esc 或 F12 停止。')
-            elif self.hwnd and not service.scan_foreground(self.hwnd):
+            with service.SCAN_KEY_LOCK:
+                if service.scan_key():
+                    self.finish('已按 Esc 或 F12 停止。')
+                    return
+            if self.hwnd and not service.scan_foreground(self.hwnd):
                 self.finish('已切出游戏，自动扫描停止。可改用手动翻页。')
             elif time.monotonic()>self.deadline:
                 self.finish('进度窗口已断开，自动扫描停止。')
@@ -479,6 +482,7 @@ class AutoScan:
             self.name = item['name']
             seen.add(self.name)
             self.items.append(item)
+            empty = 0
             for tab in TABS[1:]:
                 if not self.move(tab):
                     return
@@ -487,6 +491,14 @@ class AutoScan:
                     return
                 if item and (item['name']!=self.name or item['kind']!=tab):
                     raise ValueError('角色或页签未按预期切换，请检查游戏窗口和输入权限。')
+                if (not item or (tab=='constellation' and item.get('constellation') is None)
+                        or (tab=='talent' and not any(item.get('talents', [])))):
+                    empty += 1
+                    if empty >= 2:
+                        self.finish('连续两个角色页签未识别到有效数据，已停止扫描，请手动核对。')
+                        return
+                else:
+                    empty = 0
                 if item:
                     self.items.append(item)
             if len(seen)>=AUTO_LIMIT:
@@ -505,6 +517,7 @@ class AutoScan:
             hwnd = service.windows().get('hwnd')
             if not hwnd:
                 raise ValueError('未连接游戏，请启动截图器并'+self.guide+'。')
+            service.frame_source(hwnd)
             if self.stop.is_set():
                 return
             service.scan_focus(hwnd)
@@ -656,8 +669,9 @@ BAG_COLUMNS = 8
 
 
 def bag_header(rows, tab=None):
-    header = ''.join(clean(r['text']) for r in rows if r['side']=='left')
-    if '背包' not in header:
+    header = ''.join(clean(r['text']) for r in sorted(rows, key=lambda r:r['y'])
+                     if r['side']=='left' and 0 <= r['y'] < 150)
+    if not any(re.fullmatch(r'背包[/|·:丨-]*' + label, header) for label in BAG_TABS.values()):
         raise ValueError('未确认背包，请按 B 打开背包并选择「养成道具」或「材料」。')
     if tab and BAG_TABS[tab] not in header:
         raise ValueError('未确认「'+BAG_TABS[tab]+'」标签，请检查游戏界面和输入权限。')
@@ -781,7 +795,6 @@ class BagScan(AutoScan):
     def scan_tab(self, reader):
         cells = self.grid(reader)
         if not cells:
-            self.empty_tabs.append(BAG_TABS[self.tab])
             return
         # The game remembers scroll position. Rewind before visiting the first row.
         for _ in range(40):
@@ -854,14 +867,22 @@ class BagScan(AutoScan):
                     if not self.move(tab):
                         return
                     header = bag_header(reader.read('header'),tab)
+                matched = self.checked - self.unread
                 self.scan_tab(reader)
+                if self.stop.is_set():
+                    return
+                if self.checked - self.unread == matched:
+                    self.empty_tabs.append(label)
+                    if len(self.empty_tabs) >= 2:
+                        self.finish('连续两个背包页签未识别到物品，已停止扫描，请手动核对库存。')
+                        return
         if self.targets is not None:
             missing = sum(map(len,self.targets.values()))
             message = f'仍有 {missing} 项缺口未确认，保留原库存。' if missing else '目标材料已全部读到，提前结束。'
         else:
             message = '已扫至背包末页。' if not self.empty_tabs else '已结束本次背包扫描。'
         if self.empty_tabs:
-            message += '「'+'、'.join(self.empty_tabs)+'」为空或未定位到网格，请手动核对。'
+            message += '「'+'、'.join(self.empty_tabs)+'」未识别到物品或未定位到网格，请手动核对。'
         if self.unread:
             message += f' 跳过 {self.unread} 格未匹配的物品。'
         self.finish(message)

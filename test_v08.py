@@ -30,6 +30,37 @@ def tabs(name):
 
 
 class ScannerTests(unittest.TestCase):
+    def test_character_menu_required_even_for_valid_level(self):
+        rows = screen('芙宁娜', '等级 80 / 90')
+        self.assertEqual(scan.extract(rows)['kind'], 'level')
+        with patch.object(service, 'read_frame', return_value={'image':'mock'}), \
+                patch.object(scan, 'recognize', return_value=rows), patch.object(service, 'scan_click') as click:
+            for label in (None, '属性', '属性'):
+                if label:
+                    rows.append(dict(side='left', y=190, text=label))
+                with self.assertRaisesRegex(ValueError, '未确认角色页'):
+                    scan.AutoScan().collect()
+            click.assert_not_called()
+            rows.append(dict(side='left', y=245, text='武器'))
+            self.assertEqual(scan.auto_frame(7), tabs('芙宁娜')[0])
+
+    def test_stop_after_two_empty_character_tabs(self):
+        level, weapon, constellation, talent = tabs('琴')
+        for frames in ([level, None, None], [level, None, dict(constellation, constellation=None)],
+                       [level, weapon, None, dict(talent, talents=[None]*3)]):
+            job = scan.AutoScan()
+            with patch.object(scan,'auto_frame',side_effect=frames), patch.object(job,'move',return_value=True) as move:
+                job.collect()
+            self.assertTrue(job.stop.is_set())
+            self.assertIn('连续两个', job.message)
+            self.assertEqual(job.items[0], level)
+            self.assertEqual(move.call_count, len(frames)-1)
+        job = scan.AutoScan()
+        with patch.object(scan,'auto_frame',side_effect=[level,None,dict(constellation,constellation=0),None]), \
+                patch.object(job,'move',return_value=True), patch.object(scan,'AUTO_LIMIT',1):
+            job.collect()
+        self.assertIn('上限', job.message)
+
     def test_zh_hans(self):
         rows = screen('安娜丝塔夏', '等级 90 / 90', name='冰元素 / 安娜丝塔霞')
         self.assertNotIn('review',scan.extract(rows))
@@ -155,6 +186,51 @@ class IntegrationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.desk.action('fight_subscribe',dict(path='untrusted'))
 
+    def test_body_pin_independent_of_index_and_body_origin(self):
+        with patch.object(fight.urllib.request,'build_opener') as http, patch.object(fight,'_publish') as publish:
+            op = http.return_value.open
+            for mirror in (False, True):
+                for pin in (None, '', '0'*64):
+                    with self.subTest(mirror=mirror,pin=pin), patch.dict(fight._GENERIC,{NAME:pin}):
+                        op.side_effect = ([TimeoutError()] if mirror else []) + [
+                            response(INDEX), response(SAMPLE), response(SAMPLE)]
+                        self.assertEqual(fight.subscribe(self.target)['failed'], [NAME])
+            publish.assert_not_called()
+            with patch.dict(fight._GENERIC,{NAME:hashlib.sha256(SAMPLE).hexdigest()}):
+                op.side_effect = [TimeoutError(),response(INDEX),response(SAMPLE)]
+                self.assertEqual(fight.subscribe(self.target)['added'], [NAME])
+                self.assertIn('raw.githubusercontent.com', op.call_args.args[0])
+                publish.assert_called_once_with(self.target, NAME, SAMPLE)
+
+    def test_auto_ipc_requires_explicit_permission_before_focus_and_each_frame(self):
+        service.windows.return_value.update(hwnd=7, sid='test')
+        state = dict(processId=100, gameAttached=True, taskRunning=False, inputBlocked=False, actionsAllowed=True)
+        with patch.object(service,'engine') as ipc, patch.object(service,'scan_focus') as focus, \
+                patch.object(service,'scan_click') as click, patch.object(scan,'BagReader') as reader:
+            ipc.return_value = state
+            self.assertEqual(service.frame_source(7)['hwnd'],7)
+            for field in ('taskRunning','inputBlocked','actionsAllowed'):
+                for value in (None, not state[field], int(state[field])):
+                    ipc.return_value = dict(state)
+                    if value is None:
+                        del ipc.return_value[field]
+                    else:
+                        ipc.return_value[field] = value
+                    with self.subTest(field=field,value=value):
+                        for job in (scan.AutoScan(), scan.BagScan()):
+                            lock = threading.Lock()
+                            lock.acquire()
+                            job.run(lock)
+                            self.assertFalse(lock.locked())
+                            self.assertIn('允许操作', job.message)
+                        with self.assertRaisesRegex(ValueError,'允许操作'):
+                            service.read_frame(scan=True,expected=7)
+                        self.assertEqual(service.frame_source()['hwnd'],7)
+            self.assertFalse(any(c.kwargs.get('frame') for c in ipc.call_args_list))
+            focus.assert_not_called()
+            click.assert_not_called()
+            reader.assert_not_called()
+
     def test_commands_do_not_dispatch(self):
         for text,kind in [('我想打最新的剧诗','theater'),('我要打卓越 22 人','theater'),('剧诗缺几个','theater'),
                           ('幽境什么时候结束','countdown'),('排一次幽境困难','reviewHard'),('扫描背包','scanBag'),
@@ -178,7 +254,8 @@ class IntegrationTests(unittest.TestCase):
             release.wait(3)
             return tabs('芙宁娜')[0]
         service.windows.return_value.update(hwnd=7)
-        with patch.object(service,'scan_focus'), patch.object(service,'scan_foreground',return_value=True), \
+        with patch.object(service,'frame_source'), patch.object(service,'scan_focus'), \
+                patch.object(service,'scan_foreground',return_value=True), \
                 patch.object(scan,'auto_frame',side_effect=capture), patch.object(service,'scan_click') as click:
             self.desk.action('auto_start',{})
             try:
@@ -235,7 +312,7 @@ def browser(interactive=False):
             return dict(checks=rows,blocks=[] if has else ['战斗策略'],setup=onboarding.options(info))
         service.health.side_effect=health
         dispatch=stack.enter_context(patch.object(service,'single',side_effect=AssertionError('no dispatch')))
-        for name in ('scan_focus','scan_foreground','scan_click','scan_scroll'):
+        for name in ('frame_source','scan_focus','scan_foreground','scan_click','scan_scroll'):
             stack.enter_context(patch.object(service,name,return_value=True))
         def bag_frame(mode, point=None):
             tab='材料' if server.desk.auto_scan.tab=='materials' else '养成道具'

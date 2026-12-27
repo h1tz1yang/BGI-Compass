@@ -1,4 +1,5 @@
 """匹配本地策略，按需从 BetterGI 官方脚本仓库新增通用策略。"""
+from contextlib import ExitStack
 from functools import lru_cache
 from pathlib import Path
 import re
@@ -6,7 +7,8 @@ import json
 import hashlib
 import http.client
 import os
-import tempfile
+import secrets
+import stat
 import urllib.request
 from urllib.parse import quote
 
@@ -169,7 +171,7 @@ def match_strategies(root, team_or_chars, domain=None):
                                uncovered=sorted(team - names) if len(team) <= 4 else []))
     return sorted(candidates, key=lambda c: (-c['score'], c['relative'].casefold(), c['relative']))
 
-# repo.json has no file hashes. A third-party CDN may serve only verified copies.
+# repo.json supplies a commit and filenames only. Pin the body for every origin.
 _GENERIC = {
     '全配队通用（日常向）.txt': '8f837b6a0020cdab38fad5b58a0ba22baa6b4a1cbdabde4f8f1cf0e6deac2d1f',
     '万能战斗策略（萌新推荐）.txt': 'cde82fcfed44b128bf5be429a58eefa74982391f8b9516f98cc5b449880f39e8',
@@ -195,9 +197,8 @@ def _download(ref, path, limit, verify):
                     continue
             if not raw or len(raw) > limit:
                 continue
-            if origin != _ORIGINS[0] and path != 'repo.json':
-                if hashlib.sha256(raw).hexdigest() != _GENERIC[Path(path).name]:
-                    continue
+            if path != 'repo.json' and hashlib.sha256(raw).hexdigest() != _GENERIC.get(Path(path).name):
+                continue
             return verify(raw)
         except (OSError, ValueError, RecursionError, KeyError, TypeError, http.client.HTTPException):
             continue
@@ -226,27 +227,110 @@ def _strategy_text(raw):
     return raw
 
 
-def _publish(root, name, raw):
-    folder = checked(root, _FOLDER)
-    folder.mkdir(parents=True, exist_ok=True)
-    path = checked(root, _FOLDER / name)
-    # Stage on the same volume. Publish without a replace even if another writer wins.
-    with tempfile.NamedTemporaryFile(dir=folder, delete=False) as stream:
-        temp = Path(stream.name)
+def _publish_windows(root, path, raw):
+    import ctypes
+    from ctypes import wintypes as win
+
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    create = kernel.CreateFileW
+    create.argtypes = (win.LPCWSTR, win.DWORD, win.DWORD, win.LPVOID, win.DWORD, win.DWORD, win.HANDLE)
+    create.restype = win.HANDLE
+    kernel.CloseHandle.argtypes = (win.HANDLE,)
+    kernel.WriteFile.argtypes = (win.HANDLE, win.LPCVOID, win.DWORD, win.LPDWORD, win.LPVOID)
+    set_info = kernel.SetFileInformationByHandle
+    set_info.argtypes = (win.HANDLE, ctypes.c_int, win.LPVOID, win.DWORD)
+
+    with ExitStack() as handles, ExitStack() as staging:
+        def open_handle(file, access, share, disposition, flags, owner=handles):
+            handle = create(str(file), access, share, None, disposition, flags, None)
+            if handle == win.HANDLE(-1).value:
+                raise ctypes.WinError(ctypes.get_last_error())
+            owner.callback(kernel.CloseHandle, handle)
+            return handle
+
+        # Lock each ancestor before creating/opening its child. No write/delete
+        # sharing: a directory cannot be renamed or made into a junction in use.
+        for folder in reversed(path.parents):
+            if folder == folder.parent:
+                continue
+            if root in folder.parents:
+                folder.mkdir(exist_ok=True)
+            # FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES (attributes alone do
+            # not participate in share checks), FILE_SHARE_READ, OPEN_EXISTING,
+            # FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT.
+            open_handle(folder, 0x81, 1, 3, 0x02000000 | 0x00200000,
+                        staging if folder == path.parent else handles)
+            info = folder.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                raise ValueError('策略目录不能包含链接。')
+        checked(root, _FOLDER / path.name)
+        temp = path.with_name(secrets.token_hex(16) + '.tmp')
+        # GENERIC_WRITE | DELETE, no sharing, CREATE_NEW. Keep the same handle
+        # through publication and cleanup so a swapped temporary file cannot win.
+        handle = open_handle(temp, 0x40000000 | 0x10000, 0, 1, 0)
+        published = False
         try:
-            stream.write(raw)
-            stream.close()
-            checked(root, _FOLDER / name)
-            if os.name == 'nt':
-                os.rename(temp, path)
-            else:
-                os.link(temp, path)
+            written = win.DWORD()
+            if not kernel.WriteFile(handle, raw, len(raw), ctypes.byref(written), None):
+                raise ctypes.WinError(ctypes.get_last_error())
+            if written.value != len(raw):
+                raise OSError('策略文件写入不完整。')
+            # Rename needs write sharing on the destination directory. Keep
+            # delete denied continuously, and only relax write sharing once
+            # the exclusive staging file prevents an empty-directory junction.
+            open_handle(path.parent, 0x81, 3, 3, 0x02000000 | 0x00200000)
+            staging.close()
+            target = str(path).encode('utf-16-le')
+
+            class RenameInfo(ctypes.Structure):
+                _fields_ = [('replace', win.DWORD), ('root', win.HANDLE), ('length', win.DWORD),
+                            ('name', ctypes.c_char * (len(target)+2))]
+
+            rename = RenameInfo(0, None, len(target))
+            ctypes.memmove(ctypes.addressof(rename) + RenameInfo.name.offset, target, len(target))
+            if not set_info(handle, 3, ctypes.byref(rename), ctypes.sizeof(rename)):  # FileRenameInfo
+                error = ctypes.get_last_error()
+                if error in (80, 183):  # ERROR_FILE_EXISTS / ERROR_ALREADY_EXISTS
+                    return False
+                raise ctypes.WinError(error)
+            published = True
+            return True
+        finally:
+            if not published:
+                delete = win.BOOL(True)
+                if not set_info(handle, 4, ctypes.byref(delete), ctypes.sizeof(delete)):  # FileDispositionInfo
+                    raise ctypes.WinError(ctypes.get_last_error())
+
+
+def _publish(root, name, raw):
+    if name not in _GENERIC:
+        raise ValueError('策略文件名无效。')
+    path = checked(root, _FOLDER / name)
+    if os.name == 'nt':
+        return _publish_windows(root, path, raw)
+
+    # Use descriptor-relative operations throughout, including mkdir and cleanup.
+    with ExitStack() as handles:
+        parent = None
+        for folder in reversed(path.parents):
+            if root in folder.parents:
+                try:
+                    os.mkdir(folder.name, dir_fd=parent)
+                except FileExistsError:
+                    pass
+            parent = os.open(folder.name or folder.anchor, os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+            handles.callback(os.close, parent)
+        temp = secrets.token_hex(16) + '.tmp'
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent)
+        try:
+            with os.fdopen(fd, 'wb') as stream:
+                stream.write(raw)
+            os.link(temp, name, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
             return True
         except FileExistsError:
             return False
         finally:
-            stream.close()
-            temp.unlink(missing_ok=True)
+            os.unlink(temp, dir_fd=parent)
 
 
 def subscribe(root):
