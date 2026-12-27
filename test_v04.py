@@ -18,6 +18,7 @@ from test_compass import REAL_SINGLE, sandbox, verified
 from test_ui import fixture
 
 TEAM = ['雷电将军','行秋','香菱','班尼特']
+TEAM_FIXTURE = '雷电将军 q()\n行秋 q()\n香菱 q()\n班尼特 q()\n'
 GOALS = [{'name':n,'from':70,'to':90,'currentTalents':[1,6,6],'talents':[1,9,9]} for n in TEAM]
 GOALS[0]['weapon'] = {'name':'渔获','from':60,'to':90}
 
@@ -172,7 +173,10 @@ class Integration(unittest.TestCase):
         self.assertEqual([(g['characterName'],g['levelTo']) for g in result['plan']['goals']],[('可莉',60)])
 
     def test_unsafe_nested_options_are_atomic(self):
-        for unsafe in [budget(True),budget(1,1),budget(5),budget(2,False,True),dict(budget(),fragile=True),
+        valid = choices()
+        valid['options'][2]['patch']['resinPlan'] = budget(5)
+        self.assertEqual(ai_planner.validate(valid,self.desk.workspace,'选一个')['options'][2]['patch']['resinPlan'],budget(5))
+        for unsafe in [budget(True),budget(1,1),budget(6),budget(2,False,True),dict(budget(),fragile=True),
                        dict(budget(),transient=True),dict(budget(),maxResin=999)]:
             bad = choices()
             bad['options'][2]['patch']['resinPlan'] = unsafe
@@ -198,7 +202,7 @@ class Integration(unittest.TestCase):
                 act(endpoint,{})
         self.assertFalse(list(folder.iterdir()))
         path=folder/'雷国.txt'
-        path.write_text('雷电将军 q()\n行秋 q()\n香菱 q()\n班尼特 q()\n','utf8')
+        path.write_text(TEAM_FIXTURE,'utf8')
         match=act('health',{})['env']['fight']
         self.assertEqual(match['selected'],'雷国')
         result=act('preview',dict(text='；'.join(n+'90级天赋188' for n in TEAM+['可莉']),roster={},owned={},

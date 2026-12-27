@@ -1,6 +1,8 @@
 """匹配本地策略，按需从 BetterGI 官方脚本仓库新增通用策略。"""
 from functools import lru_cache
+from itertools import combinations
 from pathlib import Path
+import hashlib
 import re
 import json
 
@@ -146,7 +148,7 @@ def match_strategies(root, team_or_chars, domain=None):
         if not matched:
             continue
         missing = names - team
-        if len(names) > 4 or '通用' in path.stem or '兜底' in path.stem:
+        if len(names) > 4 or any(k in path.stem for k in ('通用', '万能', '兜底')):
             kind, label, base = 'generic', '通用兜底', 0
         elif names == team or (len(team) > 4 and not missing):
             kind, label, base = 'exact', '完全匹配', 200
@@ -160,9 +162,103 @@ def match_strategies(root, team_or_chars, domain=None):
                       domain=3 if domain_hit else 0)
         candidates.append(dict(name=path.stem, path=str(path), relative=relative.as_posix(),
                                kind=kind, label=label, score=sum(points.values()), breakdown=points,
+                               digest=hashlib.sha256(raw).hexdigest(),
                                matched=sorted(matched), missing=sorted(missing), filenameMatches=filename,
                                uncovered=sorted(team - names) if len(team) <= 4 else []))
     return sorted(candidates, key=lambda c: (-c['score'], c['relative'].casefold(), c['relative']))
+
+# Count party protection at base constellation. Do not rely on self-healing,
+# weapons, or switching Furina away from her usual off-field damage stance.
+_SHIELD = set('钟离 诺艾尔 迪奥娜 辛焱 托马 绮良良 莱依拉 白术 茜特菈莉 蓝砚 塔利雅 伊涅芙 尼可 瓦列里 达妮卡'.split())
+_HEAL = set('琴 芭芭拉 班尼特 七七 迪奥娜 早柚 珊瑚宫心海 久岐忍 多莉 瑶瑶 米卡 白术 夏洛蒂 夏沃蕾 闲云 '
+            '希格雯 梦见月瑞希 爱可菲 伊法 雅珂达 莉奈娅 沃雅妮莎 阿罗夏'.split())
+_OFF_FIELD = set('香菱 行秋 菲谢尔 北斗 凯亚 阿贝多 雷电将军 珊瑚宫心海 八重神子 夜兰 久岐忍 纳西妲 瑶瑶 '
+                 '芙宁娜 千织 艾梅莉埃 欧洛伦 玛薇卡 爱可菲 伊涅芙 爱诺 杜林 哥伦比娅 莉奈娅 达妮卡 阿罗夏'.split())
+_AIM = set('安柏 甘雨 提纳里 林尼 赛索斯'.split())
+_MANUAL = set('胡桃 魈 基尼奇 玛拉妮 达达利亚 可莉'.split())
+_REACTIONS = [('水草雷','超绽放'), ('水火','蒸发'), ('草雷','激化'), ('水雷','感电'), ('水冰','冻结'),
+              ('火冰','融化'), ('水草','绽放'), ('冰雷','超导'), ('火雷','超载'), ('火草','燃烧')]
+
+
+def recommend_teams(levels, candidates):
+    """Return ranked previews. Only a native strategy covering all four can be adopted."""
+    chars = game_data.catalog()['chars']
+    levels = {n:v for n,v in levels.items() if n in chars and type(v) is int and 1 <= v <= 90}
+    if len(levels) < 4:
+        return [], '已知角色不足 4 名，请先同步角色和等级。'
+    sustain = (_SHIELD | _HEAL | {'希诺宁'}) & levels.keys()
+    if not sustain:
+        return [], '角色池中未找到可提供护盾或治疗的角色，请补充同步。'
+    elements = {n:chars[n]['element'][0] for n in levels}
+    def rank(n):
+        return (-levels[n] - 12*(n in _OFF_FIELD) + 48*(n in _AIM) + 24*(n in _MANUAL), n)
+
+    def protection(team):
+        shields, healers = team & _SHIELD, team & _HEAL
+        if '希诺宁' in team and sum(elements[n] in '水火冰雷' for n in team)>=2:
+            healers = healers | {'希诺宁'}
+        return shields, healers
+
+    # Include every dedicated strategy, even for low-level characters. For
+    # general files bound the search per distinct coverage set on large accounts.
+    choices = {}
+    pools = {}
+    for c in candidates:
+        names = frozenset(c['matched']).intersection(levels)
+        if c['kind']=='exact' and len(names)==4 and not c['missing'] and any(protection(names)):
+            choices.setdefault(names, c)
+        elif c['kind']=='generic' and len(names)>=4:
+            pools.setdefault(names, c)
+    for pool, strategy in [*pools.items(), (set(levels), None)]:
+        if strategy is None and choices:
+            break
+        if not pool & sustain:
+            continue
+        top = sorted(pool, key=rank)[:12]
+        top += sorted(pool & sustain, key=rank)[:4]
+        if '希诺宁' in pool:
+            top += sorted((n for n in pool if elements[n] in '水火冰雷'), key=rank)[:2]
+        for group in combinations(dict.fromkeys(top), 4):
+            team = frozenset(group)
+            if team & sustain and any(protection(team)):
+                choices.setdefault(team, strategy)
+
+    cards = []
+    for team, strategy in choices.items():
+        shields, healers = protection(team)
+        types = {elements[n] for n in team}
+        reaction = next((label for keys,label in _REACTIONS if types.issuperset(keys)), '')
+        if not reaction and types & set('水火冰雷'):
+            reaction = '扩散' if '风' in types else '结晶' if '岩' in types else ''
+        members = sorted(team, key=lambda n:(n in sustain, -levels[n], n))
+        off = [n for n in members if n in _OFF_FIELD]
+        aimed = team & _AIM
+        exact = strategy and strategy['kind']=='exact'
+        points = dict(练度=sum(levels[n] for n in team)//4,
+                      生存=15+5*bool(shields and healers)-6*(len(shields | healers)-1),
+                      脱手=4*len(off), 瞄准=-18*len(aimed), 手操=-9*len(team & _MANUAL),
+                      反应=10 if reaction else 0,
+                      策略=32 if exact else 8 if strategy else 0)
+        tags = [label for label,yes in [('护盾',shields),('治疗',healers),(reaction,reaction)] if yes]
+        reasons = []
+        if shields:
+            reasons.append(next(n for n in members if n in shields)+'提供护盾')
+        if healers:
+            reasons.append(next(n for n in members if n in healers)+'负责治疗')
+        if off and len(reasons)<2:
+            reasons.append('、'.join(off[:3])+'可脱手')
+        if aimed:
+            reasons.append('需留意瞄准')
+        cards.append(dict(team=members, levels=[levels[n] for n in members], tags=tags,
+                          score=sum(points.values()), breakdown=points, reason='，'.join(reasons),
+                          strategy=strategy['name'] if strategy else '',
+                          kind=strategy['kind'] if strategy else 'none',
+                          digest=strategy['digest'] if strategy else ''))
+    cards.sort(key=lambda c:(c['kind']!='exact', -c['score'], c['team']))
+    if not cards:
+        return [], '暂时无法组成有护盾或治疗的四人队，请补充同步。'
+    return cards[:3], '' if cards[0]['strategy'] else '尚无覆盖整队的策略。请订阅通用策略或导入已有策略。'
+
 
 # repo.json supplies a commit and filenames only. Pin the body for every origin.
 _GENERIC = {

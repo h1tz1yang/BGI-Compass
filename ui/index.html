@@ -119,7 +119,11 @@
   <article class="card diagnosis" id="lastResult" hidden></article>
   <article class="card" id="fight" tabindex="-1" hidden>
     <div class="fightHead"><div><h2>战斗策略</h2><small id="fightName"></small></div><b id="fightStatus"></b></div>
-    <div class="fightHead"><div id="fightTeam"></div><small>匹配现有战斗策略</small><button id="subscribeFight" class="primary">一键订阅通用策略</button><button id="fightAction" class="primary" hidden></button></div>
+    <div class="fightHead"><div id="fightTeam"></div><button id="fightDefault" class="link" hidden>恢复默认</button><button id="subscribeFight" class="soft">一键订阅通用策略</button><button id="fightAction" class="primary" hidden></button></div>
+    <section id="afk" tabindex="-1" aria-labelledby="afkTitle">
+      <div class="fightHead"><h3 id="afkTitle">推荐挂机配队</h3><small>仅匹配现有战斗策略 · 采用后请在游戏内切换队伍</small></div>
+      <div id="afkHint"></div><div id="afkCards"></div>
+    </section>
   </article>
   <div id="checks"></div>
   <div id="accountHome"><article class="card" id="account">

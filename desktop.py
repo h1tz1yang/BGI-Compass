@@ -244,6 +244,7 @@ class Desk:
         self.launch_sid = None
         self.template = None
         self.strategy = ''
+        self.afk = None  # Session only. Never write party metadata into a user's draft.
         self.reset_dialogue()
         self.reset()
 
@@ -357,6 +358,8 @@ class Desk:
         self.history = self.history[-3:] + [{k:v for k,v in self.intent.items() if k!='teamStrategy'}]
         requested = intent.get('teamStrategy', '')
         self.strategy = requested if service.valid_strategy(requested) else ''
+        if self.strategy:
+            self.afk = None
         return dict(self.present(data), summary=summary, questions=[],
                     **{k:v for k,v in self.intent.items() if k not in ('mode','goals')})
 
@@ -488,19 +491,43 @@ class Desk:
         self.advance_revision()
         return dict(self.account_state(), goalsChanged=changed)
 
-    def fight_team(self):
+    def fight_levels(self):
         saved = self.workspace.data
-        account = saved['accountChars']
+        return {**{n:c['level'] for n,c in saved['accountChars'].items()}, **saved['roster']}
+
+    def fight_team(self):
+        if self.afk:
+            return list(self.afk[0])
+        saved = self.workspace.data
+        levels = self.fight_levels()
         goals = [g['name'] for g in saved['goals']]
-        by_level = sorted(account, key=lambda n: -account[n]['level'])
+        by_level = sorted(levels, key=lambda n: -levels[n])
         return list(dict.fromkeys(goals + by_level))
+
+    @staticmethod
+    def fight_candidates(root, pool, domain=None):
+        # The native API appends .txt to a basename directly under AutoFight.
+        return [c for c in fight_config.match_strategies(root, pool, domain)
+                if Path(c['relative']).parent == Path('User/AutoFight') and service.valid_strategy(c['name'])]
+
+    def fight_recommendations(self, root):
+        levels = self.fight_levels()
+        candidates = self.fight_candidates(root, levels) if len(levels)>=4 else []
+        return fight_config.recommend_teams(levels, candidates)
 
     def fight_status(self, root, domain=None):
         pool = self.fight_team()
-        candidates = fight_config.match_strategies(root, pool, domain)
-        # The native API appends .txt to a basename directly under AutoFight.
-        candidates = [c for c in candidates if Path(c['relative']).parent == Path('User/AutoFight')
-                      and service.valid_strategy(c['name'])]
+        candidates = self.fight_candidates(root, pool, domain)
+        if self.afk:
+            team, binding = self.afk
+            name = binding['name']
+            valid = (set(team) <= self.fight_levels().keys() and root and Path(root)==binding['root']
+                     and any(c['name']==name and c['digest']==binding['digest'] and not c['uncovered']
+                             and c['kind'] in ('exact','generic') for c in candidates))
+            return dict(team=pool, adopted=True, requested=name, installed=bool(root), name=name,
+                        status='已匹配' if valid else '需重新选择', selected=name if valid else '',
+                        hint='' if valid else '角色池或策略已变化，请重新选择挂机配队或恢复默认。',
+                        matched=pool if valid else [], missing=[])
         if self.strategy:
             candidates.sort(key=lambda c: c['name'] != self.strategy)
         best = candidates[0] if candidates else None
@@ -519,6 +546,10 @@ class Desk:
         saved = self.workspace.data
         target = (env.get('setup') or {}).get('target')
         env['fight'] = self.fight_status(target)
+        cards, hint = self.fight_recommendations(target)
+        for card in cards:
+            card.pop('digest')
+        env['fight'].update(recommendations=cards, recommendationHint=hint)
         categories = {'地方特产路线':'specialty','敌人与魔物路线':'enemy'}
         route_rows = [row for row in env['checks'] if row['item'] in categories]
         engine_blocked = any(row['item']=='规划引擎' and row['state']=='block' for row in env['checks'])
@@ -710,6 +741,25 @@ class Desk:
             return self.revert_sync(body['token'])
         if name == 'mcp_focus' and not body:
             return service.focus_bettergi()
+        if name == 'fight_adopt':
+            require(body.keys()=={'team','strategy'} and type(body['team']) is list
+                    and service.valid_strategy(body['strategy']))
+            target, _ = onboarding.installations(service.windows())
+            cards, _ = self.fight_recommendations(target)
+            chosen = next((c for c in cards if c['team']==body['team'] and c['strategy']==body['strategy']), None)
+            require(chosen, '推荐已变化，请重新检查角色和策略。')
+            binding = service.strategy_binding(Path(target), body['strategy'])
+            require(binding['digest']==chosen['digest'], '战斗策略已变化，请重新选择。')
+            self.afk = (tuple(chosen['team']), binding)
+            if self.intent:
+                self.intent.pop('teamStrategy', None)
+            self.strategy = ''
+            self.reset()
+            return dict(env=self.setup_health())
+        if name == 'fight_default' and not body:
+            self.afk = None
+            self.reset()
+            return dict(env=self.setup_health())
         if name == 'fight_subscribe' and not body:
             self.reset()
             target, _ = onboarding.installations(service.windows())
@@ -847,6 +897,7 @@ class Desk:
         if name == 'clear' and not body:
             self.reset_dialogue()
             self.strategy = ''
+            self.afk = None
             self.reset()
             self.workspace.update(goals=[])
             return {}
@@ -900,6 +951,7 @@ class Desk:
             self.approval = None
             index = body.get('index')
             legacy = body.keys()=={'ticket','index'}
+            require(not (legacy and self.afk), '请使用完整确认框核对挂机配队。')
             require(legacy or body.keys()=={'ticket','index','rounds','collect'})
             require(type(index) is int and 0 <= index < len(plan['tasks']))
             task = plan['tasks'][index]
@@ -922,12 +974,16 @@ class Desk:
             review['equivalent'] = service.CONDENSED_VALUE if plan['resin']=='condensed' else review['limit']
             if not legacy:
                 match = self.fight_status(self.fight_root, task.get('domain'))
+                if self.afk:
+                    require(match['selected'], match['hint'])
+                    review['team'] = match['team']
                 review['strategy'] = match['selected']
                 review['strategyStatus'] = match['status']
                 if match['hint']:
                     review['strategyHint'] = match['hint']
                 if match['selected']:
                     self.data['fight'] = service.strategy_binding(Path(self.fight_root), match['selected'])
+                    require(not self.afk or self.data['fight']==self.afk[1], '战斗策略已变化，请重新选择。')
                 else:
                     self.data.pop('fight', None)
             else:
@@ -1224,7 +1280,7 @@ def smoke(server):
         info = request(server, 'info', key)[1]
         require(len(info['schedules']) == 3 and not info['mhy']['hasCookie']
                 and info['install']['stage'] == 'idle' and info['workspace']['accountChars'] == {})
-        for endpoint in ('install_start', 'good_scan', 'auto_start', 'relaunch_admin', 'fight_subscribe', 'good_generate', 'mhy_sync', 'mhy_clear', 'mhy_qr_start', 'mhy_qr_poll', 'mhy_qr_cancel', 'sync_undo'):
+        for endpoint in ('install_start', 'good_scan', 'auto_start', 'relaunch_admin', 'fight_subscribe', 'fight_adopt', 'fight_default', 'good_generate', 'mhy_sync', 'mhy_clear', 'mhy_qr_start', 'mhy_qr_poll', 'mhy_qr_cancel', 'sync_undo'):
             require(request(server, endpoint, key)[0] == 400)
         require(request(server, 'template', key)[1]['projects'][0]['status'] == 'Disabled')
         status, result = request(server, 'preview', key, dict(text=EXAMPLE, owned={}, roster={}, condensed=False, inspect=False))

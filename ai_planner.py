@@ -25,7 +25,7 @@ text 是原话。若有 replies，依次结合追问 questions 和用户补充 a
 只返回一个 JSON 对象，不加 Markdown。控制软件时只返回 {"actions":[{"type":"theater","target":0}]}，一次一个动作。
 剧诗用 theater（target 为 0 自动选难度，或 8/10/12/14/16/18/22）。幽境倒计时 countdown，排幽境困难 reviewHard。
 自动扫描全角色、自动扫描背包或材料、只扫缺的材料、扫描全部材料、手动翻页、导入最新 GOOD、选择文件分别用 autoScan、scanBag、scanMissingBag、scanAllBag、manualScan、latestGood、importFile。
-订阅官方通用策略用 subscribe，补路线 routes，检查 check，准备页 setup，活动页 activity，主题 light 或 dark。
+推荐挂机配队用 recommendTeam，仅展示候选。订阅官方通用策略用 subscribe，补路线 routes，检查 check，准备页 setup，活动页 activity，主题 light 或 dark。
 今日推荐用 reviewToday，指定秘境用 reviewDomain 并给 domain 和布尔 condensed。只能请求打开核对框，绝不授权或执行。
 规划需求的字段为 mode、goals、summary、questions、quickReplies、options、resinPlan、theaterTarget、teamStrategy。
 以 current 为当前计划，history 为最近几轮已核验目标，choices 为上轮可选方案。按原话相对修改，删除武器时只删 weapon，先练时调整顺序，别刷时移除对应角色。改角色须给出完整新 goals，其余不变字段可省略。选第几个时基于该方案继续修改。
@@ -633,6 +633,7 @@ _CONTROLS = {
     'latestGood': r'导入最新的?GOOD(?:文件)?',
     'importFile': r'导入(?:GOOD)?文件',
     'subscribe': r'(?:一键)?订阅通用(?:战斗)?策略',
+    'recommendTeam': r'(?:推荐|配个|配一个|配一套|看看)?(?:挂机|自动战斗)(?:配队|队伍?|阵容)|(?:推荐)?自动配队',
     'routes': r'(?:自动|一键)?备齐(?:采集)?路线',
     'check': r'重新检查|检查环境',
     'setup': r'(?:切到|切换到|打开|去)准备页?',

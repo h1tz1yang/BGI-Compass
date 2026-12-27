@@ -591,6 +591,7 @@ async function acceptSync(result, plan=false, silent=false) {
       await writeDraft();
     }
   }
+  if (!$('setup').hidden && !wizardStep && !silent) await refresh();
 }
 function importBag(files, account=false) {
   work(async()=>{
@@ -2010,19 +2011,54 @@ function strategyAction() {
     else openPage('setup','connection');
   },'primary');
 }
+async function selectFight(card) {
+  const result = card ? await api('fight_adopt',{team:card.team,strategy:card.strategy}) : await api('fight_default');
+  ticket = null;
+  env = result.env;
+  renderChecks();
+  focusAfterWork = $('fight');
+  $('fight').scrollIntoView({block:'nearest'});
+  toast(!card?'已恢复默认策略选择':env.fight.selected?'已采用，请在游戏内切换到这支队伍。':env.fight.hint);
+}
+function renderRecommendations(fight) {
+  const cards = fight.recommendations || [];
+  $('afkHint').replaceChildren(fight.recommendationHint || '');
+  if (!cards.length) $('afkHint').append(
+    button('自动扫描全角色',()=>startScan(null,true),'primary'),
+    button('导入 GOOD',()=>$('accountFile').click(),'soft'));
+  $('afkCards').replaceChildren(...cards.map((card,i)=>{
+    const active = fight.adopted && fight.selected===card.strategy && card.team.every((n,k)=>n===fight.team[k]);
+    const faces = card.team.map((n,k)=>span('afkMember',portrait(n),span('',n),small('Lv. '+card.levels[k])));
+    const tags = card.tags.map(t=>span('afkTag',t));
+    const details = Object.entries(card.breakdown).filter(([,v])=>v).map(([k,v])=>k+' '+v).join(' · ');
+    const score = el('details','afkScore',el('summary','',card.score+' 分'),small(details));
+    const use = button(active?'已采用':card.strategy?'使用此配队':'等待匹配策略',()=>work(()=>selectFight(card)),
+      active?'soft':i===0?'primary':'soft');
+    use.disabled = !!active || !card.strategy;
+    const source = card.kind==='exact'?'专配':card.kind==='generic'?'通用':'待匹配';
+    return el('article','afkCard'+(active?' adopted':''),
+      el('div','afkTop',strong('方案 '+(i+1)),...tags,score),
+      el('div','afkFaces',...faces),small(card.reason),
+      el('div','afkStrategy',span('',source),card.strategy || '未找到覆盖四人的策略'),use);
+  }));
+}
 function renderFight(fight) {
   $('fight').hidden = !fight;
   if (!fight) return;
   $('fightStatus').textContent = fight.status;
-  $('fightStatus').className = fight.selected || fight.status==='通用兜底'?'ok':'warn';
-  const hint = fight.requested && !fight.selected ? '未匹配到「'+fight.requested+'」 · ' : '';
+  $('fightStatus').className = fight.selected || (fight.status==='通用兜底' && fight.matched.length>=4)?'ok':'warn';
+  renderRecommendations(fight);
+  $('fightDefault').hidden = !fight.adopted;
+  const hint = fight.adopted?'使用策略 · ':fight.requested && !fight.selected ? '未匹配到「'+fight.requested+'」 · ' : '';
   const details = [fight.name || (!fight.team.length ? '在养成页添加目标或同步角色' : '')];
   if (fight.missing.length) details.push('缺少 '+fight.missing.join('、'));
   $('fightTeam').replaceChildren(...fight.team.map(n=>span('',portrait(n),n)));
+  if (fight.adopted) $('fightTeam').prepend(strong(fight.selected?'当前挂机配队':'原挂机配队'));
+  else if (fight.team.length) $('fightTeam').prepend(strong('匹配参考'));
   if (fight.matched.length && !fight.selected) {
     details.push('已覆盖 '+fight.matched.slice(0,4).join('、'));
   }
-  $('fightName').textContent = hint + [...details, fight.hint && '可从 BetterGI 官方仓库订阅通用策略，同名文件会保留。'].filter(Boolean).join(' · ');
+  $('fightName').textContent = hint + [...details, fight.adopted?fight.hint:fight.hint && '可从 BetterGI 官方仓库订阅通用策略，同名文件会保留。'].filter(Boolean).join(' · ');
   $('fightName').title = fight.hint || '';
   const action = fight.team.length ? strategyAction() : button('选择角色',()=>{ openPage('planner'); picker(); },'primary');
   action.id = 'fightAction';
@@ -2250,6 +2286,8 @@ async function prepare() {
   $('reviewFight').textContent = '战斗策略 · '+(approval.strategy || '根据队伍自动选择')+
     (approval.strategyStatus?'（'+approval.strategyStatus+'）':'');
   if (approval.strategyHint) $('reviewFight').append(small(approval.strategyHint));
+  if (approval.team) $('reviewFight').prepend(
+    el('div','reviewTeam',strong('当前挂机配队 · '+approval.team.join('、')),small('请确认游戏内已切换到这支队伍。')));
   $('reviewSteps').replaceChildren(...approval.steps.map((step,i)=>el('li','',step+
     (i<rounds?(condensed?' · 1 浓缩（60）':' · '+cost+' 原粹'):''))));
   $('missingRoutes').textContent = approval.missing.length?'缺少路线，已跳过 '+approval.missing.join('、'):'';
@@ -2437,6 +2475,13 @@ async function performAction(result,text) {
     openPage('setup','account');
     if (action.type==='latestGood') return loadLatest(true);
     return $('accountFile').click();
+  }
+  if (action.type==='recommendTeam') {
+    openPage('setup','fight');
+    await refresh();
+    $('afk').scrollIntoView({block:'center'});
+    focusAfterWork = $('afk');
+    return;
   }
   if (action.type==='subscribe') {
     openPage('setup','fight');
@@ -2694,6 +2739,7 @@ function bind() {
   for (const b of all('nav button')) b.onclick = ()=>openPage(b.dataset.page);
   $('live').onclick = ()=>openPage('setup');
   $('subscribeFight').onclick = ()=>work(subscribeFight);
+  $('fightDefault').onclick = ()=>work(()=>selectFight(null));
   $('setupLink').onclick = ()=>openPage('setup',env && !env.reason?'fight':undefined);
   $('planNext').onclick = ()=>{
     if (returnToSync) {
