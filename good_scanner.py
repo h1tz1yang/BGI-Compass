@@ -1,4 +1,4 @@
-"""Local frame recognition and opt-in, foreground-only character navigation."""
+"""Local frame recognition and opt-in, foreground-only game navigation."""
 import base64
 import hashlib
 from functools import lru_cache
@@ -19,7 +19,7 @@ import service
 
 
 # Fixed script only. Image bytes travel over stdin, never via arguments or files.
-_OCR = r"""
+_OCR_INIT = r"""
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
@@ -39,6 +39,30 @@ function Wait-WinRT($operation, [Type]$type) {
   $task = $asTask.MakeGenericMethod($type).Invoke($null,@($operation))
   $task.GetAwaiter().GetResult()
 }
+function Read-Text($bitmap) {
+  $png = [IO.MemoryStream]::new()
+  $bitmap.Save($png,[Drawing.Imaging.ImageFormat]::Png)
+  $stream = [Windows.Storage.Streams.InMemoryRandomAccessStream,Windows.Storage.Streams,ContentType=WindowsRuntime]::new()
+  $writer = [Windows.Storage.Streams.DataWriter,Windows.Storage.Streams,ContentType=WindowsRuntime]::new($stream)
+  $writer.WriteBytes($png.ToArray())
+  $null = Wait-WinRT $writer.StoreAsync() ([uint32])
+  $null = $writer.DetachStream()
+  $stream.Seek(0)
+  $decoderType = [Windows.Graphics.Imaging.BitmapDecoder,Windows.Graphics.Imaging,ContentType=WindowsRuntime]
+  $decoder = Wait-WinRT ($decoderType::CreateAsync($stream)) $decoderType
+  $soft = Wait-WinRT $decoder.GetSoftwareBitmapAsync() ([Windows.Graphics.Imaging.SoftwareBitmap,Windows.Graphics.Imaging,ContentType=WindowsRuntime])
+  try {
+    Wait-WinRT $engine.RecognizeAsync($soft) ([Windows.Media.Ocr.OcrResult,Windows.Foundation,ContentType=WindowsRuntime])
+  } finally {
+    $soft.Dispose()
+    $writer.Dispose()
+    $stream.Dispose()
+    $png.Dispose()
+  }
+}
+"""
+
+_OCR = _OCR_INIT + r"""
 $bytes = [Convert]::FromBase64String([Console]::In.ReadToEnd())
 $src = [Drawing.Image]::FromStream([IO.MemoryStream]::new($bytes))
 if ($src.Width*9 -ne $src.Height*16) { exit 4 }
@@ -65,19 +89,8 @@ $raw = [byte[]]::new(280*425*4)
 [Runtime.InteropServices.Marshal]::Copy($bits.Scan0,$raw,0,$raw.Length)
 $strip.UnlockBits($bits)
 $strip.Dispose()
-$png = [IO.MemoryStream]::new()
-$bitmap.Save($png,[Drawing.Imaging.ImageFormat]::Png)
+$result = Read-Text $bitmap
 $bitmap.Dispose()
-$stream = [Windows.Storage.Streams.InMemoryRandomAccessStream,Windows.Storage.Streams,ContentType=WindowsRuntime]::new()
-$writer = [Windows.Storage.Streams.DataWriter,Windows.Storage.Streams,ContentType=WindowsRuntime]::new($stream)
-$writer.WriteBytes($png.ToArray())
-$null = Wait-WinRT $writer.StoreAsync() ([uint32])
-$null = $writer.DetachStream()
-$stream.Seek(0)
-$decoderType = [Windows.Graphics.Imaging.BitmapDecoder,Windows.Graphics.Imaging,ContentType=WindowsRuntime]
-$decoder = Wait-WinRT ($decoderType::CreateAsync($stream)) $decoderType
-$soft = Wait-WinRT $decoder.GetSoftwareBitmapAsync() ([Windows.Graphics.Imaging.SoftwareBitmap,Windows.Graphics.Imaging,ContentType=WindowsRuntime])
-$result = Wait-WinRT $engine.RecognizeAsync($soft) ([Windows.Media.Ocr.OcrResult,Windows.Foundation,ContentType=WindowsRuntime])
 $rows = foreach ($line in $result.Lines) {
   foreach ($side in @('left','right')) {
     $words = @($line.Words | Where-Object { ($_.BoundingRect.X -lt 580) -eq ($side -eq 'left') })
@@ -407,6 +420,8 @@ def auto_frame(hwnd):
 
 class AutoScan:
     """One foreground session. Cancellation and status never wait for OCR or IPC."""
+    guide = '按 C 打开角色页'
+
     def __init__(self):
         self.stop = threading.Event()
         self.lock = threading.Lock()
@@ -489,7 +504,7 @@ class AutoScan:
             watcher.start()
             hwnd = service.windows().get('hwnd')
             if not hwnd:
-                raise ValueError('未连接游戏，请启动截图器并按 C 打开角色页。')
+                raise ValueError('未连接游戏，请启动截图器并'+self.guide+'。')
             if self.stop.is_set():
                 return
             service.scan_focus(hwnd)
@@ -501,6 +516,355 @@ class AutoScan:
         finally:
             self.finish('自动扫描已停止，请核对结果或改用手动翻页。')
             scan_lock.release()
+
+
+
+# Reuse a single local WinRT engine for an entire bag scan. Grid-only requests
+# return a thumbnail without invoking OCR. The pipe never carries user scripts.
+_BAG_OCR = _OCR_INIT + r"""
+function Draw-Crop($x,$y,$w,$h,$dx,$dy,$zoom) {
+  $g.DrawImage($src,[Drawing.RectangleF]::new($dx,$dy,($w*$zoom),($h*$zoom)),
+    [Drawing.RectangleF]::new(($x*$scale),($y*$scale),($w*$scale),($h*$scale)),[Drawing.GraphicsUnit]::Pixel)
+}
+while ($null -ne ($line = [Console]::In.ReadLine())) {
+  $mode,$x,$y,$data = $line.Split('|')
+  $buffer = [IO.MemoryStream]::new([Convert]::FromBase64String($data))
+  $src = [Drawing.Image]::FromStream($buffer)
+  if ($src.Width*9 -ne $src.Height*16) { exit 4 }
+  $scale = $src.Height / 1080.0
+  if ($mode -eq 'grid') {
+    $thumb = [Drawing.Bitmap]::new(480,270,[Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $g = [Drawing.Graphics]::FromImage($thumb)
+    $g.DrawImage($src,0,0,480,270)
+    $g.Dispose()
+    $bits = $thumb.LockBits([Drawing.Rectangle]::new(0,0,480,270),[Drawing.Imaging.ImageLockMode]::ReadOnly,$thumb.PixelFormat)
+    $raw = [byte[]]::new(480*270*4)
+    [Runtime.InteropServices.Marshal]::Copy($bits.Scan0,$raw,0,$raw.Length)
+    $thumb.UnlockBits($bits)
+    $thumb.Dispose()
+    [Console]::WriteLine([Convert]::ToBase64String($raw))
+  } else {
+    $bitmap = [Drawing.Bitmap]::new(1260,1080)
+    $g = [Drawing.Graphics]::FromImage($bitmap)
+    $g.Clear([Drawing.Color]::Black)
+    $g.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    Draw-Crop 0 0 510 125 0 0 1
+    if ($mode -eq 'header') {
+      Draw-Crop 0 970 390 110 0 200 1.4
+    } else {
+      Draw-Crop 1260 105 660 910 600 105 1
+      Draw-Crop ([int]$x-58) ([int]$y+42) 116 42 0 420 3
+    }
+    $g.Dispose()
+    $result = Read-Text $bitmap
+    $bitmap.Dispose()
+    $rows = foreach ($row in $result.Lines) {
+      foreach ($right in @($true,$false)) {
+        $words = @($row.Words | Where-Object { ($_.BoundingRect.X -ge 580) -eq $right })
+        if (!$words.Count) { continue }
+        $pos = [int]$words[0].BoundingRect.Y
+        $side = if ($right) {'right'} elseif ($pos -lt 150) {'left'} elseif ($pos -lt 400) {'mora'} else {'card'}
+        @{side=$side; y=$pos; text=($words.Text -join '')}
+      }
+    }
+    [Console]::WriteLine((ConvertTo-Json -Depth 4 -Compress -InputObject @($rows)))
+  }
+  $src.Dispose()
+  $buffer.Dispose()
+}
+"""
+
+
+class BagReader:
+    def __init__(self, hwnd, stop):
+        self.hwnd, self.stop = hwnd, stop
+
+    def __enter__(self):
+        exe = Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
+        encoded = base64.b64encode(_BAG_OCR.encode('utf-16-le')).decode('ascii')
+        self.proc = subprocess.Popen([exe, '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                     creationflags=subprocess.CREATE_NO_WINDOW)
+        return self
+
+    def __exit__(self, *args):
+        self.proc.kill()
+        self.proc.wait()
+        self.proc.stdin.close()
+        self.proc.stdout.close()
+
+    def read(self, mode, point=(0,0)):
+        if self.stop.is_set():
+            raise ValueError('已停止扫描。')
+        image = service.read_frame(scan=True, expected=self.hwnd)['image']
+        if self.stop.is_set() or not service.scan_foreground(self.hwnd):
+            raise ValueError('已取消或切出游戏窗口。')
+        timer = threading.Timer(14, self.proc.kill)
+        timer.start()
+        try:
+            try:
+                self.proc.stdin.write(f'{mode}|{point[0]}|{point[1]}|{image}\n'.encode('ascii'))
+                self.proc.stdin.flush()
+                line = self.proc.stdout.readline()
+            except BrokenPipeError:
+                line = b''
+            if not line:
+                code = self.proc.wait(timeout=1)
+                if code == 3:
+                    raise ValueError('请先安装 Windows 简体中文 OCR。')
+                if code == 4:
+                    raise ValueError('请将游戏客户区设为 16∶9。')
+                raise ValueError('背包识别中断或超时，请检查系统 OCR。')
+            return base64.b64decode(line) if mode=='grid' else json.loads(line)
+        finally:
+            timer.cancel()
+
+
+def bag_quantity(text):
+    token = re.sub(r'^(?:摩拉|持有数量|拥有数量|数量)[:×x]?', '', clean(text))
+    if not re.fullmatch(rf'{TOKEN}{{1,9}}|{TOKEN}{{1,3}}(?:,{TOKEN}{{3}}){{1,2}}', token):
+        return None
+    review = []
+    count = numeric(token.replace(',', ''), 'quantity', review, 0, 999999999)
+    return count, review
+
+
+def bag_count(rows, side):
+    counts = [q for row in rows if row['side']==side and (q:=bag_quantity(row['text']))]
+    return counts[0] if len(counts)==1 else (None, [])
+
+
+def bag_detail(rows):
+    item = extract([r for r in rows if r['side']=='right'])
+    if not item or item['kind']!='material' or item['name']=='摩拉':
+        return None
+    # Some layouts only show the count below the selected card.
+    count, review = bag_count(rows, 'card')
+    if item['quantity'] is None:
+        item['quantity'] = count
+        if count is None:
+            review = ['quantity']
+    elif count is not None and count != item['quantity']:
+        item['quantity'], review = None, ['quantity']
+    if review:
+        item['review'] = sorted(set(item.get('review', []) + review))
+    return item
+
+
+BAG_TABS = {'development':'养成道具', 'materials':'材料'}
+BAG_COLUMNS = 8
+
+
+def bag_header(rows, tab=None):
+    header = ''.join(clean(r['text']) for r in rows if r['side']=='left')
+    if '背包' not in header:
+        raise ValueError('未确认背包，请按 B 打开背包并选择「养成道具」或「材料」。')
+    if tab and BAG_TABS[tab] not in header:
+        raise ValueError('未确认「'+BAG_TABS[tab]+'」标签，请检查游戏界面和输入权限。')
+    return header
+
+
+def bag_grid(raw):
+    """Locate the ivory count strips at 1/4 scale, including after partial-row scrolls.
+
+    Each strip anchors its own icon and count crop. Empty slots have no strip.
+    Hash the inset icon only, excluding the hover border, count and cursor.
+    """
+    if len(raw)!=480*270*4:
+        raise ValueError('背包网格截图不完整。')
+    hits = []
+    for y in range(46, 247):
+        start = last = -10
+        for x in range(16, 321):
+            i = (480*y+x)*4
+            b,g,r = raw[i:i+3]
+            if r>=202 and 0<=r-b<=48 and abs(r-g)<=20 and x<320:
+                if x-last>2:
+                    start = x
+                last = x
+            elif x-last==2 and 21<=last-start+1<=36:
+                hits.append(((start+last)//2,y))
+    # The numeral can split a strip in its middle; the top/bottom edges remain
+    # continuous. Reject isolated bright pixels and artwork inside an icon.
+    points = []
+    for x,y in reversed(hits):
+        if any(abs(x-u)<20 and abs(y-v)<31 for u,v in points):
+            continue
+        if not any(abs(x-u)<=2 and 3<=y-v<=8 for u,v in hits):
+            continue
+        if 90<=4*x<=1240 and 155<=4*y-76<=932:
+            points.append((x,y))
+    cells = []
+    while points:
+        top = min(y for _,y in points)
+        row = sorted((x,y) for x,y in points if y<=top+3)
+        points = [(x,y) for x,y in points if y>top+3]
+        if len(row)>BAG_COLUMNS:
+            raise ValueError('无法确认背包的八列布局。')
+        for x,y in row:
+            # Difference hash, robust to slight brightness changes and JPEG noise.
+            digest = 0
+            for v in range(y-30,y-8,2):
+                i = (480*v+x-11)*4
+                for u in range(i,i+80,8):
+                    digest = (digest<<1) | (raw[u+1] > raw[u+9]+5)
+            cells.append(((4*x,4*y-76), digest))
+    return cells
+
+
+def same_grid(before, after):
+    return len(before)==len(after) and all(
+        abs(p[0]-q[0])<=8 and abs(p[1]-q[1])<=8 and (a^b).bit_count()<=12
+        for (p,a),(q,b) in zip(before,after))
+
+
+def bag_targets(gaps):
+    targets = {'development':set(), 'materials':set(), 'mora':set()}
+    titles = {good.mapping()[key]:title for title,key in good.display_keys().items()}
+    for row in gaps:
+        if row['gap']>0 and row['name'] in titles:
+            tab = {'local-specialty':'materials', 'mora':'mora'}.get(row['category'],'development')
+            targets[tab].add(titles[row['name']])
+    return targets
+
+
+class BagScan(AutoScan):
+    guide = '按 B 打开背包'
+
+    def __init__(self, targets=None):
+        super().__init__()
+        self.tab = 'mora'
+        self.targets = targets
+        self.page = 0
+        self.found = {}
+        self.unread = 0
+        self.checked = 0
+        self.empty_tabs = []
+        self.tabs = [tab for tab in BAG_TABS if targets is None or targets[tab]]
+
+    def status(self, offset=0):
+        return dict(super().status(offset), page=self.page, checked=self.checked,
+                    missingOnly=self.targets is not None,
+                    tabs=self.tabs)
+
+    def remember(self, item):
+        name = item['name']
+        if self.targets is not None and name not in self.targets[self.tab]:
+            return
+        old = self.found.get(name)
+        if old and (old['quantity'] is not None and 'name' not in old.get('review',[])
+                    or item['quantity'] is None):
+            return
+        with self.lock:
+            if self.stop.is_set():
+                return
+            self.name = name
+            self.found[name] = item
+            self.items.append(item)
+            if self.targets is not None and item['quantity'] is not None and 'name' not in item.get('review',[]):
+                self.targets[self.tab].discard(name)
+
+    def grid(self, reader):
+        return bag_grid(reader.read('grid'))
+
+    def scroll(self, reader, direction):
+        if self.stop.is_set():
+            return []
+        service.scan_scroll(self.hwnd, direction, self.stop)
+        if self.stop.wait(.55):
+            return []
+        cells = self.grid(reader)
+        if not cells:
+            raise ValueError('滚动后未能定位背包网格。')
+        return cells
+
+    def scan_tab(self, reader):
+        cells = self.grid(reader)
+        if not cells:
+            self.empty_tabs.append(BAG_TABS[self.tab])
+            return
+        # The game remembers scroll position. Rewind before visiting the first row.
+        for _ in range(40):
+            top = self.scroll(reader, 'top')
+            if self.stop.is_set():
+                return
+            if same_grid(cells, top):
+                break
+            cells = top
+        else:
+            raise ValueError('未能确认背包顶部，已停止滚动。')
+        previous = []
+        for page in range(1, 101):
+            self.page = page
+            if self.stop.is_set():
+                return
+            bag_header(reader.read('header'), self.tab)
+            # Skip only an overlapping suffix/prefix, never equal-looking items
+            # within a page (e.g. two rarities of the same material).
+            overlap = 0
+            for n in range(min(len(previous),len(cells)), 0, -1):
+                if all(abs(p[0]-q[0])<=8 and (a^b).bit_count()<=6
+                       for (p,a),(q,b) in zip(previous[-n:],cells[:n])):
+                    overlap = n
+                    break
+            last = None
+            for point,_ in cells[overlap:]:
+                if self.stop.is_set():
+                    return
+                service.scan_click(self.hwnd, point, self.stop)
+                if self.stop.wait(.22):
+                    return
+                rows = reader.read('detail', point)
+                bag_header(rows, self.tab)
+                item = bag_detail(rows)
+                self.checked += 1
+                if item and item['name']==last:
+                    # A click may have been ignored even after SendInput succeeded.
+                    # Never pair a stale title with the next card's count.
+                    raise ValueError('背包详情未切换，请检查游戏窗口和输入权限。')
+                last = item and item['name']
+                if item:
+                    self.remember(item)
+                    if self.targets is not None and not self.targets[self.tab]:
+                        return
+                else:
+                    self.unread += 1
+            if self.stop.is_set():
+                return
+            previous, cells = cells, self.scroll(reader, 'down')
+            if self.stop.is_set() or same_grid(previous, cells):
+                return
+        raise ValueError('已达到背包翻页上限，请核对结果。')
+
+    def collect(self):
+        with BagReader(self.hwnd, self.stop) as reader:
+            rows = reader.read('header')
+            header = bag_header(rows)
+            if self.targets is None or self.targets['mora']:
+                count, review = bag_count(rows, 'mora')
+                self.remember(dict(kind='material',name='摩拉',quantity=count,
+                                   review=review if count is not None else ['quantity']))
+            for tab,label in BAG_TABS.items():
+                if self.stop.is_set():
+                    return
+                if self.targets is not None and not self.targets[tab]:
+                    continue
+                self.tab, self.page, self.name = tab, 0, ''
+                if label not in header:
+                    if not self.move(tab):
+                        return
+                    header = bag_header(reader.read('header'),tab)
+                self.scan_tab(reader)
+        if self.targets is not None:
+            missing = sum(map(len,self.targets.values()))
+            message = f'仍有 {missing} 项缺口未确认，保留原库存。' if missing else '目标材料已全部读到，提前结束。'
+        else:
+            message = '已扫至背包末页。' if not self.empty_tabs else '已结束本次背包扫描。'
+        if self.empty_tabs:
+            message += '「'+'、'.join(self.empty_tabs)+'」为空或未定位到网格，请手动核对。'
+        if self.unread:
+            message += f' 跳过 {self.unread} 格未匹配的物品。'
+        self.finish(message)
 
 
 def generate(rows, workspace):

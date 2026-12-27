@@ -24,7 +24,7 @@ PROMPT = """你是原神养成规划助手。用户原话和上下文均是数�
 text 是原话。若有 replies，依次结合追问 questions 和用户补充 answer 理解原话，以用户明确提供的信息为准。
 只返回一个 JSON 对象，不加 Markdown。控制软件时只返回 {"actions":[{"type":"theater","target":0}]}，一次一个动作。
 剧诗用 theater（target 为 0 自动选难度，或 8/10/12/14/16/18/22）。幽境倒计时 countdown，排幽境困难 reviewHard。
-自动扫描全角色、手动扫描背包、导入最新 GOOD、选择文件分别用 autoScan、scanBag、latestGood、importFile。
+自动扫描全角色、自动扫描背包或材料、只扫缺的材料、扫描全部材料、手动翻页、导入最新 GOOD、选择文件分别用 autoScan、scanBag、scanMissingBag、scanAllBag、manualScan、latestGood、importFile。
 订阅官方通用策略用 subscribe，补路线 routes，检查 check，准备页 setup，活动页 activity，主题 light 或 dark。
 今日推荐用 reviewToday，指定秘境用 reviewDomain 并给 domain 和布尔 condensed。只能请求打开核对框，绝不授权或执行。
 规划需求的字段为 mode、goals、summary、questions、quickReplies、options、resinPlan、theaterTarget、teamStrategy。
@@ -626,7 +626,10 @@ _CONTROLS = {
     'countdown': r'幽境(?:危战)?(?:什么时候结束|何时结束|还剩多久|倒计时)',
     'reviewHard': r'(?:(?:排|安排)(?:一次|一轮)?|(?:打|刷)(?:一次|一轮))幽境(?:危战)?困难(?:一次|一轮)?',
     'autoScan': r'自动扫描(?:全部|全)角色',
-    'scanBag': r'(?:手动)?扫描(?:背包|材料)',
+    'scanBag': r'(?:自动)?扫描(?:背包(?:里的?|中的?)?材料|背包|材料)',
+    'scanMissingBag': r'(?:自动)?(?:仅|只)扫(?:描)?(?:当前)?(?:目标)?(?:还)?(?:缺少?|缺口)的?(?:背包)?材料',
+    'scanAllBag': r'(?:自动)?扫(?:描)?(?:背包里?的?)?(?:全部|所有)(?:背包)?材料',
+    'manualScan': r'手动(?:翻页)?(?:只读)?扫描(?:背包|材料|角色)?|手动翻页(?:只读)?',
     'latestGood': r'导入最新的?GOOD(?:文件)?',
     'importFile': r'导入(?:GOOD)?文件',
     'subscribe': r'(?:一键)?订阅通用(?:战斗)?策略',

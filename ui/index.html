@@ -105,12 +105,19 @@
   </article>
   <div id="checks"></div>
   <div id="accountHome"><article class="card" id="account">
-    <div class="syncLine"><div><h2>账号角色同步</h2><small id="accountHint"></small></div>
+    <div class="syncLine"><div><h2>角色与背包同步</h2><small id="accountHint"></small></div>
       <input type="file" id="accountFile" accept=".json" hidden>
-      <button id="autoGood" class="primary" aria-haspopup="dialog" title="按 C 打开角色页后开始">自动扫描全角色</button>
-      <button id="generateGood" class="primary manualScan" aria-haspopup="dialog">手动翻页只读扫描</button>
       <button id="latestAccount" class="soft" title="只读查找下载、桌面和文档中的 GOOD 文件">导入最新 GOOD</button>
       <button id="accountGood" class="soft">导入文件</button>
+    </div>
+    <div class="scanActions">
+      <button id="autoGood" class="primary" aria-haspopup="dialog" title="按 C 打开角色页后开始">自动扫描全角色</button>
+      <button id="autoBag" class="primary" aria-haspopup="dialog" aria-describedby="bagGuide">自动扫描背包</button>
+      <button id="generateGood" class="primary manualScan" aria-haspopup="dialog">手动翻页只读</button>
+    </div>
+    <div class="bagOptions">
+      <label><input type="checkbox" id="bagMissing">仅扫当前目标缺的材料</label>
+      <small id="bagGuide">按 B 打开背包 · 取消勾选可扫描全部材料</small>
     </div>
     <button id="accountNext" class="primary" hidden>选择养成角色</button>
     <div class="backupSync">

@@ -1,0 +1,197 @@
+"""Inventory navigation fixtures. No desktop input, account data or live game."""
+from contextlib import ExitStack
+import unittest
+from unittest.mock import Mock, patch
+
+import desktop
+import good_scanner as scan
+import service
+from test_compass import sandbox
+from test_good_scanner import screen
+
+
+def grid(columns=range(8), shift=0):
+    raw = bytearray(480*270*4)
+    for col in columns:
+        x = 48+35*col
+        for y in range(68+shift,76+shift):
+            i = (480*y+x-15)*4
+            raw[i:i+120] = bytes((222,230,234,255))*30
+    return bytes(raw)
+
+
+def header(tab='养成道具'):
+    return screen(name='背包 / '+tab) + [dict(side='mora',y=250,text='1，023，456')]
+
+
+def detail(title, count, tab='养成道具'):
+    return header(tab) + screen(title,'持有数量：'+str(count),name='')
+
+
+class BagTests(unittest.TestCase):
+    def setUp(self):
+        self.click = self.enterContext(patch.object(service,'scan_click'))
+        self.scroll = self.enterContext(patch.object(service,'scan_scroll'))
+        self.reader = self.enterContext(patch.object(scan,'BagReader')).return_value.__enter__.return_value
+
+    def job(self, gaps=None):
+        job = scan.BagScan(scan.bag_targets(gaps) if gaps is not None else None)
+        job.stop.wait = lambda delay: job.stop.is_set()
+        return job
+
+    def test_normalized_grid_and_empty_slots(self):
+        cells = scan.bag_grid(grid())
+        self.assertEqual([p for p,_ in cells],[(188+140*i,224) for i in range(8)])
+        for w,h in ((1920,1080),(2560,1440),(3840,2160)):
+            for (x,y),_ in cells:
+                self.assertEqual(service.scan_point((x,y),(w,h)),(round(x*w/1920),round(y*h/1080)))
+        self.assertEqual(scan.bag_grid(grid([0,2,5])),[cells[i] for i in (0,2,5)])
+        self.assertEqual(scan.bag_grid(grid([])),[])
+        self.assertFalse(scan.same_grid(cells,scan.bag_grid(grid(shift=12))))
+        with self.assertRaises(ValueError):
+            service.scan_point((1880,1020),(1920,1080))
+
+    def test_mora_and_count_sources(self):
+        self.assertEqual(scan.bag_count(header(),'mora'),(1023456,[]))
+        self.assertEqual(scan.bag_quantity('摩拉：１２，３O４'),(12304,['quantity']))
+        for text in ('1,23','12/30','UID12345','-20','1000000000'):
+            self.assertIsNone(scan.bag_quantity(text))
+        self.assertEqual(scan.bag_count(header()*2,'mora'),(None,[]))
+        card = [dict(side='card',y=445,text='28')]
+        self.assertEqual(scan.bag_detail(screen('大英雄的经验',name='')+card)['quantity'],28)
+        conflict = scan.bag_detail(detail('大英雄的经验',45)+card)
+        self.assertIsNone(conflict['quantity'])
+        self.assertIn('quantity',conflict['review'])
+        self.assertIsNone(scan.bag_detail(detail('未收录物品',45)))
+
+    def test_overlap_and_bottom_no_repeat_ocr(self):
+        job = self.job()
+        job.tab = 'development'
+        first = [((188,224),1),((188,392),65535)]
+        second = [((188,224),65535),((188,392),2**33-1)]
+        job.grid = Mock(side_effect=[first,first,second,second])
+        self.reader.read.side_effect = [header(),detail('大英雄的经验',23),detail('流浪者的经验',5),
+                                        header(),detail('冒险家的经验',10)]
+        job.scan_tab(self.reader)
+        self.assertEqual(self.click.call_count,3)
+        self.assertEqual([c.args[1] for c in self.scroll.call_args_list],['top','down','down'])
+        self.assertEqual([item['quantity'] for item in job.items],[23,5,10])
+
+    def test_missing_early_stop_skips_specialties(self):
+        job = self.job([dict(category='talent-book',name='天光·蓝色',gap=3),
+                        dict(category='local-specialty',name='清心',gap=0)])
+        self.reader.read.side_effect = [header(),grid(),grid(),header(),detail('大英雄的经验',5),
+                                        detail('「天光」的指引',11)]
+        job.collect()
+        self.assertEqual(job.status()['tabs'],['development'])
+        self.assertIn('提前',job.message)
+        self.assertEqual([i['name'] for i in job.items],['「天光」的指引'])
+        self.assertEqual(self.click.call_count,2)
+        self.assertEqual(self.scroll.call_count,1)
+
+    def test_specialties_and_mora_only(self):
+        job = self.job([dict(category='local-specialty',name='清心',gap=2),dict(category='mora',name='摩拉',gap=1)])
+        self.reader.read.side_effect = [header(),header('材料'),grid(),grid(),header('材料'),detail('清心',20,'材料')]
+        job.collect()
+        self.assertEqual(self.click.call_args_list[0].args[1],'materials')
+        self.assertEqual([i['name'] for i in job.items],['摩拉','清心'])
+        self.assertEqual(job.status(1)['observations'][0]['quantity'],20)
+
+    def test_all_tabs_and_cancel(self):
+        job = self.job()
+        one = grid([0])
+        self.reader.read.side_effect = [header(),one,one,header(),detail('大英雄的经验',3),one,
+                                        header('材料'),one,one,header('材料'),detail('清心',4,'材料'),one]
+        job.collect()
+        self.assertEqual([i['name'] for i in job.items],['摩拉','大英雄的经验','清心'])
+        self.assertIn('末页',job.message)
+        self.click.reset_mock()
+        job = self.job()
+        def cancel(*args):
+            job.finish('已取消')
+            return detail('大英雄的经验',2)
+        self.reader.read.side_effect = lambda mode,*args: (grid() if mode=='grid' else
+                                                           header() if mode=='header' else cancel())
+        job.collect()
+        self.assertEqual([i['name'] for i in job.items],['摩拉'])
+        self.assertEqual(self.click.call_count,1)
+
+    def test_preflight_and_permission_failure(self):
+        job = self.job()
+        self.reader.read.return_value = screen(name='角色')
+        with self.assertRaisesRegex(ValueError,'未确认背包'):
+            job.collect()
+        self.click.assert_not_called()
+        self.scroll.assert_not_called()
+        self.reader.read.side_effect = [header(),grid()]
+        self.scroll.side_effect = ValueError('UIPI')
+        with self.assertRaisesRegex(ValueError,'UIPI'):
+            job.collect()
+        self.assertEqual(job.items[0]['name'],'摩拉')
+        self.click.assert_not_called()
+
+    def test_empty_tab_and_stale_detail(self):
+        job = self.job()
+        self.reader.read.side_effect = [header(),grid([]),header('材料'),grid([0]),grid([0]),
+                                        header('材料'),detail('清心',24,'材料'),grid([0])]
+        job.collect()
+        self.assertIn('未定位到网格',job.message)
+        self.assertEqual(job.items[-1]['name'],'清心')
+        job = self.job()
+        self.reader.read.side_effect = [header(),grid(),grid(),header(),detail('大英雄的经验',23),
+                                        detail('大英雄的经验',77)]
+        with self.assertRaisesRegex(ValueError,'详情未切换'):
+            job.collect()
+        self.assertEqual(job.items[-1]['quantity'],23)
+
+
+class Commands(unittest.TestCase):
+    def test_scroll_obeys_foreground_keys_and_uipi(self):
+        user = Mock()
+        user.SetThreadDpiAwarenessContext.return_value = 1
+        user.WindowFromPoint.return_value = 7
+        user.GetSystemMetrics.side_effect = lambda key: {76:0,77:0,78:1920,79:1080}[key]
+        user.SendInput.return_value = 0
+        job = scan.BagScan()
+        with patch.object(service.ctypes.windll,'user32',user), \
+                patch.object(service,'client_size',return_value=(1920,1080)), \
+                patch.object(service,'scan_foreground',return_value=False) as focus, \
+                patch.object(service,'scan_key',return_value=False) as key:
+            with self.assertRaisesRegex(ValueError,'切出'):
+                service.scan_scroll(7,'down',job.stop)
+            focus.return_value = True
+            key.return_value = True
+            with self.assertRaisesRegex(ValueError,'取消'):
+                service.scan_scroll(7,'down',job.stop)
+            user.SendInput.assert_not_called()
+            key.return_value = False
+            with self.assertRaisesRegex(ValueError,'UIPI'):
+                service.scan_scroll(7,'down',job.stop)
+            user.SendInput.assert_called_once()
+            events = user.SendInput.call_args.args[1]
+            self.assertEqual(len(events),2)
+            self.assertEqual(events[1].mouse.flags,0x0800)
+            self.assertEqual(service.ctypes.c_int32(events[1].mouse.data).value,-360)
+
+    def test_local_intents_and_strict_api(self):
+        sandbox(self.enterContext(ExitStack()))
+        desk = desktop.Desk()
+        for text,action in [('自动扫描背包','scanBag'),('扫描材料','scanBag'),('只扫缺的材料','scanMissingBag'),
+                            ('仅扫当前目标缺的材料','scanMissingBag'),('扫描全部材料','scanAllBag'),
+                            ('手动扫描背包','manualScan')]:
+            self.assertEqual(desk.parse_nl(text)['actions'],[dict(type=action)])
+        for body in [dict(mode='bag',missingOnly=1),dict(mode='bag',missingOnly=False,x=40),
+                     dict(mode='bag',missingOnly=True),dict(mode='other',missingOnly=False)]:
+            with self.assertRaises(ValueError):
+                desk.action('auto_start',body)
+        self.assertIsNone(desk.auto_scan)
+        desk.workspace.update(goals=[{'name':'香菱','from':60,'to':90}],owned={'绝云椒椒':999})
+        with patch.object(scan.BagScan,'run'):
+            status = desk.action('auto_start',dict(mode='bag',missingOnly=True))
+        self.assertTrue(status['missingOnly'])
+        self.assertEqual(status['tabs'],['development'])
+        desk.action('auto_cancel',dict(offset=0))
+
+
+if __name__=='__main__':
+    unittest.main()

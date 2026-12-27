@@ -481,6 +481,16 @@ main:has(#wizard:not([hidden]))>.wrap{display:grid;place-items:center;min-height
 #scanStatus{font-weight:550}
 #wizard:not([hidden])+.command,.command:has(+#planner[hidden]) #add{display:none}
 #generateGood.manualScan{background:var(--soft);color:var(--link);box-shadow:none}
+.scanActions,.bagOptions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px}
+.scanActions button{flex:1;min-width:145px;min-height:42px}
+.bagOptions label{display:inline-flex;align-items:center;gap:7px;font-size:14px;font-weight:550;cursor:pointer}
+.bagOptions input{margin:0;width:17px;height:17px;accent-color:var(--link)}
+#wizard #account .scanActions,#wizard #account .bagOptions{justify-content:center}
+#wizard #account .scanActions button{flex:none;width:min(100%,356px)}
+#wizard #account .bagOptions{gap:5px;flex-direction:column}
+#scanPerson .bagMode{margin-left:auto;font-size:13px;padding:4px 10px;border-radius:12px;color:var(--link);background:var(--soft)}
+#scanPerson .bagIcon{width:42px;height:42px;object-fit:contain}
+#scanner .dialogActions{position:sticky;bottom:0;background:var(--glass-panel);backdrop-filter:blur(18px);padding:10px;border-radius:16px}
 #autoProgress{margin:20px 0 12px;padding:18px;border-radius:18px;border:1px solid var(--line);background:var(--glass-panel);box-shadow:var(--shadow)}
 #scanPerson{display:flex;align-items:center;gap:10px;font-weight:600}
 #scanPerson .avatar{width:40px;border-radius:50%}

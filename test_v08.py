@@ -18,6 +18,7 @@ import onboarding
 import service
 from test_compass import sandbox, write, ROSTER
 from test_good_scanner import screen
+from test_bag_scan import grid, header, detail
 from test_ui import fixture
 
 
@@ -234,8 +235,22 @@ def browser(interactive=False):
             return dict(checks=rows,blocks=[] if has else ['战斗策略'],setup=onboarding.options(info))
         service.health.side_effect=health
         dispatch=stack.enter_context(patch.object(service,'single',side_effect=AssertionError('no dispatch')))
-        for name in ('scan_focus','scan_foreground','scan_click'):
+        for name in ('scan_focus','scan_foreground','scan_click','scan_scroll'):
             stack.enter_context(patch.object(service,name,return_value=True))
+        def bag_frame(mode, point=None):
+            tab='材料' if server.desk.auto_scan.tab=='materials' else '养成道具'
+            if mode=='header':
+                return header(tab)
+            if mode=='grid':
+                return grid([0,1]) if tab=='材料' else grid()
+            slot=(point[0]-188)//140
+            if tab=='材料':
+                return detail(['绝云椒椒','石珀'][slot],8+slot,tab)
+            name=['大英雄的经验','常燃火种','史莱姆原浆','「勤劳」的指引','「勤劳」的哲学',
+                  '智识之冕','坚牢黄玉块','涤净青金块'][slot]
+            return detail(name,'2O' if slot==0 else 12+slot)
+        reader=stack.enter_context(patch.object(scan,'BagReader'))
+        reader.return_value.__enter__.return_value.read.side_effect=bag_frame
         frames=[f for n in ('芙宁娜','琴','安娜丝塔夏','行秋','芙宁娜') for f in tabs(n)]
         stack.enter_context(patch.object(scan,'auto_frame',side_effect=frames))
         stack.enter_context(patch.object(scan,'capture',side_effect=[

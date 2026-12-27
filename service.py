@@ -337,14 +337,21 @@ def health():
                 setup=setup)
 
 
-# Only these fixed character menu targets may be addressed. Never accept coordinates from HTTP.
+# Internal menu targets only. No input coordinates are accepted over HTTP.
 SCAN_POINTS = {'level':(137,105), 'weapon':(137,151), 'constellation':(137,245),
-               'talent':(137,291), 'next':(1230,350)}
+               'talent':(137,291), 'next':(1230,350),
+               'development':(512,38), 'materials':(640,38), 'grid':(446,360)}
 
 
 def scan_point(tab, size):
     if not size or min(size)<=0 or size[0]*9 != size[1]*16:
         raise Failure('RESOLUTION_INVALID', '自动扫描需要 16∶9 游戏客户区。')
+    if isinstance(tab, tuple):
+        # Card centres detected in the normalized 1920 × 1080 inventory grid.
+        x,y = tab
+        if not (90 <= x <= 1240 and 155 <= y <= 932):
+            raise ValueError('背包网格超出可点击范围。')
+        return round(x*size[0]/1920), round(y*size[1]/1080)
     x,y = SCAN_POINTS[tab]
     return round(x*size[0]/1280), round(y*size[1]/720)
 
@@ -375,7 +382,14 @@ def scan_focus(hwnd):
         raise ValueError('Windows 未允许切换到游戏，可能受权限限制。')
 
 
-def scan_click(hwnd, tab, stopped):
+def scan_scroll(hwnd, direction, stopped):
+    if direction not in ('top', 'down'):
+        raise ValueError('无效的背包滚动方向。')
+    # Overlap rows to cover partially visible cards after scrolling.
+    scan_click(hwnd, 'grid', stopped, wheel=120*(12 if direction=='top' else -3))
+
+
+def scan_click(hwnd, tab, stopped, *, wheel=0):
     user = ctypes.windll.user32
     user.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
     previous = user.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
@@ -390,11 +404,14 @@ def scan_click(hwnd, tab, stopped):
             raise ValueError('游戏窗口超出桌面范围。')
         x,y = (round((point.x-left+.5)*65536/width), round((point.y-top+.5)*65536/height))
         # One contiguous SendInput batch. No elevation, message injection or retry on denial.
-        inputs = (_Input*3)(_Input(0,_Mouse(x,y,0,0xC001)), _Input(0,_Mouse(0,0,0,2)),
-                            _Input(0,_Mouse(0,0,0,4)))
+        move = _Input(0,_Mouse(x,y,0,0xC001))
+        if wheel:
+            inputs = (_Input*2)(move, _Input(0,_Mouse(0,0,wheel,0x0800)))
+        else:
+            inputs = (_Input*3)(move, _Input(0,_Mouse(0,0,0,2)), _Input(0,_Mouse(0,0,0,4)))
         if stopped.is_set() or scan_key() or not scan_foreground(hwnd):
             raise ValueError('已取消或切出游戏窗口。')
-        if user.SendInput(3,inputs,ctypes.sizeof(_Input)) != 3:
+        if user.SendInput(len(inputs),inputs,ctypes.sizeof(_Input)) != len(inputs):
             raise ValueError('Windows 未接受输入，可能受权限或 UIPI 限制。')
     finally:
         if previous:

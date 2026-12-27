@@ -732,10 +732,20 @@ class Desk:
             return dict(available=service.pipe_available(self.launch_sid))
         if name == 'mcp_frame' and not body:
             return service.read_frame()
-        if name == 'auto_start' and not body:
+        if name == 'auto_start':
+            require(not body or (body.keys()=={'mode','missingOnly'} and body['mode']=='bag'
+                                 and type(body['missingOnly']) is bool))
+            targets = None
+            if body and body['missingOnly']:
+                saved = self.workspace.data
+                require(saved['goals'], '请先添加养成目标，或取消勾选提速模式以扫描全部材料。')
+                plan = service.engine(input=dict(mode='grow', goals=saved['goals'], condensed=False),
+                                      inventory=saved['owned'])['report']['plan']
+                targets = good_scanner.bag_targets(plan['gaps'])
+                require(any(targets.values()), '当前养成目标没有材料缺口，无需扫描。')
             require(self.scan_lock.acquire(False), '上次识别尚未结束，请稍后重试。')
             self.reset()
-            self.auto_scan = good_scanner.AutoScan()
+            self.auto_scan = good_scanner.BagScan(targets) if body else good_scanner.AutoScan()
             try:
                 threading.Thread(target=self.auto_scan.run, args=(self.scan_lock,), daemon=True).start()
             except RuntimeError:

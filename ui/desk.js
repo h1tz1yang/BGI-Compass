@@ -533,7 +533,7 @@ function pickLabel(b,name) {
 }
 function renderAccount() {
   const count = accountNames().length;
-  $('accountHint').textContent = (count ? '已同步 '+count+' 名角色' : '只读扫描游戏画面，或导入已有的 GOOD 文件') +
+  $('accountHint').textContent = (count ? '已同步 '+count+' 名角色' : '自动翻页或手动点选，核对后导入 GOOD') +
     (info.mhy.hasCookie ? '　·　米游社 '+info.mhy.uid : '');
   $('clearMhy').hidden = !info.mhy.hasCookie;
   $('cookie').placeholder = info.mhy.hasCookie ? '已保存 Cookie，留空即可同步' : '粘贴米游社 Cookie';
@@ -886,10 +886,10 @@ function scanMode(auto) {
   $('scanRetry').textContent = auto?'改用手动翻页':'继续扫描';
   $('scanLatest').parentElement.hidden = auto;
 }
-function startScan(previous, auto=false) {
+function startScan(previous, auto=false, missingOnly=false) {
   scanMode(auto);
   const state = scanSession = {rows:previous?.rows || new Map(),frames:previous?.frames || 0,
-    lastItem:previous?.lastItem,running:true,deadline:Date.now()+300000};
+    lastItem:previous?.lastItem,running:true,deadline:Date.now()+300000,bag:auto==='bag',missingOnly};
   $('scanRows').replaceChildren();
   $('scanStatus').textContent = '正在连接 BetterGI-MCP 并识别画面…';
   $('scanCount').textContent = '';
@@ -905,8 +905,16 @@ function startScan(previous, auto=false) {
   $('scanPerson').textContent = '正在确认角色页…';
   $('scanStatus').textContent = '正在连接游戏，请保持当前角色页打开。';
   $('scanCount').textContent = '已扫描 0 名角色';
-  for (const step of $('scanSteps').children) step.className = '';
-  state.start = api('auto_start');
+  const labels = state.bag ? ['摩拉','养成道具','材料'] : ['属性','武器','命之座','天赋'];
+  $('scanSteps').replaceChildren(...labels.map(label=>span('',label)));
+  if (state.bag) {
+    $('scanTitle').textContent = '自动扫描背包';
+    $('scanGuide').textContent = '按 B 打开背包，保持游戏在前台。扫描时请勿移动鼠标，按 Esc 或 F12 可随时停止。';
+    $('scanPerson').replaceChildren(strong('正在确认背包…'),span('bagMode',missingOnly?'提速 · 仅扫缺口':'扫描全部材料'));
+    $('scanStatus').textContent = missingOnly?'正在核对养成目标和库存…':'正在连接游戏…';
+    $('scanCount').textContent = '已扫描 0 项材料';
+  }
+  state.start = api('auto_start',state.bag ? {mode:'bag',missingOnly} : {});
   pollAuto(state,state.start);
 }
 function endAuto(state, message) {
@@ -917,12 +925,24 @@ function endAuto(state, message) {
   $('scanPrivacy').textContent = '自动翻页已停止 · 核对后才会导入';
   $('scanGuide').textContent = message;
   $('scanRetry').textContent = '改用手动翻页';
-  $('scanCount').textContent = '已扫描 '+state.rows.size+' 名角色';
+  $('scanCount').textContent = '已扫描 '+state.rows.size+(state.bag?' 项材料':' 名角色');
   if (state.rows.size) reviewScan(state);
   else {
     pauseScan(state,'尚无可核对条目。请检查游戏连接或选择其他同步方式。');
     $('scanConnect').hidden = !!mcpConnected();
   }
+}
+function showBagProgress(state,progress) {
+  const names = {mora:'摩拉',development:'养成道具',materials:'材料'};
+  const tabs = ['mora',...progress.tabs];
+  const index = tabs.indexOf(progress.tab);
+  $('scanSteps').replaceChildren(...tabs.map((tab,i)=>span(i===index?'active':i<index?'complete':'',names[tab])));
+  const item = icons.materials[progress.name];
+  const title = progress.name || (progress.tab==='mora'?'正在读取底栏…':'正在定位网格…');
+  $('scanPerson').replaceChildren(...(item?.file?[art(icon(item),title,item.rank,'bagIcon')]:[]),
+    strong(title),span('bagMode',state.missingOnly?'提速 · 仅扫缺口':'扫描全部材料'));
+  $('scanStatus').textContent = '正在扫描「'+names[progress.tab]+'」'+(progress.page?' · 第 '+progress.page+' 屏':'');
+  $('scanCount').textContent = '已扫描 '+state.rows.size+' 项材料'+(progress.checked?' · 已检查 '+progress.checked+' 格':'');
 }
 async function pollAuto(state, request) {
   const offset = state.frames;
@@ -934,16 +954,17 @@ async function pollAuto(state, request) {
       state.frames++;
     }
     if (progress.done) return endAuto(state,progress.message);
+    state.timer = setTimeout(()=>pollAuto(state,api('auto_status',{offset:state.frames})),280);
+    if (state.bag) return showBagProgress(state,progress);
     const index = ['level','weapon','constellation','talent','next'].indexOf(progress.tab);
     const steps = [...$('scanSteps').children];
     steps.forEach((step,i)=>step.className=i===index?'active':i<index?'complete':'');
     $('scanPerson').replaceChildren(...(progress.name?[portrait(progress.name),strong(progress.name)]:['正在确认角色页…']));
     $('scanStatus').textContent = index===4?'正在切换下一名角色…':'正在识别 · '+steps[index].textContent;
     $('scanCount').textContent = '已扫描 '+state.rows.size+' 名角色';
-    state.timer = setTimeout(()=>pollAuto(state,api('auto_status',{offset:state.frames})),280);
   } catch (err) {
     if (state!==scanSession || !state.auto) return;
-    api('auto_cancel',{offset:state.frames}).catch(()=>{});
+    if (request!==state.start) api('auto_cancel',{offset:state.frames}).catch(()=>{});
     endAuto(state,explain(err));
   }
 }
@@ -957,7 +978,9 @@ function cancelScan() {
   pollAuto(state,state.start.then(()=>api('auto_cancel',{offset:state.frames})));
 }
 function reviewScan(state) {
-  pauseScan(state,'请补齐空白项，核对等级上限和不含加成的基础天赋。未扫描的条目会保留。');
+  pauseScan(state,[...state.rows.values()].every(row=>'quantity' in row) ?
+    '请核对材料名称和持有数量，补齐或移除空白项。未扫描的库存会保留。' :
+    '请补齐空白项，核对等级上限和不含加成的基础天赋。未扫描的条目会保留。');
   $('scanReview').hidden = true;
   $('scanImport').hidden = false;
   $('scanRows').replaceChildren();
@@ -976,7 +999,9 @@ function reviewScan(state) {
       if (marked.length) line.append(span('scanCheck','需核对 · '+marked.join('、')));
       return line;
     };
-    if (!('quantity' in row)) {
+    if ('quantity' in row) {
+      if (row.quantity==null) row.review.add('quantity');
+    } else {
       if (row.constellation==null) row.review.add('constellation');
       if (!row.weapon) row.review.add('weaponMissing');
       for (let i=0;i<3;i++) if (row.talents?.[i]==null) row.review.add('talent'+i);
@@ -1041,6 +1066,8 @@ function closeScan() {
 }
 function bindScanner() {
   $('autoGood').onclick = ()=>startScan(null,true);
+  $('bagMissing').checked = !!info.workspace.goals.length;
+  $('autoBag').onclick = ()=>work(()=>startScan(null,'bag',$('bagMissing').checked),'',true);
   $('generateGood').onclick = ()=>startScan();
   $('scanRetry').onclick = ()=>startScan(scanSession);
   $('scanReview').onclick = ()=>reviewScan(scanSession);
@@ -1065,10 +1092,11 @@ function bindScanner() {
       const rows = [...scanSession.rows.values()].map(({review,...row})=>row);
       try { result = await api('good_generate',{rows,baseRevision}); }
       catch (err) { $('scanStatus').textContent = err.message; return; }
+      const bagOnly = rows.every(row=>'quantity' in row);
       closeScan();
       const link = el('a');
       link.href = URL.createObjectURL(new Blob([JSON.stringify(result.snapshot,null,2)],{type:'application/json'}));
-      link.download = 'BGI-Compass-GOOD-'+Date.now()+'.json';
+      link.download = bagOnly ? 'good.json' : 'BGI-Compass-GOOD-'+Date.now()+'.json';
       link.click();
       setTimeout(()=>URL.revokeObjectURL(link.href),30000);
       await acceptSync(result);
@@ -1671,7 +1699,7 @@ function renderWizard() {
   const titles = ['连接 BetterGI-MCP','确认游戏环境','用一句话做计划','同步你的角色资料','从你的角色中开始'];
   const subtitles = ['连接后，BGI Compass 就能检查游戏状态并执行计划。','没准备好也可以继续，稍后在「准备」中完成设置。',
     '可选 · 不开启 AI 也能输入「香菱升到 80 级」这样的短句。',
-    '在游戏中按 C 打开角色页，再自动扫描。也可手动翻页或导入 GOOD。',
+    '按 C 打开角色页，或按 B 打开背包，再选择扫描方式。',
     synced?'已同步 '+names.length+' 名角色，点选头像查看养成材料。':'点选头像，查看升到 90 级、天赋 1/8/8 需要的材料。'];
   $('wizard').dataset.step = step;
   $('wizardTitle').textContent = titles[step-1];
@@ -2351,7 +2379,9 @@ async function performAction(result,text) {
     if (action.type==='countdown') $('dates').scrollIntoView({block:'nearest'});
     return;
   }
-  if (action.type==='autoScan' || action.type==='scanBag') return startScan(null,action.type==='autoScan');
+  if (action.type==='autoScan' || action.type==='manualScan') return startScan(null,action.type==='autoScan');
+  if (['scanBag','scanMissingBag','scanAllBag'].includes(action.type))
+    return startScan(null,'bag',action.type==='scanMissingBag' || (action.type==='scanBag' && $('bagMissing').checked));
   if (action.type==='dark' || action.type==='light') {
     await api('theme',{value:action.type});
     mode = action.type; theme(); return;
