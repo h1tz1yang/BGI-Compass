@@ -1,5 +1,7 @@
 """All actions use an ephemeral workspace, synthetic routes and fake Windows/MCP services."""
 from contextlib import ExitStack
+import hashlib
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -124,7 +126,8 @@ class Compass(unittest.TestCase):
 
     def test_missing_and_protected_paths(self):
         plan=self.preview()['plan']
-        self.assertEqual(onboarding.fill(self.info,plan,'specialty')['missing'],list(onboarding.needs(plan,'specialty')))
+        with patch('script_repo.download', side_effect=ValueError):
+            self.assertEqual(onboarding.fill(self.info,plan,'specialty')['missing'],list(onboarding.needs(plan,'specialty')))
         self.assertTrue(onboarding.protected(Path(r'D:\BetterGI')/'User'))
         self.assertFalse(onboarding.protected(Path(r'E:\BetterGI-MCP')/'User'))
         with self.assertRaises(ValueError): self.review(1,True)
@@ -140,14 +143,14 @@ class Compass(unittest.TestCase):
             self.assertEqual(check.call_count, 4)
 
     def test_all_limits_and_confirmation_binding(self):
-        for n in (1,2,3,4):
+        for n in (1,2,3,4,5):
             command=self.review(n)
             self.assertEqual((len(command['steps']),command['limit']),(n,40*n))
             self.desk.action('execute',command)
             self.assertEqual(self.single.call_count,n)
             self.single.reset_mock()
             with self.assertRaises(service.Failure): self.desk.action('execute',command)
-        for n in (0,True,5,6,7,1.0):
+        for n in (0,True,6,7,1.0):
             with self.assertRaises(ValueError): self.review(n)
         self.assertEqual(self.review(condensed=True)['limit'],1)
         with self.assertRaises(ValueError): self.review(2,condensed=True)
@@ -156,6 +159,14 @@ class Compass(unittest.TestCase):
             with self.assertRaises(service.Failure): self.desk.action('execute',dict(command,**change))
             with self.assertRaises(service.Failure): self.desk.action('execute',command)
         self.single.assert_not_called()
+
+    def test_five_round_ledger_stops_on_incorrect_fourth_charge(self):
+        wrong = verified('4')
+        wrong['delta']['original'] = 20
+        self.single.side_effect = [verified(str(i)) for i in range(1,4)] + [wrong, verified('5')]
+        with self.assertRaisesRegex(service.Failure,'第 4/5 步暂停'):
+            self.desk.action('execute',self.review(5))
+        self.assertEqual([c.kwargs['remaining_rounds'] for c in self.single.call_args_list],[5,4,3,2])
 
     def test_error_or_f12_cancels_remaining_steps(self):
         self.single.side_effect=[verified('ok'),service.Failure('SPEND_MISMATCH')]
@@ -259,8 +270,24 @@ def browser(interactive=False):
         (strategies/'今日队伍.txt').write_text(name+' e()\n',encoding='utf8')
         goal={'name':name,'from':60,'to':90,'talents':[1,8,8]}
         plan=service.engine(input=dict(mode='grow',goals=[goal]))['report']['plan']
+        enemies, pins = [], {}
+        raw = json.dumps(ROUTE).encode()
         for material,kind in onboarding.needs(plan).items():
-            write(source/onboarding.CATEGORIES[kind][0]/onboarding.ENEMIES.get(material,material)/(material+'-01.json'),ROUTE)
+            if kind=='specialty':
+                write(source/onboarding.CATEGORIES[kind][0]/material/(material+'-01.json'),ROUTE)
+            else:
+                group = onboarding.ENEMIES.get(material,material)
+                enemies.append(dict(type='directory',name=group,children=[dict(type='file',name='01.json')]))
+                pins[f'敌人与魔物/{group}/01.json'] = hashlib.sha256(raw).hexdigest()
+        catalog = json.dumps(dict(build=dict(sourceCommit='a'*40),indexes=[
+            dict(type='directory',name='pathing',children=[
+                dict(type='directory',name='敌人与魔物',children=enemies)])])).encode()
+        def response(url,timeout):
+            body = io.BytesIO(catalog if url.endswith('/repo.json') else raw)
+            body.status,body.headers = 200,{}
+            return body
+        stack.enter_context(patch.object(onboarding,'route_pins',return_value=pins))
+        stack.enter_context(patch('script_repo.urllib.request.build_opener')).return_value.open.side_effect=response
         checks=[dict(item=k,state=state,required=state!='warn',value=value,tip='') for k,state,value in [
             ('规划引擎','ok','Node.js 22'),('BetterGI-MCP','ok','已连接'),('管理员权限','ok','已通过'),
             ('操作权限','block','待设置'),('游戏连接','block','未连接'),('游戏客户区','ok','2560×1440'),

@@ -161,7 +161,8 @@ class Setup(unittest.TestCase):
 
     def test_missing_materials_and_protected_route_target(self):
         plan = dict(gaps=[dict(category='enemy',name=name,gap=1) for name in ('名刀镡','史莱姆原浆')])
-        result = onboarding.fill(self.info,plan,'enemy')
+        with patch('script_repo.download', side_effect=ValueError):
+            result = onboarding.fill(self.info,plan,'enemy')
         self.assertEqual(set(result['missing']),{'名刀镡','史莱姆原浆'})
         for text in ['名刀镡（野伏众）','史莱姆原浆','脚本仓库 → 地图追踪 → 敌人与魔物','订阅']:
             self.assertIn(text,result['message'])

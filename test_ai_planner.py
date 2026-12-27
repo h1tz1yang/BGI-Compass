@@ -238,6 +238,19 @@ class PlannerTest(unittest.TestCase):
         self.assertTrue(self.api('parse_nl',dict(text=TEXT))['fallback'])
         self.assertEqual(self.srv.desk.workspace.data['goals'][0]['talents'],[1,9,9])
 
+    def test_five_round_budget_and_model_bounds(self):
+        expected = dict(rounds=5,condensed=False,includeCollect=False)
+        for words in ('今天先花200体力','刷五次','5轮','把体力改成200'):
+            self.assertEqual(ai_planner.controls(words,{})[1],expected)
+        self.assertEqual(ai_planner.validate(dict(INTENT,resinPlan=expected),
+                                           self.srv.desk.workspace,TEXT)['resinPlan'],expected)
+        for mode, changes in [('grow',dict(rounds=6)),('grow',dict(rounds=True)),
+                              ('grow',dict(condensed=True)),('stygian',{}),('theater',{})]:
+            with self.assertRaises(ai_planner.PlannerError):
+                ai_planner.resin_plan(dict(expected,**changes),mode)
+        with self.assertRaises(ai_planner.PlannerError):
+            ai_planner.controls('花240体力',{})
+
     def test_offline_compound_aliases_and_budget(self):
         text = '帮我把冰神和达尼卡都练到90级，天赋1/9/9；仆人80，水神80，龙王90；雷神从70到90，天赋166升199，武器渔获从60升90，今天先花120体力，顺便把特产采了'
         result = self.api('parse_nl',dict(text=text))

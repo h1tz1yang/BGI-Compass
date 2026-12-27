@@ -1,5 +1,6 @@
 """Inventory navigation fixtures. No desktop input, account data or live game."""
 from contextlib import ExitStack
+import threading
 import unittest
 from unittest.mock import Mock, patch
 
@@ -175,6 +176,23 @@ class Commands(unittest.TestCase):
         self.enterContext(patch.object(service,'client_size',return_value=(1920,1080)))
         self.enterContext(patch.object(service,'scan_foreground',return_value=True))
         return user
+
+    def test_rejected_input_offers_admin_without_automatically_elevating(self):
+        user = self.input_user()
+        user.SendInput.return_value = 0
+        for job in (scan.AutoScan(), scan.BagScan()):
+            lock = threading.Lock()
+            lock.acquire()
+            with patch.object(service, 'windows', return_value={'hwnd':7}), \
+                    patch.object(service, 'frame_source'), patch.object(service, 'is_admin', return_value=False), \
+                    patch.object(service, 'relaunch_admin') as relaunch, \
+                    patch.object(job, 'collect', side_effect=lambda: job.move('level')):
+                job.run(lock)
+            relaunch.assert_not_called()
+            self.assertTrue(job.status()['canRelaunchAdmin'])
+            self.assertIn('以管理员重启', job.status()['message'])
+            self.assertIn('手动翻页', job.status()['message'])
+        self.assertEqual(user.SendInput.call_count, 2)
 
     def test_partial_click_only_releases_injected_down(self):
         user = self.input_user()

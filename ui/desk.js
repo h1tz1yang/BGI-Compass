@@ -877,6 +877,8 @@ async function readScan(state) {
   state.timer = setTimeout(()=>readScan(state),1100);
 }
 function scanMode(auto) {
+  $('scanAdmin').hidden = true;
+  $('scanImport').classList.replace('soft','primary');
   $('autoProgress').hidden = !auto;
   $('scanTitle').textContent = auto?'自动扫描全角色':'扫描游戏画面，生成 GOOD 文件';
   $('scanGuide').textContent = auto?'请先按 C 打开角色页。扫描时保持游戏在前台，按 Esc 或 F12 可随时停止。':
@@ -917,7 +919,7 @@ function startScan(previous, auto=false, missingOnly=false) {
   state.start = api('auto_start',state.bag ? {mode:'bag',missingOnly} : {});
   pollAuto(state,state.start);
 }
-function endAuto(state, message) {
+function endAuto(state, message, canRelaunchAdmin=false) {
   if (state!==scanSession || !state.auto) return;
   state.auto = false;
   scanMode(false);
@@ -930,6 +932,18 @@ function endAuto(state, message) {
   else {
     pauseScan(state,'尚无可核对条目。请检查游戏连接或选择其他同步方式。');
     $('scanConnect').hidden = !!mcpConnected();
+  }
+  if (canRelaunchAdmin) {
+    $('scanAdmin').hidden = false;
+    $('scanConnect').hidden = true;
+    $('scanTitle').textContent = state.rows.size?'核对扫描结果':'自动扫描已暂停';
+    $('scanPrivacy').textContent = '重启需通过 Windows 授权，之后请重新开始扫描。';
+    if (state.rows.size) {
+      $('scanGuide').textContent += ' 重启前请先导入要保留的结果。';
+      $('scanImport').classList.replace('primary','soft');
+    } else {
+      $('scanStatus').textContent = '也可以重新扫描，在倒计时结束前手动切到游戏。';
+    }
   }
 }
 function showBagProgress(state,progress) {
@@ -953,8 +967,13 @@ async function pollAuto(state, request) {
       recordFrame(state,item);
       state.frames++;
     }
-    if (progress.done) return endAuto(state,progress.message);
-    state.timer = setTimeout(()=>pollAuto(state,api('auto_status',{offset:state.frames})),280);
+    if (progress.done) return endAuto(state,progress.message,progress.canRelaunchAdmin);
+    state.timer = setTimeout(()=>pollAuto(state,api('auto_status',{offset:state.frames})),progress.message?200:280);
+    if (progress.message) {
+      $('scanPerson').textContent = '等待原神进入前台';
+      if ($('scanStatus').textContent!==progress.message) $('scanStatus').textContent = progress.message;
+      return;
+    }
     if (state.bag) return showBagProgress(state,progress);
     const index = ['level','weapon','constellation','talent','next'].indexOf(progress.tab);
     const steps = [...$('scanSteps').children];
@@ -1070,6 +1089,19 @@ function bindScanner() {
   $('autoBag').onclick = ()=>work(()=>startScan(null,'bag',$('bagMissing').checked),'',true);
   $('generateGood').onclick = ()=>startScan();
   $('scanRetry').onclick = ()=>startScan(scanSession);
+  $('scanAdmin').onclick = ()=>work(async()=>{
+    $('scanStatus').textContent = '请在 Windows 提示中确认授权…';
+    try {
+      await api('relaunch_admin');
+    } catch (err) {
+      $('scanStatus').textContent = err.message;
+      return;
+    }
+    stopBackground();
+    sessionStorage.removeItem('desk');
+    $('scanStatus').textContent = '已请求以管理员身份重新启动，可以关闭此窗口。';
+    window.close();
+  },'',true);
   $('scanReview').onclick = ()=>reviewScan(scanSession);
   $('scanCancel').onclick = cancelScan;
   $('scanConnect').onclick = ()=>{
@@ -1644,12 +1676,26 @@ const instructions = {
 function focusButton() {
   return button('切到 BetterGI',()=>work(async()=>{ await api('mcp_focus'); }),'soft');
 }
+function showRouteResults(results) {
+  const missing = results.some(r=>r.missing.length);
+  const notice = toast(results.map(r=>r.message).join(' '),null,'',missing);
+  const details = notice.querySelector('details');
+  if (details) {
+    details.querySelector('summary').textContent = '部分路线仍需手动处理';
+    details.open = true;
+  }
+}
 function fillButton(category) {
-  return button('自动备齐',()=>work(async()=>{
-    const result = await api('route_fill',{category});
-    await refresh();
-    toast(result.message,null,'',!!result.missing.length);
+  const b = button('自动备齐',()=>work(async()=>{
+    b.textContent = '查找中…';
+    try {
+      const result = await api('route_fill',{category});
+      await refresh();
+      showRouteResults([result]);
+    } finally { b.textContent = '自动备齐'; }
   }),'soft');
+  b.title = '先查找本机其他 BetterGI，再从官方脚本仓库下载缺少的路线。保留已有文件。';
+  return b;
 }
 function wizardChecks(box) {
   for (const [name,tip] of Object.entries(instructions)) {
@@ -2401,9 +2447,9 @@ async function performAction(result,text) {
   if (['routes','check','setup'].includes(action.type)) {
     openPage('setup');
     if (action.type==='routes') {
-      const messages = [];
-      for (const category of ['specialty','enemy']) messages.push((await api('route_fill',{category})).message);
-      toast(messages.join(' '));
+      const results = [];
+      for (const category of ['specialty','enemy']) results.push(await api('route_fill',{category}));
+      showRouteResults(results);
     }
     await refresh();
     document.querySelector('main').scrollTo(0,0);

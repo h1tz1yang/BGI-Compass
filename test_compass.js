@@ -3,7 +3,7 @@ const {chromium}=require('playwright');
 const assert=require('node:assert/strict');
 const {url}=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
 (async()=>{
-  const browser=await chromium.launch({headless:true});
+  const browser=await chromium.launch({channel:'chrome',headless:true});
   const page=await browser.newPage({viewport:{width:1280,height:980},colorScheme:'light',reducedMotion:'reduce'});
   const errors=[], calls=[];
   page.on('pageerror',e=>errors.push(e.message));
@@ -77,11 +77,36 @@ const {url}=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
     await click('.check:has-text("地方特产路线") button');
     await click('.check:has-text("敌人与魔物路线") button');
     assert.equal(await $('.check:has-text("已覆盖")').count(),2);
+    assert.match(await $('#toast').textContent(),/官方仓库下载 1 条/);
     await click('[data-page=planner]');
     const observations=calls.filter(x=>x==='/api/observe').length;
     assert.deepEqual(await $('#resins button').allTextContents(),
-      ['1 次 · 40 原粹','1 浓缩（60）','2 次 · 80','3 次 · 120','4 次 · 160']);
-    for(const rounds of [1,2,3]) {
+      ['1 次 · 40 原粹','1 浓缩（60）','2 次 · 80','3 次 · 120','4 次 · 160','5 次 · 200']);
+    assert.equal(await $('#original').getAttribute('aria-pressed'),'true');
+    for(const width of [760,960,1280]) {
+      await page.setViewportSize({width,height:850});
+      await click('[data-rounds="5"]');
+      const layout=await page.evaluate(()=>{
+        const box=e=>e.getBoundingClientRect();
+        const buttons=[...document.querySelectorAll('#resins button')];
+        const controls=[...document.querySelectorAll('#dock .wrap > :not([hidden])')];
+        const dock=box(document.querySelector('#dock .wrap'));
+        const inside=(r,b)=>r.left>=b.left && r.right<=b.right && r.top>=b.top && r.bottom<=b.bottom;
+        const overlap=(a,b)=>a.left<b.right && a.right>b.left && a.top<b.bottom && a.bottom>b.top;
+        return {
+          rows:new Set(buttons.map(e=>box(e).top)).size,
+          clipped:buttons.filter(e=>e.scrollWidth>e.clientWidth+1 || !inside(box(e),box(e.parentNode))).map(e=>e.innerText),
+          blocked:controls.filter((e,i)=>!inside(box(e),dock) ||
+            controls.slice(i+1).some(f=>overlap(box(e),box(f)))).map(e=>e.id||e.className),
+          visible:dock.bottom<=innerHeight && dock.left>=0 && dock.right<=innerWidth
+        };
+      });
+      console.log('Chrome',width,layout);
+      assert.deepEqual(layout,{rows:1,clipped:[],blocked:[],visible:true});
+      await shot('dock_'+width);
+    }
+    await page.setViewportSize({width:1280,height:980});
+    for(const rounds of [1,2,3,5]) {
       await click(rounds===1?'#original':'[data-rounds="'+rounds+'"]');
       await click('#run');
       assert.match(await $('#reviewFight').innerText(),/今日队伍（已匹配）/);

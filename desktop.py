@@ -640,7 +640,7 @@ class Desk:
             weapons = {1:'单手剑', 10:'法器', 11:'双手剑', 12:'弓', 13:'长柄武器'}
             profiles = {k:dict(element=v['element'], weapon=weapons.get(v['weapon'], '')) for k,v in chars.items()}
             info = dict(names=list(chars), profiles=profiles, bosses=BOSSES, theme=self.workspace.data['theme'],
-                        ai=self.ai.config(), presets=AI_PRESETS, releaseUrl=RELEASE_URL,
+                        ai=self.ai.config(), presets=AI_PRESETS, releaseUrl=RELEASE_URL, isAdmin=service.is_admin(),
                         installPath='' if self.smoke else str(installer.default_path()), install=self.installer.status(),
                         dotnetUrl=installer.DOTNET, mhy=self.account.status(),
                         workspace=self.workspace.data, workspaceRevision=self.workspace_revision,
@@ -654,6 +654,14 @@ class Desk:
             self.template = offline.group_template()
             return self.template
         require(not self.smoke, '自检模式禁止写入与执行。')
+        if name == 'relaunch_admin':
+            require(not body)
+            require(self.auto_scan and self.auto_scan.stop.is_set() and self.auto_scan.can_relaunch_admin,
+                    '当前无需以管理员重启。')
+            require(not self.scan_lock.locked() and not (self.installer.thread and self.installer.thread.is_alive()),
+                    '请等待扫描或安装结束后再重试。')
+            service.relaunch_admin()
+            return dict(relaunched=True)
         if name == 'schedules' and not body:
             return dict(schedules=schedule_status())
         if name == 'theater_budget':
@@ -1144,6 +1152,8 @@ class Handler(BaseHTTPRequestHandler):
                     result = {}
                 else:
                     result = srv.desk.action(name, body)
+                    if name == 'relaunch_admin' and result.get('relaunched'):
+                        srv.stop = True
             finally:
                 srv.operation.release()
             self.send_data(200, result)
@@ -1214,7 +1224,7 @@ def smoke(server):
         info = request(server, 'info', key)[1]
         require(len(info['schedules']) == 3 and not info['mhy']['hasCookie']
                 and info['install']['stage'] == 'idle' and info['workspace']['accountChars'] == {})
-        for endpoint in ('install_start', 'good_scan', 'auto_start', 'fight_subscribe', 'good_generate', 'mhy_sync', 'mhy_clear', 'mhy_qr_start', 'mhy_qr_poll', 'mhy_qr_cancel', 'sync_undo'):
+        for endpoint in ('install_start', 'good_scan', 'auto_start', 'relaunch_admin', 'fight_subscribe', 'good_generate', 'mhy_sync', 'mhy_clear', 'mhy_qr_start', 'mhy_qr_poll', 'mhy_qr_cancel', 'sync_undo'):
             require(request(server, endpoint, key)[0] == 400)
         require(request(server, 'template', key)[1]['projects'][0]['status'] == 'Disabled')
         status, result = request(server, 'preview', key, dict(text=EXAMPLE, owned={}, roster={}, condensed=False, inspect=False))

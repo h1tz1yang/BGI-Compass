@@ -13,10 +13,11 @@ from unittest.mock import patch
 import ai_planner
 import desktop
 import fight_config as fight
+import script_repo
 import good_scanner as scan
 import onboarding
 import service
-from test_compass import sandbox, write, ROSTER
+from test_compass import sandbox, write, ROSTER, ROUTE
 from test_good_scanner import screen
 from test_bag_scan import grid, header, detail
 from test_ui import fixture
@@ -30,6 +31,66 @@ def tabs(name):
 
 
 class ScannerTests(unittest.TestCase):
+    def test_wait_for_game_then_scan_both_modes(self):
+        for job in (scan.AutoScan(), scan.BagScan()):
+            lock = threading.Lock()
+            lock.acquire()
+            messages = []
+            def wait(delay):
+                self.assertAlmostEqual(delay, .2)
+                self.assertIsNone(job.hwnd)
+                messages.append(job.status()['message'])
+                return False
+            with patch.object(service, 'windows', return_value={'hwnd':7}), \
+                    patch.object(service, 'frame_source'), patch.object(job, 'guard'), \
+                    patch.object(service.ctypes.windll, 'user32') as user, \
+                    patch.object(service, 'scan_foreground', side_effect=[False, False, False, True]), \
+                    patch.object(job.stop, 'wait', side_effect=wait), \
+                    patch.object(job, 'collect', side_effect=lambda: self.assertEqual(job.status()['message'], '')) as collect:
+                job.run(lock)
+            user.SetForegroundWindow.assert_called_once()
+            user.FlashWindow.assert_called_once()
+            self.assertEqual(messages, ['请切到原神窗口，检测到后自动开始（剩余 15 秒）']*2)
+            self.assertEqual(job.hwnd, 7)
+            collect.assert_called_once()
+            self.assertFalse(lock.locked())
+
+    def test_focus_timeout_countdown_and_admin_offer(self):
+        for admin in (False, True):
+            job = scan.AutoScan()
+            lock = threading.Lock()
+            lock.acquire()
+            messages = []
+            with patch.object(service, 'windows', return_value={'hwnd':7}), \
+                    patch.object(service, 'frame_source'), patch.object(job, 'guard'), \
+                    patch.object(service.ctypes.windll, 'user32'), \
+                    patch.object(service, 'scan_foreground', return_value=False), \
+                    patch.object(service, 'is_admin', return_value=admin), \
+                    patch.object(service, 'time') as clock, patch.object(job, 'collect') as collect, \
+                    patch.object(job.stop, 'wait', side_effect=lambda _: messages.append(job.status()['message'])):
+                clock.monotonic.side_effect = [0] + [i/5 for i in range(76)]
+                job.run(lock)
+            self.assertEqual(len(messages), 75)
+            self.assertIn('剩余 1 秒', messages[-1])
+            self.assertIn('超时', job.status()['message'])
+            self.assertEqual(job.status()['canRelaunchAdmin'], not admin)
+            collect.assert_not_called()
+
+    def test_cancel_during_focus_wait(self):
+        job = scan.BagScan()
+        lock = threading.Lock()
+        lock.acquire()
+        with patch.object(service, 'windows', return_value={'hwnd':7}), \
+                patch.object(service, 'frame_source'), patch.object(job, 'guard'), \
+                patch.object(service.ctypes.windll, 'user32'), \
+                patch.object(service, 'scan_foreground', return_value=False), \
+                patch.object(job.stop, 'wait', side_effect=lambda _: job.finish('已取消') or True), \
+                patch.object(job, 'collect') as collect:
+            job.run(lock)
+        collect.assert_not_called()
+        self.assertEqual(job.status()['message'], '已取消')
+        self.assertFalse(job.status()['canRelaunchAdmin'])
+
     def test_character_menu_required_even_for_valid_level(self):
         rows = screen('芙宁娜', '等级 80 / 90')
         self.assertEqual(scan.extract(rows)['kind'], 'level')
@@ -149,6 +210,102 @@ def response(raw):
     return stream
 
 
+class RouteSubscriptionTests(unittest.TestCase):
+    slime = '敌人与魔物/史莱姆/史莱姆速刷.json'
+    chimera = '敌人与魔物/异种合成魔兽/作者/路线.json'
+    pepper = '地方特产/璃月/绝云椒椒/石门.json'
+    raw = json.dumps(ROUTE).encode()
+
+    def setUp(self):
+        self.target,self.source,self.info = sandbox(self.enterContext(ExitStack()))
+        self.http = self.enterContext(patch.object(script_repo.urllib.request,'build_opener'))
+        self.open = self.http.return_value.open
+        self.pins = dict.fromkeys([self.slime,self.chimera,self.pepper],hashlib.sha256(self.raw).hexdigest())
+        self.enterContext(patch.object(onboarding,'route_pins',return_value=self.pins))
+
+    def catalog(self,*paths):
+        tree = []
+        for path in paths:
+            entries = tree
+            *parts,filename = path.split('/')
+            for name in parts:
+                node = next((x for x in entries if x['name']==name),None)
+                if not node:
+                    node = dict(name=name,type='directory',children=[])
+                    entries.append(node)
+                entries = node['children']
+            entries.append(dict(type='file',name=filename,sha256='0'*64))
+        return response(json.dumps(dict(build=dict(sourceCommit='a'*40),indexes=[
+            dict(name='pathing',type='directory',children=tree)])).encode())
+
+    def fill(self,*names,kind='enemy'):
+        category = 'enemy' if kind=='enemy' else 'local-specialty'
+        plan = dict(gaps=[dict(category=category,name=name,gap=1) for name in names])
+        result = onboarding.fill(self.info,plan,kind)
+        self.assertEqual(result['missing'],onboarding.select_routes(self.target,plan)[1])
+        return result
+
+    def test_repository_paths_and_redirects_are_restricted(self):
+        self.assertIsNone(script_repo._NoRedirect().redirect_request(None,None,302,'',{},'https://example.org'))
+        for path in ('../escape.json','敌人与魔物/../escape.json','地方特产/dir:x/test.json',
+                     '敌人与魔物/史莱姆/01.js','其他/史莱姆/01.json'):
+            with self.assertRaises(ValueError):
+                script_repo.download('a'*40,'repo/pathing/'+path,1024,bytes,'0'*64)
+        self.http.assert_not_called()
+
+    def test_local_first_then_mirror_and_refresh(self):
+        write(self.source/'User/AutoPathing'/self.slime,ROUTE)
+        self.open.side_effect = [self.catalog(self.slime,self.chimera),
+                                 response(b'tampered'),response(self.raw)]
+        result = self.fill('史莱姆原浆','源生嵌合体')
+        self.assertEqual((result['copied'],result['downloaded'],result['missing']),(2,1,[]))
+        self.assertEqual(self.open.call_count,3)
+        self.assertIn('cdn.jsdelivr.net',self.open.call_args.args[0])
+        self.assertIn('a'*40,self.open.call_args.args[0])
+        self.assertTrue(all(isinstance(c.args[0],script_repo._NoRedirect) for c in self.http.call_args_list))
+        self.assertEqual((self.target/'User/AutoPathing'/self.chimera).read_bytes(),self.raw)
+        self.assertEqual(self.fill('史莱姆原浆','源生嵌合体')['copied'],0)
+        self.assertEqual(self.open.call_count,3)
+
+    def test_specialty_and_absent_enemy_are_distinct(self):
+        self.open.side_effect = [TimeoutError(),self.catalog(self.pepper),response(self.raw)]
+        self.assertEqual(self.fill('绝云椒椒',kind='specialty')['downloaded'],1)
+        self.open.side_effect = [self.catalog(self.slime,'敌人与魔物/其他/源生嵌合体.json'),response(self.raw)]
+        result = self.fill('史莱姆原浆','源生嵌合体')
+        self.assertEqual(result['missing'],['源生嵌合体'])
+        self.assertIn('官方脚本仓库暂未收录「源生嵌合体」路线，可在游戏内手动刷取或关注仓库更新。',result['message'])
+        self.assertTrue((self.target/'User/AutoPathing'/self.slime).exists())
+
+    def test_failed_or_unsafe_lookup_never_claims_absence(self):
+        for responses in ([TimeoutError(),TimeoutError()],
+                          [self.catalog('敌人与魔物/../逃逸.json') for _ in range(2)],
+                          [self.catalog(self.slime),response(b'bad'),response(b'bad')],
+                          [self.catalog(self.slime),response(b'x'*(2**20+1)),response(b'bad')],
+                          [self.catalog('敌人与魔物/史莱姆/未校验.json')]):
+            self.open.side_effect = responses
+            result = self.fill('史莱姆原浆')
+            self.assertEqual(result['missing'],['史莱姆原浆'])
+            self.assertNotIn('暂未收录',result['message'])
+        unsafe = json.dumps(dict(positions=[dict(ROUTE['positions'][0],action='combat_script')])).encode()
+        self.pins[self.slime] = hashlib.sha256(unsafe).hexdigest()
+        self.open.side_effect = [self.catalog(self.slime),response(unsafe),response(unsafe)]
+        self.assertEqual(self.fill('史莱姆原浆')['downloaded'],0)
+        self.assertFalse((self.target/'User').exists())
+
+    def test_never_overwrite_even_during_publication(self):
+        dst = self.target/'User/AutoPathing'/self.slime
+        def competitor(_):
+            dst.write_bytes(b'keep')
+            return 'stage'
+        self.open.side_effect = [self.catalog(self.slime),response(self.raw)]
+        with patch.object(script_repo.secrets,'token_hex',side_effect=competitor):
+            self.assertEqual(self.fill('史莱姆原浆')['downloaded'],0)
+        self.open.side_effect = [self.catalog(self.slime)]
+        self.assertEqual(self.fill('史莱姆原浆')['downloaded'],0)
+        self.assertEqual(dst.read_bytes(),b'keep')
+        self.assertEqual(list(dst.parent.iterdir()),[dst])
+
+
 class IntegrationTests(unittest.TestCase):
     def setUp(self):
         self.target,_,_=sandbox(self.enterContext(ExitStack()))
@@ -159,7 +316,7 @@ class IntegrationTests(unittest.TestCase):
         path=self.target/'User/AutoFight'/NAME
         self.desk.workspace.update(goals=[{'name':'钟离','from':60,'to':80}])
         service.health.return_value.update(setup=dict(target=str(self.target)))
-        with patch.object(fight.urllib.request,'build_opener') as http, \
+        with patch.object(script_repo.urllib.request,'build_opener') as http, \
                 patch.dict(fight._GENERIC,{NAME:hashlib.sha256(SAMPLE).hexdigest()}):
             op=http.return_value.open
             op.side_effect=[TimeoutError(),response(INDEX),TimeoutError(),response(SAMPLE)]
@@ -177,7 +334,7 @@ class IntegrationTests(unittest.TestCase):
             self.assertEqual(list(path.parent.iterdir()),[path])
 
     def test_rejected_downloads(self):
-        with patch.object(fight.urllib.request,'build_opener') as http:
+        with patch.object(script_repo.urllib.request,'build_opener') as http:
             op=http.return_value.open
             for raw in (b'not a strategy',b'x'*(fight._LIMIT+1),b'\x00'):
                 op.side_effect=[response(INDEX),response(raw),response(SAMPLE)]
@@ -187,7 +344,7 @@ class IntegrationTests(unittest.TestCase):
                 self.desk.action('fight_subscribe',dict(path='untrusted'))
 
     def test_body_pin_independent_of_index_and_body_origin(self):
-        with patch.object(fight.urllib.request,'build_opener') as http, patch.object(fight,'_publish') as publish:
+        with patch.object(script_repo.urllib.request,'build_opener') as http, patch.object(fight,'_publish') as publish:
             op = http.return_value.open
             for mirror in (False, True):
                 for pin in (None, '', '0'*64):
@@ -314,6 +471,15 @@ def browser(interactive=False):
         dispatch=stack.enter_context(patch.object(service,'single',side_effect=AssertionError('no dispatch')))
         for name in ('frame_source','scan_focus','scan_foreground','scan_click','scan_scroll'):
             stack.enter_context(patch.object(service,name,return_value=True))
+        stack.enter_context(patch.object(service, 'is_admin', return_value=False))
+        stack.enter_context(patch.object(service, 'relaunch_admin', side_effect=AssertionError('no real UAC')))
+        if not interactive:
+            def first_focus(hwnd, stopped, report):
+                service.scan_focus.side_effect = None
+                report(15)
+                if not stopped.wait(1):
+                    raise service.ScanPermissionError('等待原神窗口切到前台已超时（15 秒）。')
+            service.scan_focus.side_effect = first_focus
         def bag_frame(mode, point=None):
             tab='材料' if server.desk.auto_scan.tab=='materials' else '养成道具'
             if mode=='header':

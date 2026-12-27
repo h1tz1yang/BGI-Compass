@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 import fight_config as fight
+import script_repo
 
 
 class FightConfigTest(unittest.TestCase):
@@ -103,13 +104,13 @@ class FightConfigTest(unittest.TestCase):
         outside = self.root / 'outside'
         outside.mkdir()
         self.folder.mkdir(parents=True)
-        original = fight.checked
+        original = script_repo.checked
         def swap(*args):
             path = original(*args)
             self.folder.rename(self.root / 'old')
             self.link_folder(outside)
             return path
-        with patch.object(fight,'checked',side_effect=swap), self.assertRaises((ValueError,OSError)):
+        with patch.object(script_repo,'checked',side_effect=swap), self.assertRaises((ValueError,OSError)):
             fight._publish(self.root,name,b'sample')
         self.assertEqual(list(outside.iterdir()),[])
 
@@ -128,7 +129,7 @@ class FightConfigTest(unittest.TestCase):
                 self.folder.rename(old)
                 self.link_folder(outside)
             return 'stage'
-        with patch.object(fight.secrets,'token_hex',side_effect=try_swap) as swap:
+        with patch.object(script_repo.secrets,'token_hex',side_effect=try_swap) as swap:
             self.assertTrue(fight._publish(self.root,name,b'sample'))
             swap.assert_called_once()
         self.assertEqual(list(outside.iterdir()),[])
@@ -142,7 +143,7 @@ class FightConfigTest(unittest.TestCase):
         def publish_first(_):
             target.write_bytes(b'first')
             return 'stage'
-        with patch.object(fight.secrets,'token_hex',side_effect=publish_first):
+        with patch.object(script_repo.secrets,'token_hex',side_effect=publish_first):
             self.assertFalse(fight._publish(self.root,name,b'second'))
         self.assertEqual(target.read_bytes(),b'first')
         self.assertEqual(list(self.folder.iterdir()),[target])

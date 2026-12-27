@@ -38,7 +38,7 @@ PY_SHA = "9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38"
 NODE_SHA = "4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366"
 ACCOUNT_FILES = {"installer.py", "good_import.py", "good_keys.json", "mhy_sync.py"}
 QR_FILES = {"passport_qr.py", "qr_svg.py"}
-PLANNING_FILES = {"fight_config.py", "healer.py"}
+PLANNING_FILES = {"fight_config.py", "healer.py", "script_repo.py", "route_pins.json"}
 SCAN_FILES = {"good_scanner.py"}
 APP = ACCOUNT_FILES | QR_FILES | PLANNING_FILES | SCAN_FILES | {
     "game_data.py", "update_data.py",

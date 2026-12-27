@@ -492,7 +492,7 @@ test('insufficient resin never dispatches',async()=>{
     }
 });
 test('remaining budget is checked before each one-claim dispatch, including manual condensed',async()=>{
-    for(const n of [1,2,3,4]) {
+    for(const n of [1,2,3,4,5]) {
         for(const before of [n*40-1,n*40]) {
             const f=await fixture({before});
             f.files['request.json'].remainingRounds=n;
@@ -506,7 +506,7 @@ test('remaining budget is checked before each one-claim dispatch, including manu
             }
         }
     }
-    for(const [opts,n] of [[{},0],[{},5],[{},true],[{condensed:true},2],[{hard:true},2]]) {
+    for(const [opts,n] of [[{},0],[{},6],[{},true],[{condensed:true},2],[{hard:true},2]]) {
         const f=await fixture(opts);
         f.files['request.json'].remainingRounds=n;
         await assert.rejects(f.run());

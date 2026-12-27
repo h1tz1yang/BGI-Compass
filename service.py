@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from build import ROOT, load, save, build
 import hashlib
+import math
+import sys
 import fight_config
 import healer
 import offline
@@ -380,11 +382,46 @@ def scan_key():
     return bool((user.GetAsyncKeyState(0x1B) | user.GetAsyncKeyState(0x7B)) & 0x8001)
 
 
-def scan_focus(hwnd):
-    if not scan_foreground(hwnd):
-        ctypes.windll.user32.SetForegroundWindow(wintypes.HWND(hwnd))
-    if not scan_foreground(hwnd):
-        raise ValueError('Windows 未允许切换到游戏，可能受权限限制。')
+def is_admin():
+    return bool(ctypes.windll.shell32.IsUserAnAdmin())
+
+
+def relaunch_admin():
+    """Request elevation only for the local app, with fixed arguments."""
+    if is_admin():
+        raise ValueError('当前已使用管理员权限运行。')
+    launcher = ROOT/'BGI Compass.exe'
+    if launcher.is_file():
+        executable, params = str(launcher), None
+    else:
+        executable = sys.executable
+        params = subprocess.list2cmdline(['-B', '-X', 'utf8', str(ROOT/'desktop.py')])
+    execute = ctypes.windll.shell32.ShellExecuteW
+    execute.restype = ctypes.c_ssize_t
+    if execute(None, 'runas', executable, params, str(ROOT), 1) <= 32:
+        raise ValueError('已取消授权或 Windows 未能启动管理员实例。当前窗口仍可使用。')
+
+
+class ScanPermissionError(ValueError):
+    """A foreground timeout or rejected input may warrant an explicit UAC offer."""
+
+
+def scan_focus(hwnd, stopped, report):
+    if scan_foreground(hwnd):
+        return
+    user = ctypes.windll.user32
+    user.SetForegroundWindow(wintypes.HWND(hwnd))
+    if scan_foreground(hwnd):
+        return
+    user.FlashWindow(wintypes.HWND(hwnd), True)
+    deadline = time.monotonic() + 15
+    while not stopped.is_set():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ScanPermissionError('等待原神窗口切到前台已超时（15 秒）。')
+        report(math.ceil(remaining))
+        if stopped.wait(min(.2, remaining)) or scan_foreground(hwnd):
+            return
 
 
 def scan_scroll(hwnd, direction, stopped):
@@ -423,7 +460,9 @@ def scan_click(hwnd, tab, stopped, *, wheel=0):
                 release = (_Input*1)(inputs[2])
                 if user.SendInput(1, release, ctypes.sizeof(_Input)) != 1:
                     raise ValueError('Windows 未接受左键释放，请手动按下并松开鼠标左键。')
-            raise ValueError('Windows 未接受输入，可能受权限或 UIPI 限制。')
+            if sent == 0:
+                raise ScanPermissionError('Windows 未接受输入，可能受权限或 UIPI 限制。')
+            raise ValueError('Windows 仅接受了部分输入，可能受权限或 UIPI 限制。')
     finally:
         if previous:
             user.SetThreadDpiAwarenessContext(ctypes.c_void_p(previous))
@@ -478,7 +517,7 @@ def save_plan(preview):
 
 ORIGINAL_COST = {'domain': 40, 'stygian': 20}
 CONDENSED_VALUE = 60
-DOMAIN_ROUNDS = (1, 2, 3, 4)
+DOMAIN_ROUNDS = (1, 2, 3, 4, 5)
 
 
 def matches_spend(delta, kind, resin):

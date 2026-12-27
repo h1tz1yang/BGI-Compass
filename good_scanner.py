@@ -428,19 +428,27 @@ class AutoScan:
         self.lock = threading.Lock()
         self.items = []
         self.tab, self.name, self.message = 'level', '', ''
+        self.can_relaunch_admin = False
         self.deadline = time.monotonic()+12
         self.hwnd = None
 
-    def finish(self, message):
+    def focus_progress(self, seconds):
+        with self.lock:
+            if not self.stop.is_set():
+                self.message = f'请切到原神窗口，检测到后自动开始（剩余 {seconds} 秒）' if seconds else ''
+
+    def finish(self, message, *, can_relaunch_admin=False):
         with self.lock:
             if not self.stop.is_set():
                 self.message = message
+                self.can_relaunch_admin = can_relaunch_admin
                 self.stop.set()
 
     def status(self, offset=0):
         with self.lock:
             self.deadline = time.monotonic()+12
             return dict(done=self.stop.is_set(), message=self.message, name=self.name,
+                        canRelaunchAdmin=self.can_relaunch_admin,
                         tab=self.tab, observations=self.items[offset:])
 
     def guard(self):
@@ -520,10 +528,15 @@ class AutoScan:
             service.frame_source(hwnd)
             if self.stop.is_set():
                 return
-            service.scan_focus(hwnd)
+            service.scan_focus(hwnd, self.stop, self.focus_progress)
+            self.focus_progress(0)
             self.hwnd = hwnd
             if not self.stop.is_set():
                 self.collect()
+        except service.ScanPermissionError as exc:
+            offer = not service.is_admin()
+            hint = ' 可尝试以管理员重启，或改用手动翻页。' if offer else ' 可改用手动翻页。'
+            self.finish(str(exc) + hint, can_relaunch_admin=offer)
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             self.finish((str(exc) if isinstance(exc,ValueError) else '无法访问游戏窗口或截图器。') + ' 可改用手动翻页。')
         finally:

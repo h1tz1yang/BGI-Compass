@@ -371,7 +371,7 @@ async function test() {
     await click(button('活动'));
     await click(button('排入单次任务'));
     assert.equal(await $('#original').textContent(),'1 次 · 20 原粹');
-    assert.equal(await $('[data-rounds]:disabled').count(),3);
+    assert.equal(await $('[data-rounds]:disabled').count(),4);
     await click($('#run'));
     assert.match(await $('#reviewCost').innerText(),/20 点原粹/);
     assert.match(await $('#reviewSteps').innerText(),/20 原粹/);

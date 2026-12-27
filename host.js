@@ -32,7 +32,7 @@ async function managedRun() {
             check(read('request.json').used===req.id,'无法锁定单次请求');
             const task=req.task, domain=task.kind==='domain', condensed=!collect && plan.resin==='condensed';
             const remaining=req.remainingRounds===undefined?1:req.remainingRounds;
-            check(Number.isInteger(remaining) && remaining>=1 && remaining<=(domain&&!condensed?4:1),
+            check(Number.isInteger(remaining) && remaining>=1 && remaining<=(domain&&!condensed?5:1),
                 '剩余轮次与授权不符','APPROVAL_INVALID');
             result.task=task;
             result.resin=collect?'none':plan.resin;

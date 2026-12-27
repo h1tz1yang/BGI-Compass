@@ -705,6 +705,14 @@ select option{background:var(--card);color:var(--ink)}
  #resins button{padding-inline:7px}
  header .wrap{padding-inline:12px}
 }
+@media(min-width:741px){
+ #resins{flex-wrap:nowrap}
+ #resins button{flex:none}
+}
+@media(min-width:741px) and (max-width:820px), (min-width:1060px) and (max-width:1130px){
+ #resins button{padding-inline:6px}
+ #resins img{display:none}
+}
 @media(max-width:740px){
  header,footer{padding-block:7px}
  header .wrap{height:52px;grid-template-columns:auto 1fr auto;gap:6px;padding-inline:8px}

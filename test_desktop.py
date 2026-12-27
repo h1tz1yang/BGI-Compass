@@ -67,6 +67,40 @@ class Web(unittest.TestCase):
         self.api('preview',b' '*65537,400)
         self.single.assert_not_called()
 
+    def test_admin_restart_requires_failed_scan_and_successful_uac(self):
+        with patch.object(service.ctypes.windll, 'shell32') as shell, patch.object(service, 'ROOT', self.root):
+            shell.IsUserAnAdmin.return_value = 0
+            self.assertFalse(self.api('info')['isAdmin'])
+            self.api('relaunch_admin', expected=400)
+            job = self.srv.desk.auto_scan = desktop.good_scanner.AutoScan()
+            job.finish('等待超时', can_relaunch_admin=True)
+            self.api('relaunch_admin', {'path':'other.exe'}, expected=400)
+            self.api('relaunch_admin', expected=403, Origin='null')
+            shell.IsUserAnAdmin.return_value = 1
+            self.api('relaunch_admin', expected=400)
+            shell.ShellExecuteW.assert_not_called()
+            shell.IsUserAnAdmin.return_value = 0
+            launcher = self.root/'BGI Compass.exe'
+            launcher.touch()
+            shell.ShellExecuteW.return_value = 5
+            self.assertIn('取消授权', self.api('relaunch_admin', expected=400)['error'])
+            shell.ShellExecuteW.assert_called_once_with(None, 'runas', str(launcher), None, str(self.root), 1)
+            self.assertFalse(self.srv.stop)
+            self.api('ping')
+            shell.ShellExecuteW.return_value = 33
+            self.assertTrue(self.api('relaunch_admin')['relaunched'])
+            self.thread.join(2)
+            self.assertFalse(self.thread.is_alive())
+
+    def test_admin_restart_python_entry(self):
+        root = self.root/'with spaces'
+        with patch.object(service.ctypes.windll, 'shell32') as shell, patch.object(service, 'ROOT', root):
+            shell.IsUserAnAdmin.return_value = 0
+            shell.ShellExecuteW.return_value = 42
+            service.relaunch_admin()
+            shell.ShellExecuteW.assert_called_once_with(None, 'runas', service.sys.executable,
+                f'-B -X utf8 "{root / "desktop.py"}"', str(root), 1)
+
     def test_public_image_allowlist(self):
         status, raw = desktop.request(self.srv, '/icon/manifest.json')
         self.assertEqual(status, 200)
@@ -307,7 +341,7 @@ class Web(unittest.TestCase):
     def test_domain_approval_binds_exact_cost_and_remaining_rounds(self):
         text='香菱90级天赋188；行秋90级天赋188；芭芭拉90级天赋188'
         for n,condensed,limit,equivalent in [(1,False,40,40),(2,False,80,80),(3,False,120,120),
-                                             (4,False,160,160),(1,True,1,60)]:
+                                             (4,False,160,160),(5,False,200,200),(1,True,1,60)]:
             result=self.preview(text=text,condensed=condensed)
             ticket=result['ticket']
             prepare=dict(ticket=ticket,index=0,rounds=n,collect=False)

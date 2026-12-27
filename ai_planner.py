@@ -34,7 +34,7 @@ goals 按优先级排列，最多12人，不重复。示例 [{"name":"雷电将�
 只填涉及的项目，角色名用名录全名，from 为当前等级，to 必须是 20/40/50/60/70/80/90。可选天赋按普攻、战技、爆发排列，各为1至10的整数，不降级。只在明确要求时加适配武器。
 优先考虑原话、当前等级、有效排期和库存。剧诗选人排除开幕角色，考虑元素与特邀，优先接近门槛者。缺排期不声称已核对。不得编造已有角色、当前等级或材料，尤其剧诗未知等级必须省略 from。
 summary 用一句简短中文解释选择或顺序。开放或模糊需求（不知道练谁、准备剧诗、随便刷点）给出 options 数组，2～3 个不同方案，每个为 {"title":"方案名","reason":"简短理由","patch":{"mode":"grow","goals":[{"name":"行秋","to":80}]}}。patch 可含任意规划参数，不含对话字段。缺信息用 questions 追问一两句并给 2～4 个字符串 quickReplies。
-theaterTarget 入场人数为 8/12/16/22，也可选 10/14/18 人备战。战斗仅能匹配现有战斗策略，限本地或脚本仓库的 BetterGI 策略。teamStrategy 仅为现有策略名。resinPlan 示例 {"rounds":3,"condensed":false,"includeCollect":true}，原粹每次40、最多4次，浓缩仅1次等值60，幽境仅1次不采集，剧诗只规划。默认1次原粹、不采集。禁止操作、授权、脆弱、须臾、圣遗物或稀缺材料设置。"""
+theaterTarget 入场人数为 8/12/16/22，也可选 10/14/18 人备战。战斗仅能匹配现有战斗策略，限本地或脚本仓库的 BetterGI 策略。teamStrategy 仅为现有策略名。resinPlan 示例 {"rounds":3,"condensed":false,"includeCollect":true}，原粹每次40、最多5次（200原粹），浓缩仅1次等值60，幽境仅1次不采集，剧诗只规划。默认1次原粹、不采集。禁止操作、授权、脆弱、须臾、圣遗物或稀缺材料设置。"""
 
 
 class PlannerError(ValueError):
@@ -726,11 +726,11 @@ def controls(words,current):
     def take(m):
         if m['cost'] or m['amount']:
             cost = int(m['cost'] or m['amount'])
-            check(cost in (40,80,120,160),'原粹预算可选 40、80、120 或 160。')
+            check(cost in (40,80,120,160,200),'原粹预算可选 40、80、120、160 或 200。')
             plan.update(rounds=cost//40,condensed=False)
         elif m['rounds']:
             r = m['rounds']
-            plan['rounds'] = int(r) if r.isdigit() else '一二三四'.index(r)+1
+            plan['rounds'] = int(r) if r.isdigit() else '一二三四五'.index(r)+1
         elif m['original']:
             plan['condensed'] = False
         elif m['condensed']:
@@ -740,7 +740,7 @@ def controls(words,current):
         return ''
     rest,n = re.subn(r'(?:今天)?(?:再|先|只)?(?:花|用|刷|预算)?(?:(?P<cost>\d+)(?:体力|原粹(?:树脂)?)|'
                      r'(?:把)?体力改成(?P<amount>\d+)(?:体力)?|'
-                     r'(?P<rounds>[一二三四]|\d+)(?:轮|次)|(?P<original>原粹(?:树脂)?)|(?P<condensed>(?:1|一)个?浓缩(?:树脂)?))'
+                     r'(?P<rounds>[一二三四五]|\d+)(?:轮|次)|(?P<original>原粹(?:树脂)?)|(?P<condensed>(?:1|一)个?浓缩(?:树脂)?))'
                      r'|(?:顺便|再)?(?:把|加上|也)?(?P<skip>不|别|不要|取消)?(?:采集(?:特产)?|(?:地方)?特产采了)',take,words)
     return re.sub('[，,；;。]{2,}','；',rest).strip('，,；;。'),plan if n else None
 
@@ -748,7 +748,7 @@ def controls(words,current):
 def resin_plan(plan, mode):
     check(type(plan) is dict and plan.keys() == {'rounds', 'condensed', 'includeCollect'})
     n, condensed, collect = plan['rounds'], plan['condensed'], plan['includeCollect']
-    check(type(n) is int and 1 <= n <= 4 and type(condensed) is bool and type(collect) is bool
+    check(type(n) is int and 1 <= n <= 5 and type(condensed) is bool and type(collect) is bool
           and (not condensed or n == 1) and (mode == 'grow' or n == 1 and not collect)
           and (mode != 'theater' or not condensed), '请核对树脂类型、次数和采集范围。')
     return plan
