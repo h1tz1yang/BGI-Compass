@@ -180,7 +180,7 @@ class Login:
                     self.current['rollback'] = desk.account.stage(cookie, masked)
 
             stage = 'sync'
-            chars, masked = mhy_sync.collect(cookie, desk.workspace, active=active, on_bound=on_bound)
+            chars, masked = mhy_sync.collect(cookie, desk.workspace, device=device, active=active, on_bound=on_bound)
             stage = 'save'
             with self.lock:
                 if self.phase(qr_id) != 'syncing':

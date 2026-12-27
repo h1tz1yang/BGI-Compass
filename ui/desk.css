@@ -82,7 +82,9 @@ header .wrap,footer .wrap,.card,.hero,.search,.popular,.date,.planCard,dialog,.n
 header .wrap,footer .wrap{background:var(--glass-bar);box-shadow:var(--glass-raised);padding-inline:16px}
 header .wrap{height:58px;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;border-radius:32px}
 .brand,.actions,#live,.heading,.title,.overview,.check,.groupRow,.poolRow,.dialogActions,.hero,.command,.search,footer .wrap,.resin,#reviewCost,#reviewTask,#hard,.who,.chips,.field{display:flex;align-items:center}
-.brand{gap:10px;font-size:17px;font-weight:650;letter-spacing:-.4px}.brand span{background:white;border-radius:9px;box-shadow:0 1px 5px #17172920;padding:3px}.brand img{width:26px;height:26px}
+.brand{gap:10px;font-size:17px;font-weight:650;letter-spacing:-.4px}
+.resinMoon{width:32px;height:32px;stroke:none;--moon-edge:#346bc1;--moon-star:#2669cf}
+:root[data-theme=dark] .resinMoon{--moon-edge:#a5e9ff;--moon-star:#c2f6ff}
 .actions{justify-self:end;gap:8px}.actions button{font-size:13px}.round{border-radius:50%;width:32px;padding:0}
 #live{gap:7px;color:var(--muted)}#live i{width:7px;height:7px;background:var(--orange);border-radius:50%;box-shadow:0 0 0 3px color-mix(in srgb,var(--orange) 10%,transparent)}
 #live.ok i{background:var(--green);box-shadow:0 0 0 3px color-mix(in srgb,var(--green) 11%,transparent)}
@@ -192,7 +194,7 @@ aside{display:grid;gap:16px}aside .card{padding:0 18px 12px}.domain{display:flex
 #reviewCost .art{width:44px;background:var(--canvas)}#reviewCost img{width:32px;height:32px;inset:6px;border-radius:8px}
 .days{display:flex;justify-content:space-between;margin-top:12px}.days span{display:grid;place-items:center;width:25px;height:25px;border-radius:50%;font-size:12px;color:var(--muted)}.days .open{background:color-mix(in srgb,var(--blue) 12%,var(--card));color:var(--link)}.days .now{color:white;background:var(--blue)}
 #mini{display:block;text-align:left;width:100%;padding-bottom:15px}#mini .heading>span{font-size:22px;color:var(--muted)}#summary>span{display:flex;align-items:center;justify-content:space-between;min-height:34px;font-size:13px}
-footer .wrap{height:59px;white-space:nowrap;gap:12px}#resins{margin-right:auto}#resins button{width:102px;height:31px}#resins img{width:21px;height:21px}
+footer .wrap{height:59px;white-space:nowrap;gap:12px}#resins{margin-right:auto}#resins button{width:102px;height:31px}#resins img,#resins .resinMoon{width:21px;height:21px}
 select{padding:7px 12px;border-radius:10px;background:var(--card);border:1px solid var(--line)}#task{width:190px;font-size:13px}
 #dates,.stage{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-bottom:26px}.date{padding:20px;display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center}
 .date b{font-size:19px;grid-column:1/-1}.date.urgent b{color:var(--orange)}.date small{grid-column:1/-1;font-size:13px}.date svg{width:22px;height:22px;color:var(--el)}.stage{grid-template-columns:39% 1fr;margin-bottom:16px}
@@ -228,13 +230,13 @@ dialog::backdrop{background:var(--scrim);-webkit-backdrop-filter:var(--veil,none
 .error{color:var(--red);font-size:13px}.error:not(:empty){margin-top:10px}
 @media(max-width:1050px){.wrap{width:calc(100% - 36px)}.stat{padding-left:14px}.hero{gap:14px;padding:16px}.line{grid-template-columns:minmax(130px,1fr) 73px 135px 74px}.readiness small{display:none}.stage{grid-template-columns:42% 1fr}.card{padding-inline:14px}}
 @media(max-width:900px){#bento,.stage{grid-template-columns:1fr}aside{grid-row:1;grid-template-columns:minmax(0,1fr);gap:12px}.hero{flex-wrap:wrap}.hero .avatar{width:72px}#grid{grid-template-columns:repeat(5,1fr)}#task{width:168px}footer .wrap{gap:5px}.segment button{min-width:65px}.date{padding:14px}.check{grid-template-columns:16px 125px 1fr 1.4fr auto}.actions{gap:1px}}
-@media(max-width:740px){.wrap{width:calc(100% - 24px)}.brand{font-size:0}.actions #live span{display:none}.brand span{display:block}.segment button{min-width:52px}.actions button{padding:0 5px}#dates,aside{grid-template-columns:1fr}#filters,footer .wrap{flex-wrap:wrap}footer .wrap{height:auto;padding:8px 0}#resins button{width:88px}.line{grid-template-columns:1fr 65px 112px 60px;font-size:12px}.step input{width:48px}.stat b,.stat.talent b{font-size:17px}.material{gap:5px}.material .art{width:30px}#grid{grid-template-columns:repeat(auto-fill,minmax(84px,1fr))}.check{grid-template-columns:18px 100px 1fr;padding:7px 0}.check small{grid-column:2/-1}.poolRow{gap:5px}.field{flex-wrap:wrap;padding:8px 0}.command{gap:6px}.command .primary{padding:0 10px}.search{min-width:0}.heading h2{font-size:16px}}
+@media(max-width:740px){.wrap{width:calc(100% - 24px)}.brand{font-size:0}.actions #live span{display:none}.segment button{min-width:52px}.actions button{padding:0 5px}#dates,aside{grid-template-columns:1fr}#filters,footer .wrap{flex-wrap:wrap}footer .wrap{height:auto;padding:8px 0}#resins button{width:88px}.line{grid-template-columns:1fr 65px 112px 60px;font-size:12px}.step input{width:48px}.stat b,.stat.talent b{font-size:17px}.material{gap:5px}.material .art{width:30px}#grid{grid-template-columns:repeat(auto-fill,minmax(84px,1fr))}.check{grid-template-columns:18px 100px 1fr;padding:7px 0}.check small{grid-column:2/-1}.poolRow{gap:5px}.field{flex-wrap:wrap;padding:8px 0}.command{gap:6px}.command .primary{padding:0 10px}.search{min-width:0}.heading h2{font-size:16px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
 #editor .hero{margin:5px 0 12px;padding:14px 20px;box-shadow:none}
 #editor .hero .avatar{width:78px;border-radius:17px}
 #editor .field .art{width:32px}
 #editor .hero .who .art{width:22px}
-#resins img,.brand img{border-radius:6px}
+#resins img{border-radius:6px}
 #filters .art .fallback,.who .art .fallback{font-size:12px}
 .domain .material small{font-size:12px}
 .hero .who .weapon{background:color-mix(in srgb,var(--el) 9%,transparent);border-radius:6px}
@@ -631,7 +633,7 @@ main:has(#wizard:not([hidden]))>.wrap{display:grid;place-items:center;min-height
  .training .link{grid-column:3;grid-row:2}
  .wizardBar>strong{font-size:11px;margin:0}
  #resins button{padding:0 6px}
- #resins img{display:none}
+ #resins img,#resins .resinMoon{display:none}
  #dock .wrap{gap:6px;padding:9px 10px}
  #dock .todayTitle{display:none}
  #dock #task{width:130px}
@@ -711,7 +713,7 @@ select option{background:var(--card);color:var(--ink)}
 }
 @media(min-width:741px) and (max-width:820px), (min-width:1060px) and (max-width:1130px){
  #resins button{padding-inline:6px}
- #resins img{display:none}
+ #resins img,#resins .resinMoon{display:none}
 }
 @media(max-width:740px){
  header,footer{padding-block:7px}

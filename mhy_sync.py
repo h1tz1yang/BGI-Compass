@@ -4,7 +4,6 @@ import hashlib
 import json
 import re
 import secrets
-import string
 import time
 import urllib.request
 import uuid
@@ -24,12 +23,12 @@ class SyncError(ValueError):
 
 def signature(body):
     now = int(time.time())
-    nonce = ''.join(secrets.choice(string.ascii_letters+string.digits) for _ in range(6))
+    nonce = 100001 + secrets.randbelow(99999)
     raw = f'salt={SALT}&t={now}&r={nonce}&b={body}&q='
     return f'{now},{nonce},'+hashlib.md5(raw.encode()).hexdigest()
 
 
-def read_list(url, cookie, device, payload=None, *, label='米游社接口'):
+def read_list(url, cookie, device, payload=None, *, label='米游社接口', step=None):
     headers = {'Cookie':cookie, 'x-rpc-device_id':device, 'Accept':'application/json',
                'User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36 miHoYoBBS/2.71.1'}
     body = None
@@ -41,8 +40,10 @@ def read_list(url, cookie, device, payload=None, *, label='米游社接口'):
         parts = dict(item.strip().split('=', 1) for item in cookie.split(';') if '=' in item)
         headers.update({'Content-Type':'application/json', 'DS':signature(text), 'x-rpc-client_type':'5',
                         'x-rpc-app_version':'2.71.1', 'x-rpc-app_id':'ddxf5dufpuyo',
-                        'x-rpc-tool_verison':'v5.0.1-ys', 'Referer':'https://webstatic.mihoyo.com/',
-                        'x-rpc-device_fp':parts.get('DEVICEFP', '')})
+                        'x-rpc-tool_verison':'v5.0.1-ys', 'Referer':'https://webstatic.mihoyo.com/'})
+        fingerprint = parts.get('DEVICEFP', '').strip()
+        if fingerprint:
+            headers['x-rpc-device_fp'] = fingerprint
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), ai_planner._NoRedirect())
     try:
         with opener.open(urllib.request.Request(url, body, headers), timeout=12) as response:
@@ -62,7 +63,12 @@ def read_list(url, cookie, device, payload=None, *, label='米游社接口'):
     if type(result) is not dict:
         raise SyncError(f'{label}返回格式异常，请稍后重试。')
     if result.get('retcode') == 1034:
-        raise SyncError('触发米游社安全验证（1034），请在米游社 App 打开战绩页完成验证后再试。')
+        if step in ('list', 'detail'):
+            message = f'米游社登录已确认，但查询角色战绩（{step}）时触发了安全验证（1034）。'
+        else:
+            message = f'查询{label}时触发了米游社安全验证（1034）。'
+        raise SyncError(message + '请在官方米游社网页或 App 查看本人原神战绩，若出现验证请手动完成。'
+                        '若未出现验证，请稍后重试或改用 GOOD 扫描/导入。')
     if result.get('retcode') != 0:
         code = result.get('retcode')
         suffix = f'（错误码 {code}）' if type(code) is int else ''
@@ -79,15 +85,15 @@ def avatar_id(row):
     return int(base.get('id') or base.get('avatar_id'))
 
 
-def collect(cookie, ws, *, active=lambda: True, on_bound=None):
+def collect(cookie, ws, *, device=None, active=lambda: True, on_bound=None):
     def query_list(*args, **kwargs):
         if not active():
             raise SyncError('已取消同步。')
-        return read_list(*args, **kwargs)
+        return read_list(*args, step=step, **kwargs)
 
     step = 'bind'
     try:
-        device = str(uuid.uuid4()).upper()
+        device = device or str(uuid.uuid4()).upper()
         roles = [r for r in query_list(BIND, cookie, device, label='绑定角色') if r.get('region') in ('cn_gf01','cn_qd01')]
         if not roles:
             raise SyncError('没有找到已绑定的原神国服角色。')

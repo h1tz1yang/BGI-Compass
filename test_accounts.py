@@ -138,10 +138,12 @@ class Local(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def reply(self, rows):
-        if self.headers.get('Cookie') not in (COOKIE, QR_COOKIE):
+        if self.headers.get('Cookie') not in (self.server.cookie, QR_COOKIE):
             self.send_error(403)
             return
-        raw = json.dumps(dict(retcode=self.server.retcode, message=COOKIE+UID, data=dict(list=rows))).encode()
+        self.server.sync_headers[self.path] = self.headers
+        code = self.server.retcodes.get(self.path, 0)
+        raw = json.dumps(dict(retcode=code, message=COOKIE+UID, data=dict(list=rows))).encode()
         self.send_response(200)
         self.send_header('Content-Length',str(len(raw)))
         self.end_headers()
@@ -157,7 +159,8 @@ class Isolated(unittest.TestCase):
         self.enterContext(patch.object(service,'single',side_effect=AssertionError('no execution')))
         self.enterContext(patch.object(service,'record',side_effect=AssertionError('no report')))
         self.mock = self.enterContext(ThreadingHTTPServer(('127.0.0.1',0),Local))
-        self.mock.calls, self.mock.raw, self.mock.retcode = [], package(), 0
+        self.mock.calls, self.mock.raw, self.mock.cookie = [], package(), COOKIE
+        self.mock.sync_headers, self.mock.retcodes = {}, {}
         self.mock.resume = threading.Event()
         self.mock.resume.set()
         self.url = f'http://127.0.0.1:{self.mock.server_port}/'
@@ -392,7 +395,7 @@ class Isolated(unittest.TestCase):
         self.assertNotIn('Cookie',self.desk.workspace.path.read_text('utf8'))
         self.api('mhy_sync',dict(cookie=''))
         self.api('info')
-        self.mock.retcode = 1034
+        self.mock.retcodes['/bind'] = 1034
         self.api('mhy_sync',dict(cookie=COOKIE),400)
         with patch.object(mhy_sync,'BIND',self.url+'redirect'):
             self.api('mhy_sync',dict(cookie=COOKIE),400)
@@ -400,6 +403,34 @@ class Isolated(unittest.TestCase):
         self.assertFalse(self.api('mhy_clear')['hasCookie'])
         self.assertFalse(saved.exists())
         self.assertTrue(self.api('info')['workspace']['accountChars'])
+
+    def test_record_headers(self):
+        for suffix, expected in [('', None), ('; DEVICEFP=', None), ('; DEVICEFP=local-test', 'local-test')]:
+            with self.subTest(suffix=suffix):
+                self.mock.cookie = COOKIE + suffix
+                self.mock.sync_headers.clear()
+                self.api('mhy_sync', dict(cookie=self.mock.cookie))
+                for path in ('/list', '/detail'):
+                    headers = self.mock.sync_headers[path]
+                    self.assertEqual(headers.get('x-rpc-device_fp'), expected)
+                    _, nonce, _ = headers['DS'].split(',')
+                    self.assertRegex(nonce, r'^[0-9]{6}$')
+                    self.assertTrue(100001 <= int(nonce) <= 199999)
+
+    def test_qr_record_security_verification(self):
+        for step in ('list', 'detail'):
+            with self.subTest(step=step):
+                self.mock.steps = ['Confirmed']
+                self.mock.retcodes = {'/'+step: 1034}
+                reply = self.api('mhy_qr_poll', dict(qrId=self.api('mhy_qr_start')['qrId']))
+                self.assertEqual(reply['status'], 'error')
+                self.assertEqual(reply['message'],
+                    f'米游社登录已确认，但查询角色战绩（{step}）时触发了安全验证（1034）。'
+                    '请在官方米游社网页或 App 查看本人原神战绩，若出现验证请手动完成。'
+                    '若未出现验证，请稍后重试或改用 GOOD 扫描/导入。')
+                self.assertEqual(self.mock.calls[-1], '/'+step)
+                self.assertFalse(self.desk.account.path.exists())
+                self.assertFalse(self.desk.workspace.data['accountChars'])
 
     def test_qr_private_login_and_refresh(self):
         for name in ('mhy_qr_start', 'mhy_qr_poll', 'mhy_qr_cancel'):
@@ -420,6 +451,8 @@ class Isolated(unittest.TestCase):
         self.assertEqual(result['accountChars']['雷电将军'],
                          dict(level=79,talents=[6,7,8],weapon=dict(name='渔获',level=69)))
         self.assertEqual(self.mock.calls, ['/createQRLogin']+['/queryQRLoginStatus']*3+['/bind','/list','/detail'])
+        for path in ('/bind', '/list', '/detail'):
+            self.assertEqual(self.mock.sync_headers[path]['x-rpc-device_id'], self.mock.device)
         self.assertIsNone(self.desk.qr.current)
         self.assertEqual(self.api('mhy_qr_poll', body)['status'], 'expired')
         self.assertEqual(set(desktop.load(self.desk.account.path)), {'dpapi'})
@@ -448,16 +481,18 @@ class Isolated(unittest.TestCase):
             self.assertEqual(reply['status'], 'expired' if step==-3501 else 'error')
             self.assertIsNone(self.desk.qr.current)
         del self.mock.qr_cookies
-        self.mock.retcode, self.mock.steps = 1034, ['Confirmed']
+        self.mock.retcodes['/bind'], self.mock.steps = 1034, ['Confirmed']
         reply = self.api('mhy_qr_poll', start())
         self.assertEqual(reply['status'], 'error')
         self.assertIn('1034', reply['message'])
+        self.assertIn('绑定角色', reply['message'])
+        self.assertNotIn('登录已确认', reply['message'])
         self.assertNotIn(UID, reply['message'])
         self.assertNotIn(QR_COOKIE, reply['message'])
         self.assertIsNone(self.desk.qr.current)
         self.assertFalse(self.desk.account.path.exists())
         self.assertFalse(self.desk.workspace.data['accountChars'])
-        self.mock.retcode = 0
+        self.mock.retcodes.clear()
         self.mock.steps = ['Confirmed']
         self.mock.qr_cookies = ['ltoken_v2=', f'ltuid_v2={AID}', f'ltmid_v2={MID}',
                                 f'ltoken_v2={L_TOKEN}', f'ltoken_v2={L_TOKEN}']
