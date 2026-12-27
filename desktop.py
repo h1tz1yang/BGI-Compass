@@ -231,6 +231,7 @@ class Desk:
         self.refresh_lock = threading.Lock()
         self.scan_lock = threading.Lock()
         self.scan_cache = {}
+        self.auto_scan = None
         self.mhy_selected = False
         self.refresh_result = None
         self.step_worker = None
@@ -309,6 +310,8 @@ class Desk:
         self.choices = self.follow_up = None
         intent = self.ai.parse_nl(text, self.workspace, public_schedule(), replies,
                                   current=current, history=self.history, choices=choices)
+        if intent.get('actions'):
+            return dict(intent, schedules=schedule_status())
         if intent.get('cleared'):
             self.action('clear', {})
             return intent
@@ -503,12 +506,13 @@ class Desk:
         best = candidates[0] if candidates else None
         exact = bool(best and best['kind']=='exact' and
                      (not self.strategy or self.strategy==best['name']))
+        generic = bool(best and best['kind']=='generic')
         team = [n for n in pool if n in best['matched']] if exact else pool[:4]
         return dict(team=team, requested=self.strategy, installed=bool(root),
-                    status='已匹配' if exact else '部分匹配' if best else '无现成策略',
-                    hint=fight_config.SUBSCRIPTION_HINT if pool and not exact else '',
+                    status='已匹配' if exact else '通用兜底' if generic else '部分匹配' if best else '无现成策略',
+                    hint=fight_config.SUBSCRIPTION_HINT if pool and not (exact or generic) else '',
                     name=best['name'] if best else '', selected=best['name'] if exact else '',
-                    matched=best['matched'] if best else [], missing=best['missing'] if best else [])
+                    matched=best['matched'] if best else [], missing=best['missing'] if best and not generic else [])
 
     def setup_health(self):
         env = health()
@@ -698,6 +702,11 @@ class Desk:
             return self.revert_sync(body['token'])
         if name == 'mcp_focus' and not body:
             return service.focus_bettergi()
+        if name == 'fight_subscribe' and not body:
+            self.reset()
+            target, _ = onboarding.installations(service.windows())
+            result = fight_config.subscribe(target)
+            return dict(result, env=self.setup_health())
         if name == 'route_fill':
             require(body.keys()=={'category'} and body['category'] in ('specialty','enemy'))
             saved = self.workspace.data
@@ -723,6 +732,23 @@ class Desk:
             return dict(available=service.pipe_available(self.launch_sid))
         if name == 'mcp_frame' and not body:
             return service.read_frame()
+        if name == 'auto_start' and not body:
+            require(self.scan_lock.acquire(False), '上次识别尚未结束，请稍后重试。')
+            self.reset()
+            self.auto_scan = good_scanner.AutoScan()
+            try:
+                threading.Thread(target=self.auto_scan.run, args=(self.scan_lock,), daemon=True).start()
+            except RuntimeError:
+                self.scan_lock.release()
+                raise
+            return self.auto_scan.status()
+        if name in ('auto_status','auto_cancel') and self.auto_scan:
+            require(body.keys()=={'offset'} and type(body['offset']) is int and body['offset']>=0)
+            if name=='auto_cancel':
+                self.auto_scan.finish('已取消自动扫描。')
+            return self.auto_scan.status(body['offset'])
+        if self.auto_scan and not self.auto_scan.stop.is_set():
+            require(name not in ('prepare','execute','good_scan'), '请先停止自动扫描。')
         if name == 'good_scan' and not body:
             return good_scanner.capture(self.scan_cache)
         if name == 'good_generate' and body.keys() == {'rows'}:
@@ -938,6 +964,8 @@ class Server(ThreadingHTTPServer):
         if self.desk.closing:
             return
         self.stop = self.desk.closing = True
+        if self.desk.auto_scan:
+            self.desk.auto_scan.finish('已退出。')
         timer = self.desk.qr.timer
         try:
             self.desk.qr.cancel()
@@ -1062,10 +1090,14 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(raw.decode('utf-8'), object_pairs_hook=offline.unique_keys)
             require(isinstance(body, dict))
             if name == 'leave':
+                if srv.desk.auto_scan:
+                    srv.desk.auto_scan.finish('已关闭进度窗口。')
                 srv.desk.qr.cancel()
                 if body:
                     require({'writer','revision','baseRevision'} <= body.keys())
                     name = 'workspace'
+            if name in ('auto_status','auto_cancel') and not srv.desk.smoke:
+                return self.send_data(200, srv.desk.action(name,body))
             if name == 'mhy_qr_cancel' or (name == 'mhy_qr_poll' and body.get('phaseOnly') is True):
                 return self.send_data(200, srv.desk.action(name, body))
             if name in ('start', 'ping', 'leave') and not body:
@@ -1172,7 +1204,7 @@ def smoke(server):
         info = request(server, 'info', key)[1]
         require(len(info['schedules']) == 3 and not info['mhy']['hasCookie']
                 and info['install']['stage'] == 'idle' and info['workspace']['accountChars'] == {})
-        for endpoint in ('install_start', 'good_scan', 'good_generate', 'mhy_sync', 'mhy_clear', 'mhy_qr_start', 'mhy_qr_poll', 'mhy_qr_cancel', 'sync_undo'):
+        for endpoint in ('install_start', 'good_scan', 'auto_start', 'fight_subscribe', 'good_generate', 'mhy_sync', 'mhy_clear', 'mhy_qr_start', 'mhy_qr_poll', 'mhy_qr_cancel', 'sync_undo'):
             require(request(server, endpoint, key)[0] == 400)
         require(request(server, 'template', key)[1]['projects'][0]['status'] == 'Disabled')
         status, result = request(server, 'preview', key, dict(text=EXAMPLE, owned={}, roster={}, condensed=False, inspect=False))

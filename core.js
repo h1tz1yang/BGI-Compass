@@ -20,6 +20,9 @@ var Manager = (function () {
         const s=text.replace(/\s+/g,'').replace(/[。！!？?]$/,'');
         if (/^(?:今天)?(?:能|可以|帮我)?(?:刷|打)?幽境(?:危战)?(?:困难)?(?:刷取|一轮|一次|吗)?$/.test(s))
             return {mode:'stygian',goals:[]};
+        if (/^(?:我想|我要|帮我)?(?:打|看|查看|打开|参加)?(?:最新的?|本期|这期)?(?:幻想真境)?剧诗(?:还?[缺差]几[个人]|缺口|推荐)?$/.test(s)
+            || /^(?:我想|我要)?打卓越(?:22人)?$/.test(s))
+            return {mode:'theater',goals:[]};
         const theater=/^(?:本期|这期)?(?:幻想真境)?剧诗/.test(s);
         const rest=s.replace(/^(?:本期|这期)?(?:幻想真境)?剧诗(?:备战|规划)?[：:,，]?/,'');
         if (theater && !rest) return {mode:'theater',goals:[]};

@@ -630,7 +630,9 @@ function goodMissing(account, host) {
   return choose;
 }
 function importLatest(account) {
-  return work(async()=>{
+  return work(()=>loadLatest(account));
+}
+async function loadLatest(account) {
     const scope = account ? 'account' : current.plan.gaps.map(x=>x.name);
     let result;
     try { result = await api('good_latest',{scope,baseRevision}); }
@@ -656,7 +658,6 @@ function importLatest(account) {
     if ($('scanner').open) closeScan();
     if (account) loginOpen(false);
     await acceptSync(result,!account);
-  });
 }
 function queueProgress(delay=250) {
   clearTimeout(scanTimer);
@@ -817,20 +818,24 @@ function recordFrame(state, item) {
   const key = (item.kind==='material'?'material:':'character:')+item.name;
   const row = state.rows.get(key) || {name:item.name, review:new Set()};
   const replaced = {
-    level:['level','cap'], talent:['talent0','talent1','talent2'],
+    level:['level','cap'], constellation:['constellation'], talent:['talent0','talent1','talent2'],
     weapon:['weapon','weaponLevel','weaponCap'], material:[]
   }[item.kind];
+  if (item.kind==='level' || !item.review?.includes('name')) replaced.push('name');
   if (item.quantity != null) replaced.push('quantity');
   if (item.refinement || (item.weapon && item.weapon!==row.weapon)) replaced.push('refinement');
   for (const field of replaced) row.review.delete(field);
   for (const field of item.review || []) row.review.add(field);
   if (item.kind==='material') row.quantity = item.quantity ?? row.quantity ?? null;
   if (item.kind==='level') Object.assign(row,{level:item.level,cap:item.cap});
-  if (item.kind==='talent') row.talents = item.talents;
+  if (item.kind==='constellation') row.constellation = item.constellation ?? row.constellation;
+  if (item.kind==='talent') row.talents = item.talents.map((v,i)=>v ?? row.talents?.[i] ?? null);
   if (item.kind==='weapon') {
     if (row.weapon!==item.weapon) { delete row.lock; delete row.refinement; }
+    row.review.delete('weaponMissing');
     Object.assign(row,{weapon:item.weapon,weaponLevel:item.level,weaponCap:item.cap});
     if (item.refinement) row.refinement = item.refinement;
+    if (typeof item.lock==='boolean') row.lock = item.lock;
   }
   state.rows.set(key,row);
 }
@@ -851,14 +856,15 @@ async function readScan(state) {
     // A request may finish after review opens. Accept its cached result on resume
     // only if this client has not already applied that observation.
     const signature = JSON.stringify(item);
-    const repeated = duplicate && signature===state.lastItem;
+    const repeated = !!item && duplicate && signature===state.lastItem;
     state.lastItem = signature;
     if (item && !repeated) recordFrame(state,item);
-    const labels = {level:'属性',talent:'天赋',weapon:'武器',material:'材料'};
+    const labels = {level:'属性',talent:'天赋',weapon:'武器',constellation:'命之座',material:'材料'};
+    const materials = [...state.rows.values()].filter(row=>'quantity' in row).length;
     $('scanStatus').textContent = repeated ? '画面未变化，已跳过重复识别。请切换页面。' :
       item ? '已识别 '+item.name+' · '+labels[item.kind]+(item.review?.length?'（需核对）':'')+'，请切换页面。' :
+      state.rows.size ? '当前页未识别到新内容 · 已保留 '+(state.rows.size-materials)+' 名角色 / '+materials+' 项材料，请继续翻页' :
       '未识别到可用条目，请停留在角色详情或材料详情页。';
-    const materials = [...state.rows.values()].filter(row=>'quantity' in row).length;
     $('scanCount').textContent = '已读取 '+state.frames+' 帧 · '+(state.rows.size-materials)+' 名角色 · '+materials+' 项材料';
     $('scanReview').disabled = !state.rows.size;
   } catch (err) {
@@ -870,7 +876,18 @@ async function readScan(state) {
   }
   state.timer = setTimeout(()=>readScan(state),1100);
 }
-function startScan(previous) {
+function scanMode(auto) {
+  $('autoProgress').hidden = !auto;
+  $('scanTitle').textContent = auto?'自动扫描全角色':'扫描游戏画面，生成 GOOD 文件';
+  $('scanGuide').textContent = auto?'请先按 C 打开角色页。扫描时保持游戏在前台，按 Esc 或 F12 可随时停止。':
+    '请依次打开属性、武器、命之座和天赋页，或在背包点选材料。每页停留约 3 秒。';
+  $('scanPrivacy').textContent = auto?'仅在游戏前台自动翻页 · 16∶9 简体中文 · 截图不落盘':'手动翻页只读扫描 · 不操作游戏，不保存截图';
+  $('scanCancel').classList.toggle('stop',auto);
+  $('scanRetry').textContent = auto?'改用手动翻页':'继续扫描';
+  $('scanLatest').parentElement.hidden = auto;
+}
+function startScan(previous, auto=false) {
+  scanMode(auto);
   const state = scanSession = {rows:previous?.rows || new Map(),frames:previous?.frames || 0,
     lastItem:previous?.lastItem,running:true,deadline:Date.now()+300000};
   $('scanRows').replaceChildren();
@@ -882,7 +899,62 @@ function startScan(previous) {
   $('scanImport').hidden = $('scanRetry').hidden = $('scanConnect').hidden = true;
   if (!$('scanner').open) $('scanner').showModal();
   $('scanCancel').focus({preventScroll:true});
-  readScan(state);
+  if (!auto) return readScan(state);
+  state.auto = true;
+  $('scanReview').hidden = true;
+  $('scanPerson').textContent = '正在确认角色页…';
+  $('scanStatus').textContent = '正在连接游戏，请保持当前角色页打开。';
+  $('scanCount').textContent = '已扫描 0 名角色';
+  for (const step of $('scanSteps').children) step.className = '';
+  state.start = api('auto_start');
+  pollAuto(state,state.start);
+}
+function endAuto(state, message) {
+  if (state!==scanSession || !state.auto) return;
+  state.auto = false;
+  scanMode(false);
+  $('scanTitle').textContent = '核对扫描结果';
+  $('scanPrivacy').textContent = '自动翻页已停止 · 核对后才会导入';
+  $('scanGuide').textContent = message;
+  $('scanRetry').textContent = '改用手动翻页';
+  $('scanCount').textContent = '已扫描 '+state.rows.size+' 名角色';
+  if (state.rows.size) reviewScan(state);
+  else {
+    pauseScan(state,'尚无可核对条目。请检查游戏连接或选择其他同步方式。');
+    $('scanConnect').hidden = !!mcpConnected();
+  }
+}
+async function pollAuto(state, request) {
+  const offset = state.frames;
+  try {
+    const progress = await request;
+    if (state!==scanSession || !state.auto || (state.cancelling && !progress.done)) return;
+    for (const item of progress.observations.slice(state.frames-offset)) {
+      recordFrame(state,item);
+      state.frames++;
+    }
+    if (progress.done) return endAuto(state,progress.message);
+    const index = ['level','weapon','constellation','talent','next'].indexOf(progress.tab);
+    const steps = [...$('scanSteps').children];
+    steps.forEach((step,i)=>step.className=i===index?'active':i<index?'complete':'');
+    $('scanPerson').replaceChildren(...(progress.name?[portrait(progress.name),strong(progress.name)]:['正在确认角色页…']));
+    $('scanStatus').textContent = index===4?'正在切换下一名角色…':'正在识别 · '+steps[index].textContent;
+    $('scanCount').textContent = '已扫描 '+state.rows.size+' 名角色';
+    state.timer = setTimeout(()=>pollAuto(state,api('auto_status',{offset:state.frames})),280);
+  } catch (err) {
+    if (state!==scanSession || !state.auto) return;
+    api('auto_cancel',{offset:state.frames}).catch(()=>{});
+    endAuto(state,explain(err));
+  }
+}
+function cancelScan() {
+  const state = scanSession;
+  if (!state?.auto) return closeScan();
+  if (state.cancelling) return;
+  state.cancelling = true;
+  clearTimeout(state.timer);
+  $('scanStatus').textContent = '正在停止…';
+  pollAuto(state,state.start.then(()=>api('auto_cancel',{offset:state.frames})));
 }
 function reviewScan(state) {
   pauseScan(state,'请补齐空白项，核对等级上限和不含加成的基础天赋。未扫描的条目会保留。');
@@ -904,7 +976,14 @@ function reviewScan(state) {
       if (marked.length) line.append(span('scanCheck','需核对 · '+marked.join('、')));
       return line;
     };
-    const title = heading(row.name,{name:'名称',level:'等级',cap:'上限',talent0:'普通攻击',
+    if (!('quantity' in row)) {
+      if (row.constellation==null) row.review.add('constellation');
+      if (!row.weapon) row.review.add('weaponMissing');
+      for (let i=0;i<3;i++) if (row.talents?.[i]==null) row.review.add('talent'+i);
+      if (row.weapon && row.refinement==null) row.review.add('refinement');
+      if (row.weapon && row.lock==null) row.review.add('lock');
+    }
+    const title = heading(row.name,{name:'名称',level:'等级',cap:'上限',constellation:'命座',weaponMissing:'武器未读取',talent0:'普通攻击',
       talent1:'元素战技',talent2:'元素爆发',quantity:'持有数量'});
     title.append(remove);
     const section = el('section','',title,fields);
@@ -916,7 +995,10 @@ function reviewScan(state) {
       } else Object.assign(input,{type:'number',min,max,step:1});
       input.required = true;
       input.value = obj[k] ?? '';
-      input.oninput = ()=>{ obj[k] = input.value==='' ? null : k==='lock' ? input.value==='true' : Number(input.value); };
+      input.oninput = ()=>{
+        obj[k] = input.value==='' ? null : k==='lock' ? input.value==='true' : Number(input.value);
+        input.parentElement.classList.toggle('scanCheck', !input.validity.valid);
+      };
       const corrected = row.review.has(obj===row.talents ? 'talent'+k : k);
       fields.append(el('label',corrected?'scanCheck':'',label,input));
       return input;
@@ -940,7 +1022,7 @@ function reviewScan(state) {
       ['普通攻击','元素战技','元素爆发'].forEach((name,i)=>field(name,row.talents,i,1,10));
       if (row.weapon) {
         fields = el('div','scanFields');
-        section.append(heading(row.weapon,{weapon:'名称',weaponLevel:'等级',weaponCap:'上限',refinement:'精炼'}),fields);
+        section.append(heading(row.weapon,{weapon:'名称',weaponLevel:'等级',weaponCap:'上限',refinement:'精炼',lock:'锁定'}),fields);
         levels('武器等级','weaponLevel','weaponCap');
         field('精炼',row,'refinement',1,5);
         field('锁定',row,'lock',0,0,[['已锁定',true],['未锁定',false]]);
@@ -958,17 +1040,18 @@ function closeScan() {
   $('scanner').close();
 }
 function bindScanner() {
+  $('autoGood').onclick = ()=>startScan(null,true);
   $('generateGood').onclick = ()=>startScan();
   $('scanRetry').onclick = ()=>startScan(scanSession);
   $('scanReview').onclick = ()=>reviewScan(scanSession);
-  $('scanCancel').onclick = closeScan;
+  $('scanCancel').onclick = cancelScan;
   $('scanConnect').onclick = ()=>{
     closeScan();
     returnToSync = true;
     if (wizardStep) work(async()=>{ goToStep(1); await refresh(); });
     else openPage('setup','connection');
   };
-  $('scanner').oncancel = event=>{event.preventDefault(); if (!busy) closeScan();};
+  $('scanner').oncancel = event=>{event.preventDefault(); if (!busy) cancelScan();};
   $('scanFile').onclick = ()=>{
     if (scanSession.running) pauseScan(scanSession,'已暂停，可以选择文件或继续扫描。');
     $('accountFile').click();
@@ -1588,7 +1671,7 @@ function renderWizard() {
   const titles = ['连接 BetterGI-MCP','确认游戏环境','用一句话做计划','同步你的角色资料','从你的角色中开始'];
   const subtitles = ['连接后，BGI Compass 就能检查游戏状态并执行计划。','没准备好也可以继续，稍后在「准备」中完成设置。',
     '可选 · 不开启 AI 也能输入「香菱升到 80 级」这样的短句。',
-    '可只读扫描游戏画面。已有 GOOD 角色资料文件，也可以直接导入。',
+    '在游戏中按 C 打开角色页，再自动扫描。也可手动翻页或导入 GOOD。',
     synced?'已同步 '+names.length+' 名角色，点选头像查看养成材料。':'点选头像，查看升到 90 级、天赋 1/8/8 需要的材料。'];
   $('wizard').dataset.step = step;
   $('wizardTitle').textContent = titles[step-1];
@@ -1634,7 +1717,7 @@ function renderWizard() {
       const row = get(item), ok = row?.state==='ok';
       const tip = item==='游戏语言'?'请将游戏语言设为简体中文。':row?.tip || '请重新检测。';
       const line = wizardRow(ok,item,ok?'':tip,row?.value || '未检测');
-      if (!ok && item==='战斗策略') line.lastChild.replaceWith(strategyAction());
+      if (!ok && item==='战斗策略') line.lastChild.replaceWith(setup?.target?subscribeButton():strategyAction());
       box.append(line);
     }
     if (goalList().length) {
@@ -1829,6 +1912,22 @@ function connectionAction() {
   if (connectionWatch) launch.textContent = '正在等待连接…';
   return launch;
 }
+async function subscribeFight() {
+  ticket = null;
+  $('subscribeFight').textContent = '正在订阅…';
+  try {
+    const result = await api('fight_subscribe');
+    env = result.env;
+    renderChecks();
+    if (wizardStep) renderWizard();
+    toast(result.message,null,'',!!result.failed.length);
+  } finally {
+    $('subscribeFight').textContent = '一键订阅通用策略';
+  }
+}
+function subscribeButton() {
+  return button('一键订阅通用策略',()=>work(subscribeFight),'soft');
+}
 function strategyAction() {
   if (env?.setup?.runningTarget) return button('切到 BetterGI',()=>work(()=>api('mcp_focus')),'primary');
   if (env?.setup?.canImport) return button('导入已有策略',()=>work(previewResources),'primary');
@@ -1841,7 +1940,7 @@ function renderFight(fight) {
   $('fight').hidden = !fight;
   if (!fight) return;
   $('fightStatus').textContent = fight.status;
-  $('fightStatus').className = fight.selected?'ok':'warn';
+  $('fightStatus').className = fight.selected || fight.status==='通用兜底'?'ok':'warn';
   const hint = fight.requested && !fight.selected ? '未匹配到「'+fight.requested+'」 · ' : '';
   const details = [fight.name || (!fight.team.length ? '在养成页添加目标或同步角色' : '')];
   if (fight.missing.length) details.push('缺少 '+fight.missing.join('、'));
@@ -1849,7 +1948,7 @@ function renderFight(fight) {
   if (fight.matched.length && !fight.selected) {
     details.push('已覆盖 '+fight.matched.slice(0,4).join('、'));
   }
-  $('fightName').textContent = hint + [...details, fight.hint && '在 BetterGI 脚本仓库订阅适合队伍的战斗策略，再点「重新检查」。'].filter(Boolean).join(' · ');
+  $('fightName').textContent = hint + [...details, fight.hint && '可从 BetterGI 官方仓库订阅通用策略，同名文件会保留。'].filter(Boolean).join(' · ');
   $('fightName').title = fight.hint || '';
   const action = fight.team.length ? strategyAction() : button('选择角色',()=>{ openPage('planner'); picker(); },'primary');
   action.id = 'fightAction';
@@ -1901,6 +2000,7 @@ function renderChecks() {
       line.tabIndex = -1;
       label.append(small(action?connectionHint():instructions[r.item] || tip));
       if (instructions[r.item]) line.append(focusButton());
+      if (r.item==='战斗策略') line.append(subscribeButton());
     }
     const category = {'地方特产路线':'specialty','敌人与魔物路线':'enemy'}[r.item];
     if (category) {
@@ -2019,6 +2119,7 @@ function openPage(name, section) {
     if (active) b.parentNode.style.setProperty('--slide',i*100+'%');
   }
   $('dock').hidden = name!=='planner';
+  if (name==='planner' && !changed && !aiSource) $('goal').value = command;
   document.querySelector('main').scrollTo(0,0);
   if (name==='setup') {
     if (!returnToSync) syncReturn = section==='pool'?'activity':section==='command'?'command':'planner';
@@ -2214,6 +2315,73 @@ function displayIntent(result, text, replies=[]) {
     openPage('activity');
   }
 }
+async function reviewCommand(action) {
+  const hard = action.type==='reviewHard';
+  if (!hard && !savedGrowth.length) throw Error('请先添加养成目标，才能核对今日秘境。');
+  openPage('planner');
+  rounds = 1; manual = false; $('collect').checked = false;
+  const goal = hard?'幽境困难一轮':goalCommand(savedGrowth);
+  await preview(goal,true,false);
+  if (hard && !current.plan.tasks.length) {
+    openPage('activity');
+    $('hard').scrollIntoView({block:'center'});
+    return toast('幽境困难当前不可排入，请核对赛季和爆发期。');
+  }
+  if (env?.reason) { openPage('setup'); await refresh(); locateCheck(); return; }
+  if (action.type==='reviewDomain') {
+    const option = [...$('task').options].find(o=>current.plan.tasks[o.value]?.domain===action.domain);
+    if (!option) throw Error(action.domain+'不在今日可刷的材料缺口中，请核对目标和开放日。');
+    $('task').value = option.value;
+    manual = true;
+    chooseTask();
+  }
+  if (!$('task').value) throw Error('当前没有可核对的任务。');
+  condensed = !!action.condensed;
+  await prepare();
+}
+async function performAction(result,text) {
+  const [action] = result.actions;
+  changed = false;
+  dates = result.schedules;
+  $('goal').value = text;
+  if (action.type==='theater' || action.type==='countdown' || action.type==='activity') {
+    if (action.type==='theater') tier = action.target || (/缺|差/.test(text)?tier:0);
+    openPage('activity');
+    if (action.type==='theater') $('period').scrollIntoView({block:'nearest'});
+    if (action.type==='countdown') $('dates').scrollIntoView({block:'nearest'});
+    return;
+  }
+  if (action.type==='autoScan' || action.type==='scanBag') return startScan(null,action.type==='autoScan');
+  if (action.type==='dark' || action.type==='light') {
+    await api('theme',{value:action.type});
+    mode = action.type; theme(); return;
+  }
+  if (['reviewHard','reviewToday','reviewDomain'].includes(action.type)) return reviewCommand(action);
+  if (action.type==='importFile' || action.type==='latestGood') {
+    openPage('setup','account');
+    if (action.type==='latestGood') return loadLatest(true);
+    return $('accountFile').click();
+  }
+  if (action.type==='subscribe') {
+    openPage('setup','fight');
+    await subscribeFight();
+    $('fight').scrollIntoView({block:'center'});
+    return;
+  }
+  if (['routes','check','setup'].includes(action.type)) {
+    openPage('setup');
+    if (action.type==='routes') {
+      const messages = [];
+      for (const category of ['specialty','enemy']) messages.push((await api('route_fill',{category})).message);
+      toast(messages.join(' '));
+    }
+    await refresh();
+    document.querySelector('main').scrollTo(0,0);
+    if (action.type==='check') toast(env.reason || '已完成检查');
+    return;
+  }
+  throw Error('请核对指令。');
+}
 async function submitCommand(text, answer = '') {
   if (!text || text.length>500) {
     dismissAI();
@@ -2226,8 +2394,15 @@ async function submitCommand(text, answer = '') {
     const body = {text};
     if (replies.length) body.replies = replies;
     if (current) body.controls = {rounds,condensed,includeCollect:$('collect').checked};
-    displayIntent(await api('parse_nl',body), text, replies);
+    const result = await api('parse_nl',body);
+    if (result.actions) {
+      try { await performAction(result,text); } catch (err) { report(err); }
+      return;
+    }
+    if ($('planner').hidden) openPage('planner');
+    displayIntent(result, text, replies);
   } catch (err) {
+    if ($('planner').hidden) openPage('planner');
     interpretation(explain(err),followUp?.questions,true);
     if (followUp) focusAfterWork = $('answer');
   }
@@ -2403,11 +2578,11 @@ function dialogKeys(e) {
     return;
   }
   if (e.isComposing) return;
-  if (e.key==='Escape') {
+  if (e.key==='Escape' || (e.key==='F12' && dialog===$('scanner') && scanSession?.auto)) {
     e.preventDefault();
     if (busy) return;
     if (dialog===$('review')) cancelReview();
-    else if (dialog===$('scanner')) closeScan();
+    else if (dialog===$('scanner')) cancelScan();
     else if (dialog===$('login')) loginOpen(false);
     else dialog.close();
   } else if (e.key==='Enter' && dialog===$('scanner') && e.target.matches('input,select')) {
@@ -2442,6 +2617,7 @@ function bind() {
   document.addEventListener('keydown',shortcuts);
   for (const b of all('nav button')) b.onclick = ()=>openPage(b.dataset.page);
   $('live').onclick = ()=>openPage('setup');
+  $('subscribeFight').onclick = ()=>work(subscribeFight);
   $('setupLink').onclick = ()=>openPage('setup',env && !env.reason?'fight':undefined);
   $('planNext').onclick = ()=>{
     if (returnToSync) {

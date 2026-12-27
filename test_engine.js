@@ -11,6 +11,14 @@ const sample='帮我把雷神从70级升到90级，天赋166到199，武器渔�
 const now=Date.parse('2026-12-27T12:00:00+08:00'); // Sunday
 const clone=x=>JSON.parse(JSON.stringify(x));
 
+test('theater commands never create a spendable plan',async()=>{
+    for (const text of ['我想打最新的剧诗','我要打卓越 22 人','剧诗缺几个']) {
+        const {report}=await preview({text});
+        assert.equal(report.plan.mode,'theater');
+        assert.deepEqual(report.plan.tasks,[]);
+        assert.equal(report.dispatched,false);
+    }
+});
 test('natural language, aliases and actual Pro target readback',async()=>{
     const x=await preview({text:sample});
     const row=JSON.parse(x.cfg.plannerCharacters)[0],g=x.report.plan.goals[0];

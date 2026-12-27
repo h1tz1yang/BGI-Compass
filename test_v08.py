@@ -1,0 +1,267 @@
+"""Isolated OCR, navigation, subscription and command-center acceptance tests."""
+from contextlib import ExitStack
+import hashlib
+import io
+import json
+import math
+import subprocess
+import sys
+import threading
+import unittest
+from unittest.mock import patch
+
+import ai_planner
+import desktop
+import fight_config as fight
+import good_scanner as scan
+import onboarding
+import service
+from test_compass import sandbox, write, ROSTER
+from test_good_scanner import screen
+from test_ui import fixture
+
+
+def tabs(name):
+    return [dict(kind='level', name=name, level=80, cap=90),
+            dict(kind='weapon', name=name, level=90, cap=90, weapon='西风剑', refinement=3, lock=True),
+            dict(kind='constellation', name=name, constellation=2),
+            dict(kind='talent', name=name, talents=[6,8,9])]
+
+
+class ScannerTests(unittest.TestCase):
+    def test_zh_hans(self):
+        rows = screen('安娜丝塔夏', '等级 90 / 90', name='冰元素 / 安娜丝塔霞')
+        self.assertNotIn('review',scan.extract(rows))
+        item = scan.extract(screen('西风剑 已锁定','Lv.90 / 90','精炼等阶','5',
+                                   name='冰元素 安娜丝塔夏'))
+        self.assertEqual((item['name'],item['level'],item['refinement'],item['lock']),
+                         ('安娜丝塔夏',90,5,True))
+        self.assertNotIn('review',item)
+        self.assertFalse(scan.extract(screen('西风剑','Lv.90','/ 90','未锁定'))['lock'])
+        item = scan.extract(screen('普通攻击·独舞之邀','等级','6','元素战技','Lv.11','+3','元素爆发 9 级'))
+        self.assertEqual(item['talents'],[6,8,9])
+        self.assertIn('talent1',item['review'])
+        self.assertEqual(scan.extract(screen('普通攻击 6级','元素战技','元素爆发 等级 9'))['talents'],[6,None,9])
+        self.assertEqual(scan.extract(screen('普通攻击·测试','Lv.10','等级12+3','等级13（+3）'))['talents'],[10,9,10])
+
+    def test_constellation_evidence(self):
+        for k in range(7):
+            self.assertEqual(scan.constellation([True]*k+[False]*(6-k)),k)
+        for invalid in ([True]*5,[True,None]+[False]*4,[False,True]+[False]*4,[0]*6):
+            item=scan.extract(screen()+[dict(side='nodes',y=0,text='',states=invalid)])
+            self.assertIsNone(item['constellation'])
+            self.assertIn('constellation',item['review'])
+        # Synthetic green channel of the normalized right panel, including a curved rail.
+        raw = bytearray(280*425*4)
+        for i in range(6):
+            cx,cy=100+i*(5-i)*3,round(55+i*56.25)
+            for y in range(-22,23):
+                for x in range(-22,23):
+                    d=math.hypot(x,y)
+                    lock = (-5<=x<=5 and 0<=y<=6) or (abs(x)<=4 and -8<=y<=-5)
+                    intensity=230 if 18<=d<=21 or (i>=2 and lock) else 152 if i<2 and d<18 else 28
+                    raw[((cy+y)*280+cx+x)*4+1]=intensity
+        self.assertEqual(scan.constellation(scan.detect_nodes(raw)),2)
+        self.assertIsNone(scan.constellation(scan.detect_nodes(bytes(len(raw)))))
+
+    def test_navigation_and_stop(self):
+        for tab in service.SCAN_POINTS:
+            xy=service.scan_point(tab,(1280,720))
+            self.assertEqual(service.scan_point(tab,(3840,2160)),tuple(3*n for n in xy))
+        with self.assertRaises(service.Failure):
+            service.scan_point('next',(1920,1200))
+        job=scan.AutoScan()
+        frames=tabs('芙宁娜')+tabs('琴')+tabs('芙宁娜')[:1]
+        with patch.object(scan,'auto_frame',side_effect=frames), patch.object(job,'move',return_value=True) as move:
+            job.collect()
+        self.assertEqual([c.args[0] for c in move.call_args_list],['weapon','constellation','talent','next','level']*2)
+        self.assertIn('重复',job.status()['message'])
+        self.assertEqual(len(job.items),8)
+        with patch.object(scan,'AUTO_LIMIT',1), patch.object(scan,'auto_frame',side_effect=tabs('琴')):
+            job=scan.AutoScan()
+            with patch.object(job,'move',return_value=True):
+                job.collect()
+            self.assertIn('上限',job.status()['message'])
+        for key,focus in [(True,True),(False,False)]:
+            job=scan.AutoScan()
+            job.hwnd=7
+            with patch.object(service,'scan_key',return_value=key), patch.object(service,'scan_foreground',return_value=focus), \
+                    patch.object(service,'scan_click') as click:
+                job.guard()
+                self.assertFalse(job.move('next'))
+                click.assert_not_called()
+
+    def test_cancel_during_ocr(self):
+        job=scan.AutoScan()
+        def blocked(hwnd):
+            job.finish('已取消')
+            return tabs('芙宁娜')[0]
+        with patch.object(scan,'auto_frame',side_effect=blocked), patch.object(service,'scan_click') as click:
+            job.collect()
+            click.assert_not_called()
+            self.assertFalse(job.items)
+
+
+NAME=next(iter(fight._GENERIC))
+INDEX=json.dumps(dict(build=dict(sourceCommit='a'*40),indexes=[
+    dict(name='combat',type='directory',children=[dict(name=NAME,type='file'),dict(name='../跳过.txt',type='file')])
+])).encode()
+# A parser fixture from test_fight_config. No model-generated strategy or game dispatch.
+SAMPLE='钟离 e(hold)'.encode()
+
+
+def response(raw):
+    stream=io.BytesIO(raw)
+    stream.status=200
+    stream.headers={'Content-Length':str(len(raw))}
+    return stream
+
+
+class IntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self.target,_,_=sandbox(self.enterContext(ExitStack()))
+        self.desk=desktop.Desk()
+        self.single=self.enterContext(patch.object(service,'single',side_effect=AssertionError('no dispatch')))
+
+    def test_subscribe_http_mirror_and_no_overwrite(self):
+        path=self.target/'User/AutoFight'/NAME
+        self.desk.workspace.update(goals=[{'name':'钟离','from':60,'to':80}])
+        service.health.return_value.update(setup=dict(target=str(self.target)))
+        with patch.object(fight.urllib.request,'build_opener') as http, \
+                patch.dict(fight._GENERIC,{NAME:hashlib.sha256(SAMPLE).hexdigest()}):
+            op=http.return_value.open
+            op.side_effect=[TimeoutError(),response(INDEX),TimeoutError(),response(SAMPLE)]
+            result=self.desk.action('fight_subscribe',{})
+            self.assertEqual(result['added'],[NAME])
+            self.assertEqual(result['env']['fight']['status'],'通用兜底')
+            self.assertEqual(path.read_bytes(),SAMPLE)
+            self.assertIn('cdn.jsdelivr.net',op.call_args.args[0])
+            self.assertIn('a'*40,op.call_args.args[0])
+            path.write_bytes(b'leave untouched')
+            op.side_effect=[response(INDEX)]
+            self.assertEqual(fight.subscribe(self.target)['skipped'],[NAME])
+            self.assertFalse(fight._publish(self.target,NAME,SAMPLE))
+            self.assertEqual(path.read_bytes(),b'leave untouched')
+            self.assertEqual(list(path.parent.iterdir()),[path])
+
+    def test_rejected_downloads(self):
+        with patch.object(fight.urllib.request,'build_opener') as http:
+            op=http.return_value.open
+            for raw in (b'not a strategy',b'x'*(fight._LIMIT+1),b'\x00'):
+                op.side_effect=[response(INDEX),response(raw),response(SAMPLE)]
+                self.assertEqual(fight.subscribe(self.target)['failed'],[NAME])
+            self.assertFalse((self.target/'User/AutoFight').exists())
+            with self.assertRaises(ValueError):
+                self.desk.action('fight_subscribe',dict(path='untrusted'))
+
+    def test_commands_do_not_dispatch(self):
+        for text,kind in [('我想打最新的剧诗','theater'),('我要打卓越 22 人','theater'),('剧诗缺几个','theater'),
+                          ('幽境什么时候结束','countdown'),('排一次幽境困难','reviewHard'),('扫描背包','scanBag'),
+                          ('自动扫描全角色','autoScan'),('导入最新 GOOD','latestGood'),('导入文件','importFile'),
+                          ('订阅通用战斗策略','subscribe'),('自动备齐路线','routes'),('重新检查','check'),
+                          ('切到准备页','setup'),('切到活动页','activity'),('切到深色','dark'),('切到浅色','light'),
+                          ('开始刷今日推荐','reviewToday'),('用 1 个浓缩刷太山府','reviewDomain')]:
+            result=self.desk.action('parse_nl',dict(text=text))
+            self.assertEqual(result['actions'][0]['type'],kind,text)
+            self.assertFalse(result['questions'])
+            self.assertIsNone(self.desk.approval)
+            self.assertIsNone(self.desk.ticket)
+        self.assertEqual(result['actions'][0],dict(type='reviewDomain',domain='太山府',condensed=True))
+        self.assertEqual(self.desk.parse_nl('我要打卓越 22 人')['actions'][0]['target'],22)
+        self.single.assert_not_called()
+
+    def test_auto_cancel_does_not_wait_for_capture(self):
+        waiting, release = threading.Event(), threading.Event()
+        def capture(hwnd):
+            waiting.set()
+            release.wait(3)
+            return tabs('芙宁娜')[0]
+        service.windows.return_value.update(hwnd=7)
+        with patch.object(service,'scan_focus'), patch.object(service,'scan_foreground',return_value=True), \
+                patch.object(scan,'auto_frame',side_effect=capture), patch.object(service,'scan_click') as click:
+            self.desk.action('auto_start',{})
+            try:
+                self.assertTrue(waiting.wait(1))
+                with self.assertRaises(ValueError):
+                    self.desk.action('auto_start',{})
+                status=self.desk.action('auto_cancel',dict(offset=0))
+                self.assertTrue(status['done'])
+                self.assertEqual(status['observations'],[])
+            finally:
+                release.set()
+            self.assertTrue(self.desk.scan_lock.acquire(timeout=1))
+            self.desk.scan_lock.release()
+            click.assert_not_called()
+
+    def test_model_safety_and_diagnostics(self):
+        self.desk.ai.options['provider']='ollama'
+        with patch.object(self.desk.ai,'chat') as chat:
+            chat.return_value=dict(actions=[dict(type='theater',target=22)])
+            self.assertEqual(self.desk.parse_nl('剧诗这期我想看看卓越入场门槛')['actions'][0]['target'],22)
+            chat.return_value=dict(actions=[dict(type='autoScan')])
+            self.assertEqual(self.desk.parse_nl('能不能帮我自动扫描全角色呀')['actions'][0]['type'],'autoScan')
+            for kind in ('execute','autoScan','subscribe','importFile','reviewToday'):
+                chat.return_value=dict(actions=[dict(type=kind)])
+                result=self.desk.parse_nl('香菱80级')
+                self.assertTrue(result['fallback'])
+                self.assertNotIn('actions',result)
+            for code,reason in [('TIMEOUT','超时'),('AUTH','HTTP 401'),('JSON','格式不符')]:
+                chat.side_effect=ai_planner.PlannerError(code,'HTTP 401 secret_token')
+                result=self.desk.parse_nl('香菱80级')
+                self.assertIn(reason,result['summary'])
+                self.assertNotIn('secret_token',str(result))
+        self.assertGreaterEqual(ai_planner.TIMEOUT,25)
+        self.single.assert_not_called()
+
+
+def browser(interactive=False):
+    with ExitStack() as stack:
+        target,_,info=sandbox(stack)
+        info.update(hwnd=7)
+        data=fixture()
+        write(target.parent/'schedules/theater.json',data['schedule'])
+        db=desktop.load(service.PRO/'catalog.json')
+        for kind in ('hard','windows'):
+            write(target.parent/('schedules/'+kind+'.json'),[dict(db[kind][-1],**{
+                k:data['schedule'][0][k] for k in ('Begin','End')})])
+        def health():
+            has=(target/'User/AutoFight'/NAME).exists()
+            rows=[dict(item=k,state='ok',value=v) for k,v in [
+                ('规划引擎','正常'),('BetterGI-MCP','已连接'),('游戏连接','已连接'),
+                ('游戏客户区','3840 × 2160'),('游戏语言','简体中文')]]
+            rows.append(dict(item='战斗策略',state='ok' if has else 'block',
+                             value='1 个' if has else '0 个',tip='从官方脚本仓库订阅，仅新增缺少的文件。'))
+            return dict(checks=rows,blocks=[] if has else ['战斗策略'],setup=onboarding.options(info))
+        service.health.side_effect=health
+        dispatch=stack.enter_context(patch.object(service,'single',side_effect=AssertionError('no dispatch')))
+        for name in ('scan_focus','scan_foreground','scan_click'):
+            stack.enter_context(patch.object(service,name,return_value=True))
+        frames=[f for n in ('芙宁娜','琴','安娜丝塔夏','行秋','芙宁娜') for f in tabs(n)]
+        stack.enter_context(patch.object(scan,'auto_frame',side_effect=frames))
+        stack.enter_context(patch.object(scan,'capture',side_effect=[
+            dict(observation=tabs('安娜丝塔夏')[0]),dict(observation=None),dict(observation=None)]))
+        stack.enter_context(patch.object(fight,'_download',side_effect=lambda ref,path,limit,verify:
+                                         verify(INDEX if path=='repo.json' else SAMPLE)))
+        server=stack.enter_context(desktop.Server())
+        goals=[{'name':n,'from':60,'to':90,'talents':[1,8,8]} for n in dict.fromkeys(['香菱','钟离',*data['pair']])]
+        server.desk.workspace.update(goals=goals,roster=ROSTER,theme='dark',onboardingDone=True)
+        thread=threading.Thread(target=server.run)
+        thread.start()
+        try:
+            url=server.origin+'/?token='+server.start_token
+            if interactive:
+                print(url,flush=True)
+                thread.join(150)
+            else:
+                subprocess.run(['node','test_v08.js'],input=json.dumps(dict(url=url)),text=True,check=True,timeout=75)
+            dispatch.assert_not_called()
+        finally:
+            server.stop=True
+            thread.join(5)
+
+
+if __name__=='__main__':
+    if '--browser' in sys.argv or '--interactive' in sys.argv:
+        browser('--interactive' in sys.argv)
+    else:
+        unittest.main()

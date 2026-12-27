@@ -38,14 +38,14 @@
     <button id="wizardNext" class="primary">继续</button>
   </div>
 </section>
-<section id="planner" hidden>
   <div class="command">
     <div class="search"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
-      <input id="goal" maxlength="2048" placeholder="例如：雷神从 70 级升到 90 级，天赋 1/6/6 到 1/9/9" aria-label="一句话设定目标" aria-keyshortcuts="Control+k /">
-      <button id="preview" title="预览目标" aria-label="预览目标">↵</button>
+      <input id="goal" maxlength="2048" placeholder="输入指令，如「我想打最新的剧诗」「自动扫描全角色」「香菱升到 90 级」" aria-label="全软件指令中心" aria-keyshortcuts="Control+k /">
+      <button id="preview" title="提交指令或预览养成目标" aria-label="提交指令">↵</button>
     </div>
     <button id="add" class="primary">＋ 添加角色</button>
   </div>
+<section id="planner" hidden>
   <div class="progressActions">
     <small id="syncTime" role="status"></small>
     <button id="refreshProgress" class="link">刷新进度</button>
@@ -101,13 +101,14 @@
   <article class="card diagnosis" id="lastResult" hidden></article>
   <article class="card" id="fight" tabindex="-1" hidden>
     <div class="fightHead"><div><h2>战斗策略</h2><small id="fightName"></small></div><b id="fightStatus"></b></div>
-    <div class="fightHead"><div id="fightTeam"></div><small>匹配现有战斗策略</small><button id="fightAction" class="primary" hidden></button></div>
+    <div class="fightHead"><div id="fightTeam"></div><small>匹配现有战斗策略</small><button id="subscribeFight" class="primary">一键订阅通用策略</button><button id="fightAction" class="primary" hidden></button></div>
   </article>
   <div id="checks"></div>
   <div id="accountHome"><article class="card" id="account">
     <div class="syncLine"><div><h2>账号角色同步</h2><small id="accountHint"></small></div>
       <input type="file" id="accountFile" accept=".json" hidden>
-      <button id="generateGood" class="primary" aria-haspopup="dialog">扫描游戏画面</button>
+      <button id="autoGood" class="primary" aria-haspopup="dialog" title="按 C 打开角色页后开始">自动扫描全角色</button>
+      <button id="generateGood" class="primary manualScan" aria-haspopup="dialog">手动翻页只读扫描</button>
       <button id="latestAccount" class="soft" title="只读查找下载、桌面和文档中的 GOOD 文件">导入最新 GOOD</button>
       <button id="accountGood" class="soft">导入文件</button>
     </div>
@@ -155,7 +156,11 @@
 <dialog id="scanner" aria-labelledby="scanTitle">
   <h2 id="scanTitle">扫描游戏画面，生成 GOOD 文件</h2>
   <p id="scanGuide">请依次打开角色属性、天赋和武器页，再到背包点选材料。<br>每页停留约 3 秒，可连续扫描多名角色。</p>
-  <small>仅识别当前简体中文画面 · 不操作游戏，不保存截图</small>
+  <small id="scanPrivacy">仅识别当前简体中文画面 · 不操作游戏，不保存截图</small>
+  <div id="autoProgress" hidden>
+    <div id="scanPerson"></div>
+    <div id="scanSteps"><span>属性</span><span>武器</span><span>命之座</span><span>天赋</span></div>
+  </div>
   <p id="scanStatus" role="status"></p>
   <small id="scanCount"></small>
   <form id="scanForm">

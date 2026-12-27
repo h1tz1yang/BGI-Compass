@@ -479,6 +479,17 @@ main:has(#wizard:not([hidden]))>.wrap{display:grid;place-items:center;min-height
 #scanner{width:min(94vw,570px);max-height:90dvh;overflow:auto;padding:26px;scroll-padding-block:20px;scrollbar-width:thin}
 #scanGuide,#scanStatus{margin:14px 0 6px;line-height:1.6;text-wrap:balance}
 #scanStatus{font-weight:550}
+#wizard:not([hidden])+.command,.command:has(+#planner[hidden]) #add{display:none}
+#generateGood.manualScan{background:var(--soft);color:var(--link);box-shadow:none}
+#autoProgress{margin:20px 0 12px;padding:18px;border-radius:18px;border:1px solid var(--line);background:var(--glass-panel);box-shadow:var(--shadow)}
+#scanPerson{display:flex;align-items:center;gap:10px;font-weight:600}
+#scanPerson .avatar{width:40px;border-radius:50%}
+#scanSteps{display:flex;gap:6px;margin-top:15px}
+#scanSteps span{flex:1;text-align:center;color:var(--muted);font-size:13px;padding-top:9px;border-top:4px solid var(--line)}
+#scanSteps .complete{border-color:var(--green)}
+#scanSteps .active{color:var(--link);border-color:currentColor;font-weight:600}
+#subscribeFight{min-height:36px;font-size:13px}
+#scanner #scanCancel.stop{color:var(--orange);background:var(--soft)}
 #scanRows section{border-top:1px solid var(--line);padding-top:12px;margin-top:16px}
 .scanHeading{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;min-height:32px}
 .scanHeading .link{margin-left:auto}

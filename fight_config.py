@@ -1,10 +1,17 @@
-"""只读匹配由 BetterGI 脚本仓库订阅或本地已有的战斗策略。"""
+"""匹配本地策略，按需从 BetterGI 官方脚本仓库新增通用策略。"""
 from functools import lru_cache
 from pathlib import Path
 import re
+import json
+import hashlib
+import http.client
+import os
+import tempfile
+import urllib.request
+from urllib.parse import quote
 
 import game_data
-from onboarding import checked, files
+from onboarding import checked, files, protected
 
 _FOLDER = Path('User/AutoFight')
 _LIMIT = 1024 * 1024
@@ -161,3 +168,107 @@ def match_strategies(root, team_or_chars, domain=None):
                                matched=sorted(matched), missing=sorted(missing), filenameMatches=filename,
                                uncovered=sorted(team - names) if len(team) <= 4 else []))
     return sorted(candidates, key=lambda c: (-c['score'], c['relative'].casefold(), c['relative']))
+
+# repo.json has no file hashes. A third-party CDN may serve only verified copies.
+_GENERIC = {
+    '全配队通用（日常向）.txt': '8f837b6a0020cdab38fad5b58a0ba22baa6b4a1cbdabde4f8f1cf0e6deac2d1f',
+    '万能战斗策略（萌新推荐）.txt': 'cde82fcfed44b128bf5be429a58eefa74982391f8b9516f98cc5b449880f39e8',
+}
+_ORIGINS = ('https://raw.githubusercontent.com/babalae/bettergi-scripts-list/',
+            'https://cdn.jsdelivr.net/gh/babalae/bettergi-scripts-list@')
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def _download(ref, path, limit, verify):
+    for origin in _ORIGINS:
+        url = origin + ref + '/' + quote(path)
+        try:
+            with urllib.request.build_opener(_NoRedirect()).open(url, timeout=8) as response:
+                if response.status != 200 or int(response.headers.get('Content-Length', 0)) > limit:
+                    continue
+                raw = response.read(limit + 1)
+                if len(raw) != int(response.headers.get('Content-Length', len(raw))):
+                    continue
+            if not raw or len(raw) > limit:
+                continue
+            if origin != _ORIGINS[0] and path != 'repo.json':
+                if hashlib.sha256(raw).hexdigest() != _GENERIC[Path(path).name]:
+                    continue
+            return verify(raw)
+        except (OSError, ValueError, RecursionError, KeyError, TypeError, http.client.HTTPException):
+            continue
+    raise ValueError('官方仓库连接超时或文件未通过校验。' + SUBSCRIPTION_HINT)
+
+
+def _index(raw):
+    data = json.loads(raw.decode('utf-8-sig'))
+    ref = data['build']['sourceCommit']
+    if not re.fullmatch('[0-9a-f]{40}', ref):
+        raise ValueError
+    combat, = [entry for entry in data['indexes']
+               if entry['name'] == 'combat' and entry['type'] == 'directory']
+    names = {entry['name'] for entry in combat['children'] if entry['type'] == 'file'}
+    found = [name for name in _GENERIC if name in names]
+    if not found:
+        raise ValueError
+    return ref, found
+
+
+def _strategy_text(raw):
+    content = raw.decode('utf-8-sig')
+    if any(not c.isprintable() and c not in '\n\r\t\u3000\xa0' for c in content):
+        raise ValueError
+    _parse(content)
+    return raw
+
+
+def _publish(root, name, raw):
+    folder = checked(root, _FOLDER)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = checked(root, _FOLDER / name)
+    # Stage on the same volume. Publish without a replace even if another writer wins.
+    with tempfile.NamedTemporaryFile(dir=folder, delete=False) as stream:
+        temp = Path(stream.name)
+        try:
+            stream.write(raw)
+            stream.close()
+            checked(root, _FOLDER / name)
+            if os.name == 'nt':
+                os.rename(temp, path)
+            else:
+                os.link(temp, path)
+            return True
+        except FileExistsError:
+            return False
+        finally:
+            stream.close()
+            temp.unlink(missing_ok=True)
+
+
+def subscribe(root):
+    if not root or protected(Path(root)):
+        raise ValueError('请先连接独立安装的 BetterGI-MCP。' + SUBSCRIPTION_HINT)
+    root = Path(root)
+    if not checked(root).is_dir():
+        raise ValueError('安装目录不存在，请重新检查。')
+    checked(root, _FOLDER)
+    ref, names = _download('main', 'repo.json', 12 * _LIMIT, _index)
+    added, skipped, failed = [], [], []
+    for name in names:
+        try:
+            path = checked(root, _FOLDER / name)
+            if path.is_file():
+                skipped.append(name)
+                continue
+            raw = _download(ref, 'repo/combat/' + name, _LIMIT, _strategy_text)
+            (added if _publish(root, name, raw) else skipped).append(name)
+        except (ValueError, OSError):
+            failed.append(name)
+    message = f'已新增 {len(added)} 份通用策略，保留 {len(skipped)} 份同名文件。'
+    if failed:
+        message += '下载、校验或写入失败，请检查网络和目录权限。' + SUBSCRIPTION_HINT
+    return dict(added=added, skipped=skipped, failed=failed, message=message)

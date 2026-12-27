@@ -337,14 +337,82 @@ def health():
                 setup=setup)
 
 
-def read_frame(*, scan=False):
+# Only these fixed character menu targets may be addressed. Never accept coordinates from HTTP.
+SCAN_POINTS = {'level':(137,105), 'weapon':(137,151), 'constellation':(137,245),
+               'talent':(137,291), 'next':(1230,350)}
+
+
+def scan_point(tab, size):
+    if not size or min(size)<=0 or size[0]*9 != size[1]*16:
+        raise Failure('RESOLUTION_INVALID', '自动扫描需要 16∶9 游戏客户区。')
+    x,y = SCAN_POINTS[tab]
+    return round(x*size[0]/1280), round(y*size[1]/720)
+
+
+class _Mouse(ctypes.Structure):
+    _fields_ = [('x', wintypes.LONG), ('y', wintypes.LONG), ('data', wintypes.DWORD),
+                ('flags', wintypes.DWORD), ('time', wintypes.DWORD), ('extra', ctypes.c_size_t)]
+
+
+class _Input(ctypes.Structure):
+    _fields_ = [('kind', wintypes.DWORD), ('mouse', _Mouse)]
+
+
+def scan_foreground(hwnd):
+    user = ctypes.windll.user32
+    user.GetForegroundWindow.restype = wintypes.HWND
+    return user.GetForegroundWindow() == hwnd and not user.IsIconic(wintypes.HWND(hwnd))
+
+
+def scan_key():
+    return any(ctypes.windll.user32.GetAsyncKeyState(k) & 0x8000 for k in (0x1B,0x7B))
+
+
+def scan_focus(hwnd):
+    if not scan_foreground(hwnd):
+        ctypes.windll.user32.SetForegroundWindow(wintypes.HWND(hwnd))
+    if not scan_foreground(hwnd):
+        raise ValueError('Windows 未允许切换到游戏，可能受权限限制。')
+
+
+def scan_click(hwnd, tab, stopped):
+    user = ctypes.windll.user32
+    user.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+    previous = user.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
+    try:
+        point = wintypes.POINT(*scan_point(tab,client_size(hwnd)))
+        user.WindowFromPoint.restype = wintypes.HWND
+        if (not user.ClientToScreen(wintypes.HWND(hwnd),ctypes.byref(point))
+                or user.WindowFromPoint(point) != hwnd):
+            raise ValueError('游戏窗口已被遮挡或切出。')
+        left,top,width,height = [user.GetSystemMetrics(n) for n in (76,77,78,79)]
+        if not (left<=point.x<left+width and top<=point.y<top+height):
+            raise ValueError('游戏窗口超出桌面范围。')
+        x,y = (round((point.x-left+.5)*65536/width), round((point.y-top+.5)*65536/height))
+        # One contiguous SendInput batch. No elevation, message injection or retry on denial.
+        inputs = (_Input*3)(_Input(0,_Mouse(x,y,0,0xC001)), _Input(0,_Mouse(0,0,0,2)),
+                            _Input(0,_Mouse(0,0,0,4)))
+        if stopped.is_set() or scan_key() or not scan_foreground(hwnd):
+            raise ValueError('已取消或切出游戏窗口。')
+        if user.SendInput(3,inputs,ctypes.sizeof(_Input)) != 3:
+            raise ValueError('Windows 未接受输入，可能受权限或 UIPI 限制。')
+    finally:
+        if previous:
+            user.SetThreadDpiAwarenessContext(ctypes.c_void_p(previous))
+
+
+def read_frame(*, scan=False, expected=None):
     info = windows()
+    if expected and info.get('hwnd') != expected:
+        raise ValueError('游戏窗口已更换。')
     target, _ = onboarding.installations(info)
     if not target or not info.get('pid') or not info.get('runningPath') or Path(info['runningPath']) != target/'BetterGI.exe':
         raise Failure('PIPE_DISCONNECTED', '未连接 BetterGI-MCP。')
     state = engine(op='ipc', sid=info['sid'])
     if state.get('processId') != info['pid'] or state.get('gameAttached') is not True:
         raise Failure('PIPE_DISCONNECTED', '未连接游戏，请在 BetterGI 启动截图器。')
+    if expected and (state.get('taskRunning') or state.get('inputBlocked')):
+        raise ValueError('BetterGI 任务运行中或输入受限。')
     size, _ = game_info(info['hwnd'])
     if scan:
         if not info['hwnd'] or not size or min(size) <= 0 or size[0]*9 != size[1]*16:
