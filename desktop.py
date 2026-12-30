@@ -27,6 +27,7 @@ import onboarding
 import offline
 import fetch_icons
 import service
+import updater
 from resources import ROOT, load
 
 RELEASE_URL = 'https://github.com/Ibenlau/BetterGI-MCP/releases/latest'
@@ -208,8 +209,9 @@ def advance_goals(goals, chars):
 
 
 class Desk:
-    def __init__(self, smoke=False, state_dir=None):
+    def __init__(self, smoke=False, state_dir=None, operation=None):
         self.smoke = smoke
+        self.updater = updater.Updater(operation=operation)
         require(not smoke or state_dir is not None)
         self.workspace = offline.Workspace(state_dir if state_dir is not None else offline.local_dir('state'))
         self.ai = ai_planner.Planner(self.workspace.path.parent)
@@ -677,7 +679,8 @@ class Desk:
             profiles = {k:dict(element=v['element'], weapon=weapons.get(v['weapon'], '')) for k,v in chars.items()}
             if not self.smoke and not self.gg.installed:
                 self.gg.installed = bool(ggscanner.detect())
-            info = dict(gg=self.gg.status(), names=list(chars), profiles=profiles, bosses=BOSSES, theme=self.workspace.data['theme'],
+            info = dict(gg=self.gg.status(), update=self.updater.status(),
+                        names=list(chars), profiles=profiles, bosses=BOSSES, theme=self.workspace.data['theme'],
                         ai=self.ai.config(), presets=AI_PRESETS, releaseUrl=RELEASE_URL, isAdmin=service.is_admin(),
                         installPath='' if self.smoke else str(installer.default_path()), install=self.installer.status(),
                         dotnetUrl=installer.DOTNET, mhy=self.account.status(),
@@ -692,6 +695,22 @@ class Desk:
             self.template = offline.group_template()
             return self.template
         require(not self.smoke, '自检模式禁止写入与执行。')
+        if name == 'update_status' and not body:
+            return self.updater.status()
+        if name == 'update_cancel' and not body:
+            return self.updater.cancel()
+        if name == 'update_check' and not body:
+            return self.updater.start()
+        if name in ('update_install', 'update_restart'):
+            require(not self.scan_lock.locked() and not self.gg.watch
+                    and not any(t and t.is_alive() for t in (self.installer.thread, self.gg.thread, self.step_worker)),
+                    '请等待扫描、安装或任务结束后再试。')
+            if name == 'update_install':
+                require(body.keys() == {'confirmed'} and type(body['confirmed']) is bool)
+                return self.updater.start(install=True, confirmed=body['confirmed'])
+            require(not body and self.updater.status()['phase'] == 'ready', '请先完成更新。')
+            subprocess.Popen(service.launch_command(), cwd=ROOT)
+            return dict(relaunched=True)
         if name == 'relaunch_admin':
             require(not body)
             require(self.auto_scan and self.auto_scan.stop.is_set() and self.auto_scan.can_relaunch_admin,
@@ -1072,7 +1091,7 @@ class Server(ThreadingHTTPServer):
         self.observer = threading.Lock()
         self.sandbox = tempfile.TemporaryDirectory() if smoke else None
         try:
-            self.desk = Desk(smoke, Path(self.sandbox.name).resolve()/'state' if smoke else None)
+            self.desk = Desk(smoke, Path(self.sandbox.name).resolve()/'state' if smoke else None, self.operation)
         except Exception:
             super().server_close()
             if self.sandbox:
@@ -1085,6 +1104,7 @@ class Server(ThreadingHTTPServer):
         if self.desk.closing:
             return
         self.stop = self.desk.closing = True
+        self.desk.updater.cancel()
         if self.desk.auto_scan:
             self.desk.auto_scan.finish('已退出。')
         self.desk.gg.cancel()
@@ -1096,6 +1116,8 @@ class Server(ThreadingHTTPServer):
             # A failed credential rollback must not leave a listening socket.
             self.desk.installer.cancel()
             super().server_close()  # Drain request and scan threads first.
+            if self.desk.updater.thread and not self.desk.updater.thread.daemon:
+                self.desk.updater.thread.join()
             if timer and timer.is_alive():
                 timer.join()
             if self.desk.step_worker:
@@ -1224,7 +1246,7 @@ class Handler(BaseHTTPRequestHandler):
                 if body:
                     require({'writer','revision','baseRevision'} <= body.keys())
                     name = 'workspace'
-            if name in ('auto_status','auto_cancel') and not srv.desk.smoke:
+            if name in ('auto_status','auto_cancel','update_status','update_cancel') and not srv.desk.smoke:
                 return self.send_data(200, srv.desk.action(name,body))
             if name == 'mhy_qr_cancel' or (name == 'mhy_qr_poll' and body.get('phaseOnly') is True):
                 return self.send_data(200, srv.desk.action(name, body))
@@ -1262,7 +1284,7 @@ class Handler(BaseHTTPRequestHandler):
                     result = {}
                 else:
                     result = srv.desk.action(name, body)
-                    if name == 'relaunch_admin' and result.get('relaunched'):
+                    if name in ('relaunch_admin', 'update_restart') and result.get('relaunched'):
                         srv.stop = True
             finally:
                 srv.operation.release()
@@ -1333,7 +1355,10 @@ def smoke(server):
         require(request(server, 'info', key, Origin='null')[0] == 403)
         info = request(server, 'info', key)[1]
         require(len(info['schedules']) == 3 and not info['mhy']['hasCookie']
+                and info['update']['current'] == updater.CURRENT and info['update']['phase'] == 'idle'
                 and info['install']['stage'] == 'idle' and info['workspace']['accountChars'] == {})
+        for endpoint in ('update_check', 'update_install', 'update_cancel', 'update_restart'):
+            require(request(server, endpoint, key)[0] == 400)
         for endpoint in ('gg_get','gg_launch','gg_status','gg_cancel','gg_import','good_stop','install_start', 'good_scan', 'auto_start', 'relaunch_admin', 'fight_subscribe', 'fight_adopt', 'fight_default', 'good_generate', 'mhy_sync', 'mhy_clear', 'mhy_qr_start', 'mhy_qr_poll', 'mhy_qr_verify', 'mhy_qr_cancel', 'sync_undo'):
             require(request(server, endpoint, key)[0] == 400)
         require(request(server, 'template', key)[1]['projects'][0]['status'] == 'Disabled')
@@ -1357,6 +1382,7 @@ if __name__ == '__main__':
         if args.smoke:
             smoke(server)
         else:
+            server.desk.updater.start()
             launch(server.origin+'/?token='+server.start_token)
             print('BGI Compass 已在本机启动。请从右上角退出，或关闭窗口后等待服务自动结束。')
             server.run()

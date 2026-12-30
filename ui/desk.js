@@ -2323,6 +2323,70 @@ async function refresh(watch = null) {
   renderChecks(); activities();
   if (wizardStep && wizardStep!==3) renderWizard();
 }
+let updateTimer, updateRequest = 0;
+function renderUpdate(state) {
+  info.update = state;
+  const {phase,current,latest,message,notes,available,received,total} = state;
+  const active = ['checking','downloading','verifying','applying'].includes(phase);
+  const tab = document.querySelector('nav [data-page=setup]');
+  tab.classList.toggle('hasUpdate',available && !active);
+  tab.setAttribute('aria-label',available && !active?'准备，有新版本':'准备');
+  $('updater').dataset.phase = phase;
+  $('updateCurrent').textContent = current;
+  $('updateCheck').hidden = active || phase==='ready';
+  $('updateInstall').hidden = active || !available;
+  $('updateCancel').hidden = !active || phase==='applying';
+  $('updateRestart').hidden = phase!=='ready';
+  $('updateDev').hidden = !state.development || phase==='ready';
+  $('updateNotes').hidden = !notes;
+  $('updateNotes').textContent = notes;
+  const bar = $('updateProgress');
+  bar.hidden = !active;
+  let detail = '';
+  if (phase==='downloading' && total) {
+    bar.max = total; bar.value = received;
+    detail = ' '+Math.floor(received*100/total)+'%';
+  } else {
+    bar.removeAttribute('value');
+    if (phase==='downloading') detail = ' '+(received/1048576).toFixed(1)+' MiB';
+  }
+  $('updateStatus').textContent = (latest?'GitHub · '+latest+' · ':'')+message+detail;
+  clearTimeout(updateTimer);
+  if (active && !ended) updateTimer = setTimeout(()=>requestUpdate('status'),450);
+}
+async function requestUpdate(action, body = {}) {
+  const request = ++updateRequest;
+  clearTimeout(updateTimer);
+  try {
+    const state = await api('update_'+action,body);
+    if (request===updateRequest && !ended) renderUpdate(state);
+  } catch (err) {
+    if (request!==updateRequest || ended) return;
+    if (action!=='status') report(err);
+    renderUpdate(info.update);
+  }
+}
+function bindUpdate() {
+  renderUpdate(info.update);
+  $('updateCheck').onclick = ()=>work(()=>requestUpdate('check'));
+  $('updateCancel').onclick = ()=>requestUpdate('cancel');
+  $('updateInstall').onclick = ()=>{
+    if (info.update.development) $('updateDialog').showModal();
+    else work(()=>requestUpdate('install',{confirmed:false}));
+  };
+  $('updateBack').onclick = ()=>$('updateDialog').close();
+  $('updateProceed').onclick = ()=>{
+    $('updateDialog').close();
+    work(()=>requestUpdate('install',{confirmed:true}));
+  };
+  $('updateRestart').onclick = ()=>work(async()=>{
+    await api('update_restart');
+    stopBackground();
+    sessionStorage.removeItem('desk');
+    $('updateStatus').textContent = '已重新启动，可以关闭此窗口。';
+    window.close();
+  });
+}
 function openPage(name, section) {
   if (section!=='connection') returnToSync = false;
   if (name!=='setup') { stopWatching(); $('aiKey').value = ''; loginOpen(false); }
@@ -2340,7 +2404,8 @@ function openPage(name, section) {
     controls();
     const locate = ()=>{
       let target;
-      if (['account','command','pool'].includes(section)) target = $('generateGood');
+      if (section==='update') target = $('updater');
+      else if (['account','command','pool'].includes(section)) target = $('generateGood');
       else if (section==='connection') target = document.querySelector('#checks .mcpStart, #checks .installBox button') || $('refresh');
       else if (section==='fight' && !$('fight').hidden) target = $('fight');
       else return locateCheck();
@@ -2565,6 +2630,10 @@ async function performAction(result,text) {
     if (action.type==='theater') $('period').scrollIntoView({block:'nearest'});
     if (action.type==='countdown') $('dates').scrollIntoView({block:'nearest'});
     return;
+  }
+  if (action.type==='checkUpdate') {
+    openPage('setup','update');
+    return requestUpdate('check');
   }
   if (action.type==='autoScan' || action.type==='manualScan') return startScan(null,action.type==='autoScan');
   if (['scanBag','scanMissingBag','scanAllBag'].includes(action.type))
@@ -2839,7 +2908,7 @@ function shortcuts(e) {
 function bind() {
   document.addEventListener('keydown',dialogKeys);
   document.addEventListener('keydown',shortcuts);
-  for (const b of all('nav button')) b.onclick = ()=>openPage(b.dataset.page);
+  for (const b of all('nav button')) b.onclick = ()=>openPage(b.dataset.page,b.classList.contains('hasUpdate')?'update':undefined);
   $('live').onclick = ()=>openPage('setup');
   $('subscribeFight').onclick = ()=>work(subscribeFight);
   $('fightDefault').onclick = ()=>work(()=>selectFight(null));
@@ -2970,7 +3039,7 @@ function bind() {
 function stopBackground() {
   ended = true;
   clearInterval(heartbeat);
-  for (const id of [timer,scanTimer,labelTimer,dateTimer,poolTimer,installTimer,ggTimer,scanSession?.timer])
+  for (const id of [timer,scanTimer,labelTimer,dateTimer,poolTimer,installTimer,ggTimer,updateTimer,scanSession?.timer])
     clearTimeout(id);
   scanSession = null;
   stopObserving();
@@ -2996,7 +3065,7 @@ async function start() {
   mode = info.theme;
   Object.assign(owned,info.workspace.owned);
   Object.assign(roster,info.workspace.roster);
-  theme(); bind(); bindAI(); bindWizard();
+  theme(); bind(); bindAI(); bindWizard(); bindUpdate();
   if (info.recovered || info.aiRecovered) toast(
     (info.recovered?'本地草稿损坏，已安全打开空白计划。':'')+
     (info.aiRecovered?'AI 设置损坏，已恢复为关闭状态。':''));

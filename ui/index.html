@@ -200,9 +200,37 @@
     </div>
   </article></div>
   <details class="card" id="template"><summary>配置组模板</summary><div class="templateBody"><button id="export" class="soft">导出到 output</button><pre id="code"></pre></div></details>
+  <article class="card" id="updater" tabindex="-1" aria-labelledby="updateTitle">
+    <div class="fightHead">
+      <div class="updateHeading">
+        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 10a8 8 0 1 0-1.6 7M20 4v6h-6M12 9v7m-3-3 3 3 3-3"/>
+        </svg>
+        <div><h2 id="updateTitle">检查更新</h2><small>BGI Compass · 当前版本 <span id="updateCurrent"></span></small></div>
+      </div>
+      <div class="updateActions">
+        <button id="updateCheck" class="soft">检查更新</button>
+        <button id="updateInstall" class="primary" hidden>一键更新</button>
+        <button id="updateCancel" class="soft" hidden>取消</button>
+        <button id="updateRestart" class="primary" hidden>立即重启</button>
+      </div>
+    </div>
+    <progress id="updateProgress" aria-label="更新下载进度" hidden></progress>
+    <div id="updateStatus" role="status"></div>
+    <small id="updateNotes" hidden></small>
+    <small id="updateDev" hidden>当前为开发仓库，建议用 git pull 更新。继续将仅覆盖运行文件和随附文档。</small>
+  </article>
   <button class="soft" id="reopenWizard">重新打开引导</button>
 </section>
 </div></main>
+<dialog id="updateDialog" aria-labelledby="updateWarning">
+  <h2 id="updateWarning">确认更新开发仓库？</h2>
+  <p>建议使用 git pull 更新。继续会覆盖运行文件和随附文档中的本地修改，请先保存你的工作。</p>
+  <div class="dialogActions">
+    <button id="updateBack" class="soft" autofocus>取消</button>
+    <button id="updateProceed" class="primary">确认更新运行文件</button>
+  </div>
+</dialog>
 <dialog id="scanner" aria-labelledby="scanTitle">
   <h2 id="scanTitle">扫描游戏画面，生成 GOOD 文件</h2>
   <p id="scanGuide">请依次打开角色属性、天赋和武器页，再到背包点选材料。<br>每页停留约 3 秒，可连续扫描多名角色。</p>

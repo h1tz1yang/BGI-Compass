@@ -19,6 +19,7 @@ import urllib.request
 import zipfile
 
 from resources import MANIFEST, ROOT, load
+from updater import RUNTIME_FILES
 import fetch_icons
 
 CACHE = ROOT / "_portable_cache"
@@ -32,17 +33,8 @@ NODE = "22.24.0"
 # and nodejs.org/dist/v22.24.0/SHASUMS256.txt.
 PY_SHA = "9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38"
 NODE_SHA = "4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366"
-ACCOUNT_FILES = {"installer.py", "good_import.py", "good_keys.json", "mhy_sync.py"}
-QR_FILES = {"passport_qr.py", "qr_svg.py", "mhy_verify.py"}
-PLANNING_FILES = {"fight_config.py", "healer.py", "script_repo.py", "route_pins.json"}
-SCAN_FILES = {"good_scanner.py", "ggscanner.py"}
-APP = ACCOUNT_FILES | QR_FILES | PLANNING_FILES | SCAN_FILES | {
-    "LICENSE", "game_data.py", "update_data.py",
-    "desktop.py", "service.py", "offline.py", "ai_planner.py", "good.py",
-    "onboarding.py", "fetch_icons.py", "resources.py", "core.js", "engine.js",
-    "host.js", "defaults.json", "data/catalog.json", "data/public.json",
-    "ui/original_resin.svg", "ui/condensed_resin.svg", "ui/index.html", "ui/desk.js", "ui/desk.css",
-}
+# Includes updater.py. Root JSON snapshots ship only with a fresh build.
+APP = RUNTIME_FILES | {"LICENSE", "defaults.json", "good_keys.json", "route_pins.json"}
 LAUNCHER = r"""@echo off
 setlocal DisableDelayedExpansion
 cd /d "%~dp0" || exit /b 1

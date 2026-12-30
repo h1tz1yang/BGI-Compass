@@ -398,6 +398,16 @@ a.download{display:inline-flex;align-items:center;text-decoration:none;justify-c
 #aiFields{grid-template-columns:1fr 1fr}
 #aiHint{max-width:32em;line-height:1.6}
 #reopenWizard{display:flex;margin:20px auto 0}
+nav [data-page=setup]{position:relative}
+nav .hasUpdate::after{content:"";position:absolute;right:9%;top:18%;width:6px;height:6px;border-radius:50%;background:#389aff;box-shadow:0 0 6px #389aff55}
+#updater{margin-top:16px;padding-block:19px;display:grid;gap:10px;overflow-wrap:anywhere}
+.updateHeading,.updateActions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.updateHeading svg{width:42px;height:42px;padding:9px;color:var(--link);border:1px solid var(--line);background:color-mix(in srgb,var(--blue) 12%,transparent);border-radius:14px}
+.updateHeading small{margin-top:3px}
+#updateStatus{font-size:14px;color:var(--link)}
+#updater[data-phase=error] #updateStatus,#updateDev{color:var(--orange)}
+#updateNotes{line-height:1.65;white-space:pre-wrap}
+#updateProgress{height:7px;width:100%;accent-color:var(--blue)}
 #switchDialog{width:400px;padding:24px}
 #switchMessage{margin-top:10px;color:var(--muted)}
 /* Setup Assistant */
@@ -575,7 +585,8 @@ main:has(#wizard:not([hidden]))>.wrap{display:grid;place-items:center;min-height
 #login input,#destination{background:var(--canvas);padding:0 12px;min-height:38px;border-radius:10px;min-width:150px}
 #clearMhy{color:var(--red)}
 #poolSync{margin-left:auto;margin-right:12px}
-#installDialog{width:min(92vw,440px);padding:24px}
+#installDialog,#updateDialog{width:min(92vw,440px);padding:24px}
+#updateDialog p{margin-top:12px;line-height:1.6;color:var(--muted)}
 #installDialog label{display:block;margin:18px 0 8px;color:var(--muted)}
 #destination{display:block;width:100%;margin-top:6px}
 .installBox{display:grid;gap:10px;min-width:0;overflow-wrap:anywhere}

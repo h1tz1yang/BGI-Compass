@@ -382,16 +382,19 @@ def is_admin():
     return bool(ctypes.windll.shell32.IsUserAnAdmin())
 
 
+def launch_command():
+    launcher = ROOT/'BGI Compass.exe'
+    if launcher.is_file():
+        return [str(launcher)]
+    return [sys.executable, '-B', '-X', 'utf8', str(ROOT/'desktop.py')]
+
+
 def relaunch_admin():
     """Request elevation only for the local app, with fixed arguments."""
     if is_admin():
         raise ValueError('当前已使用管理员权限运行。')
-    launcher = ROOT/'BGI Compass.exe'
-    if launcher.is_file():
-        executable, params = str(launcher), None
-    else:
-        executable = sys.executable
-        params = subprocess.list2cmdline(['-B', '-X', 'utf8', str(ROOT/'desktop.py')])
+    executable, *args = launch_command()
+    params = subprocess.list2cmdline(args) if args else None
     execute = ctypes.windll.shell32.ShellExecuteW
     execute.restype = ctypes.c_ssize_t
     if execute(None, 'runas', executable, params, str(ROOT), 1) <= 32:

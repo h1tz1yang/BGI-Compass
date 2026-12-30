@@ -1,0 +1,218 @@
+"""Offline update tests. All writes, including synthetic account data, stay under temp."""
+import io
+import json
+import os
+from pathlib import Path
+import stat
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+import urllib.error
+import zipfile
+
+import desktop
+import offline
+import service
+import updater as u
+
+
+TAG = 'v1.10.0'
+PREFIX = 'BGI-Compass-' + TAG[1:] + '/'
+
+
+class Response(io.BytesIO):
+    status = 200
+
+    def __init__(self, data, url=u.LATEST):
+        super().__init__(data)
+        self.headers = {'Content-Length': str(len(data))}
+        self.url = url
+
+    def geturl(self):
+        return self.url
+
+
+def release(tag=TAG):
+    return Response(json.dumps(dict(tag_name=tag, body='说明\n<script>bad()</script>',
+                                    zipball_url='https://invalid.example/evil')).encode())
+
+
+def archive(extra=(), missing=None, version=TAG):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z:
+        z.writestr(PREFIX, '')
+        for name in sorted(u.ALLOWED - {missing}):
+            content = (u.ROOT/name).read_bytes()
+            if name == 'resources.py':
+                content = content.replace(u.VERSION.encode(), version[1:].encode())
+            z.writestr(PREFIX + name, content)
+        for name in extra:
+            z.writestr(name if isinstance(name, zipfile.ZipInfo) else PREFIX + name, 'bad')
+    return Response(buf.getvalue(), u.ARCHIVE + TAG)
+
+
+class Updates(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.job = u.Updater(self.root)
+        self.http = self.enterContext(patch('urllib.request.OpenerDirector.open'))
+
+    def run_job(self, response, **args):
+        self.http.side_effect = [response]
+        self.job.start(**args)
+        self.job.thread.join(4)
+        self.assertFalse(self.job.thread.is_alive())
+        return self.job.status()
+
+    def test_semver(self):
+        self.assertGreater(u.version('v1.10.0'), u.version('v1.9.99'))
+        for tag in ('1.2.0','v1.02.0','v2.0','v2.0.0-beta','v3.0.0/../x','v3.0.0\n','v４.0.0',None,7):
+            with self.assertRaises(u.UpdateError):
+                u.version(tag)
+
+    def test_latest_and_older_releases(self):
+        for tag, newer in ((TAG,True), (u.CURRENT,False), ('v1.1.2',False)):
+            result = self.run_job(release(tag))
+            self.assertEqual(result['phase'], 'checked', result)
+            self.assertEqual((result['current'],result['latest'],result['available']), (u.CURRENT,tag,newer))
+            self.assertEqual(self.http.call_args.args[0].full_url,u.LATEST)
+            self.assertLessEqual(len(result['notes']),241)
+        with self.assertRaises(u.UpdateError):
+            self.job.start(install=True)
+
+    def test_rate_limit_offline_and_invalid_response(self):
+        for reply, hint in [
+                (urllib.error.HTTPError(u.LATEST,429,'',{},None),'上限'),
+                (urllib.error.HTTPError(u.LATEST,403,'',{},None),'受限'),
+                (TimeoutError(),'网络'), (release('v2.0.0?evil'),'标签'),
+                (Response(b'{"tag_name":"v1.2.3","tag_name":"v1.2.4"}'),'格式'),
+                (Response(b'{"tag_name":"v3.2.1","prerelease":true}'),'格式'),
+                (Response(b'{}','https://evil.example/'),'异常'),
+                (Response(b'x'*(u.MIB+1)),'过大')]:
+            result = self.run_job(reply)
+            self.assertEqual(result['phase'],'error')
+            self.assertFalse(result['available'])
+            self.assertEqual(result['current'],u.CURRENT)
+            self.assertIn(hint,result['message'])
+        self.assertIsNone(u.DirectOnly().redirect_request(None,None,302,'',{},'https://evil.example/'))
+
+    def test_exact_allowlist_and_development_confirmation(self):
+        (self.root/'.git').mkdir()
+        protected = ['state/draft.json','state/mhy_secret.dpapi','state/ai_secret.py','runtime/python.exe',
+                     'runtime/bootstrap.py','tools/test.js','ui/icons/icon.svg','ui/icons/a.js','.git/config',
+                     'dist/a.py','_preview/a.js','_portable_cache/a.py','Pro/a.js','data/draft.json',
+                     'data/ai_secret.json','data/mhy_secret.json','ui/draft.json','draft.json',
+                     'defaults.json','mhy_secret.py','ai_secret.js','BGI Compass.exe','启动.cmd','ui/run.exe']
+        def signature(path):
+            return path.read_bytes(),path.stat().st_mtime_ns
+        originals = {}
+        for name in protected:
+            path = self.root/name
+            path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_bytes(b'local')
+            originals[path] = signature(path)
+        self.assertTrue(self.run_job(release())['development'])
+        with self.assertRaisesRegex(u.UpdateError,'git pull'):
+            self.job.start(install=True)
+        with patch.object(desktop.subprocess,'Popen') as spawn:
+            result = self.run_job(archive(protected),install=True,confirmed=True)
+            spawn.assert_not_called()
+        self.assertEqual(result['phase'],'ready',result)
+        self.assertEqual(result['received'],result['total'])
+        self.assertEqual(self.http.call_args.args[0].full_url,u.ARCHIVE+TAG)
+        self.assertTrue(all((self.root/name).is_file() for name in u.ALLOWED))
+        self.assertEqual(originals,{p:signature(p) for p in originals})
+        self.assertFalse((self.root/'.compass-update').exists())
+
+    def test_zip_slip_symlinks_missing_or_invalid_package(self):
+        link = zipfile.ZipInfo(PREFIX + 'ui/alias')
+        link.external_attr = (stat.S_IFLNK | 0o777) << 16
+        for package in [archive([name]) for name in
+                        ('../escape.py','ui/../../escape.py','ui\\..\\bad.py','C:/escape','/abs','UI/DESK.JS',link)] + [
+                            archive(missing='desktop.py'),archive(version='v2.0.0'),
+                            Response(b'corrupt',u.ARCHIVE+TAG)]:
+            self.run_job(release())
+            result = self.run_job(package,install=True)
+            self.assertEqual(result['phase'],'error',result)
+            self.assertEqual(list(self.root.iterdir()),[])
+
+    def test_local_hardlink_and_oversize_stream(self):
+        original = self.root/'draft.json'
+        original.write_text('private')
+        (self.root/'desktop.py').hardlink_to(original)
+        self.run_job(release())
+        self.assertEqual(self.run_job(archive(),install=True)['phase'],'error')
+        self.assertEqual(original.read_text(),'private')
+        self.assertFalse((self.root/'ai_planner.py').exists())
+        package = archive()
+        package.headers = {}
+        with patch.object(u,'MAX_ZIP',64):
+            self.assertIn('过大',self.run_job(package,install=True)['message'])
+
+    def test_late_write_failure_rolls_back_and_removes_new_files(self):
+        for name in ('desktop.py','service.py','README.md'):
+            (self.root/name).write_bytes(b'old')
+        self.run_job(release())
+        replace = os.replace
+        def fail(src,dest):
+            if dest == self.root/'resources.py':
+                raise PermissionError
+            replace(src,dest)
+        with patch.object(u.os,'replace',side_effect=fail):
+            result = self.run_job(archive(),install=True)
+        self.assertIn('已回滚',result['message'])
+        self.assertEqual({p.name:p.read_bytes() for p in self.root.rglob('*') if p.is_file()},
+                         {'desktop.py':b'old','service.py':b'old','README.md':b'old'})
+
+    def test_cancel_download(self):
+        self.run_job(release())
+        package = archive()
+        read = package.read1
+        def cancel(length):
+            self.job.cancel()
+            return read(length)
+        package.read1 = cancel
+        self.assertEqual(self.run_job(package,install=True)['phase'],'cancelled')
+        self.assertEqual(list(self.root.iterdir()),[])
+
+    def test_loopback_commands_and_explicit_restart(self):
+        with patch.object(offline,'local_dir',side_effect=lambda name:self.root/name), \
+                patch.object(service,'ROOT',self.root), desktop.Server() as srv, \
+                patch.object(desktop.subprocess,'Popen') as spawn:
+            self.job = srv.desk.updater = u.Updater(self.root, srv.operation)
+            (self.root/'BGI Compass.exe').touch()
+            srv.timeout = .03
+            thread = threading.Thread(target=srv.run)
+            thread.start()
+            try:
+                key = desktop.request(srv,'start',srv.start_token)[1]['session']
+                def api(name,body=None,code=200):
+                    status,data = desktop.request(srv,name,key,body)
+                    self.assertEqual(status,code,data)
+                    return data
+                for text in ('检查更新','更新到最新版','有没有新版本'):
+                    self.assertEqual(api('parse_nl',dict(text=text))['actions'],[dict(type='checkUpdate')])
+                api('update_restart',code=400)
+                api('update_check',dict(url='https://evil.example'),400)
+                api('update_install',dict(confirmed=1),400)
+                self.http.side_effect = [release(),archive()]
+                api('update_check')
+                self.job.thread.join(4)
+                self.assertTrue(api('update_status')['available'])
+                api('update_install',dict(confirmed=False))
+                self.job.thread.join(4)
+                self.assertEqual(api('update_status')['phase'],'ready')
+                api('update_restart',dict(path='bad.exe'),400)
+                spawn.assert_not_called()
+                self.assertTrue(api('update_restart')['relaunched'])
+                spawn.assert_called_once_with([str(self.root/'BGI Compass.exe')],cwd=desktop.ROOT)
+                thread.join(2)
+                self.assertFalse(thread.is_alive())
+            finally:
+                srv.stop = True
+                thread.join(2)
+
+
+if __name__ == '__main__':
+    unittest.main()
