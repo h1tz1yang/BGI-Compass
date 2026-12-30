@@ -68,6 +68,7 @@ class Scanner(unittest.TestCase):
         job.get()
         job.thread.join(3)
         self.assertEqual(job.status()['phase'], 'idle')
+        self.assertIn('大世界',job.status()['message'])
         self.assertTrue(job.installed)
         self.assertEqual(job.downloaded,len(self.data))
         self.assertEqual(gg.detect(), self.dest)
@@ -129,7 +130,10 @@ class Scanner(unittest.TestCase):
         folder = self.dest.parent
         (folder/'good_export_2026-12-29_00-00-00.json').write_bytes(export())
         desk.workspace.update(owned={'摩拉':500},accountChars={'琴':dict(level=70,talents=[1,2,3])})
-        self.assertEqual(desk.action('gg_launch',{})['phase'],'watch')
+        status = desk.action('gg_launch',{})
+        self.assertEqual(status['phase'],'watch')
+        for hint in ('大世界','自动按 C','Esc','鼠标右键'):
+            self.assertIn(hint,status['message'])
         self.launch.assert_called_once_with(str(self.dest),cwd=str(folder))
         for name in ('good_export_partial_2026-12-29_00-00-01.json','settings.json','genshin_export_2026-12-29_00-00-02.json'):
             (folder/name).write_bytes(export())
@@ -194,6 +198,13 @@ const {chromium} = require('playwright'), assert = require('node:assert/strict')
     await page.setViewportSize({width:1180,height:840});
     await click('#ggAction');
     await page.locator('#ggAction:has-text("启动 GGScanner 并自动导入")').waitFor();
+    const guide = page.locator('#ggGuide');
+    assert(await guide.isVisible());
+    for(const text of ['大世界','不要提前按 C','简体中文','16:9','昵称','HDR','Esc','右键','打开界面'])
+      assert((await guide.innerText()).includes(text));
+    await page.setViewportSize({width:375,height:720});
+    assert(await page.evaluate(()=>document.querySelector('main').scrollWidth<=375));
+    await page.setViewportSize({width:1180,height:840});
     await click('#ggAction');
     await page.locator('#accountHint:has-text("已同步 1 名角色")').waitFor();
     await click('#toast button:has-text("撤回")');

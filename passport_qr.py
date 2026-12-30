@@ -21,6 +21,7 @@ PASSPORT = 'https://passport-api.miyoushe.com/account/ma-cn-passport/web/'
 APP_ID = 'bll8iq97cem8'
 LIMIT = 128 * 1024
 VERIFY_TTL = 300
+MIN_PAGE_TTL = 120
 
 
 def _post(method, device, body):
@@ -104,6 +105,24 @@ class Login:
             if self.phase(qr_id) in ('waiting', 'scanned'):
                 self.cancel(qr_id)
 
+    def _expire_verification(self, qr_id, deadline):
+        with self.lock:
+            # A cancelled timer may already be waiting to acquire this lock.
+            if self.current and self.current.get('deadline') == deadline:
+                self.cancel(qr_id)
+
+    def _ensure_verification_time(self, seconds):
+        state = self.current
+        deadline = time.monotonic() + min(seconds, VERIFY_TTL)
+        if state.get('deadline', 0) >= deadline:
+            return
+        if self.timer:
+            self.timer.cancel()
+        state['deadline'] = deadline
+        self.timer = threading.Timer(deadline-time.monotonic(), self._expire_verification, (state['id'], deadline))
+        self.timer.daemon = True
+        self.timer.start()
+
     def _verification_status(self, message=None):
         state = self.current
         remaining = math.ceil(state['deadline'] - time.monotonic())
@@ -123,6 +142,7 @@ class Login:
             if self._verification_status()['status'] == 'expired':
                 return dict(status='expired')
             state = self.current
+            self._ensure_verification_time(MIN_PAGE_TTL)
             old_page = state.pop('page', None)
             if old_page:
                 old_page.close()
@@ -137,8 +157,10 @@ class Login:
             if not webbrowser.open_new_tab(page.url):
                 raise OSError
             with self.lock:
-                if self.current is not state:
+                if self.current is not state or time.monotonic() >= state['deadline']:
+                    self.cancel(qr_id)
                     return dict(status='expired')
+                self._ensure_verification_time(MIN_PAGE_TTL)
                 state['phase'] = 'verifying'
                 return self._verification_status()
         except Exception:
@@ -301,10 +323,7 @@ class Login:
                         return dict(status='error', message='无法还原原有登录，请检查本地存储。')
                 state.update(phase='verification_required', step=exc.step)
                 if 'deadline' not in state:
-                    state['deadline'] = time.monotonic()+VERIFY_TTL
-                    self.timer = threading.Timer(VERIFY_TTL, self.cancel, (qr_id,))
-                    self.timer.daemon = True
-                    self.timer.start()
+                    self._ensure_verification_time(VERIFY_TTL)
                 return self._verification_status()
         except Exception:
             self.cancel(qr_id)

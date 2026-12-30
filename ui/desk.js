@@ -723,8 +723,11 @@ function qrPhase(phase, text) {
   const showCode = phase==='waiting';
   const retry = phase==='expired' || phase==='error';
   const verify = phase==='verification_required' || phase==='opening' || phase==='verifying';
-  $('qrGuide').hidden = $('qrFrame').hidden = verify;
-  $('qrVerify').hidden = phase!=='verification_required';
+  $('qrGuide').hidden = verify || phase==='syncing' || phase==='confirmed';
+  $('qrFrame').hidden = verify;
+  $('qrVerify').hidden = phase!=='verification_required' && phase!=='verifying';
+  $('qrVerify').disabled = false;
+  $('qrVerify').textContent = phase==='verifying'?'重新打开验证页':'完成验证并重试';
   $('qrCancel').hidden = !verify;
   $('qrImage').hidden = !showCode;
   $('qrRetry').hidden = !retry;
@@ -740,35 +743,46 @@ function qrFailure(result) {
   else qrPhase('error',result.message || '无法完成登录，请刷新重试。');
 }
 async function pollQr(state, verify=false) {
-  if (!state || state!==qrSession || state.polling) return;
+  if (!state || state!==qrSession || state.done) return;
+  if (verify ? ($('qrVerify').hidden || $('qrVerify').disabled) : state.polling) return;
   const qrId = state.id;
+  // A click supersedes an outstanding expiry poll, including its phase probe.
+  clearTimeout(state.poll);
+  clearTimeout(state.probe);
+  const request = state.polling = Symbol();
+  const currentRequest = ()=>state===qrSession && state.polling===request;
   if (verify) {
-    clearTimeout(state.poll);
+    clearInterval(state.clock);
+    state.verification = true;
     qrPhase('opening','正在打开官方安全验证页…');
+  } else if ($('login').dataset.phase==='verifying') {
+    // This poll may consume the one-shot callback and commit the sync.
+    $('qrVerify').disabled = true;
   }
   // Peek only at local state while a slow role sync owns the operation lock.
   const probe = async()=>{
-    if (state!==qrSession || !state.polling) return;
+    if (!currentRequest()) return;
     const phase = await api('mhy_qr_poll',{qrId,phaseOnly:true}).catch(()=>null);
-    if (state!==qrSession || !state.polling) return;
+    if (!currentRequest()) return;
     if (phase?.status==='syncing') {
       clearInterval(state.clock);
       qrPhase('syncing','正在同步角色…');
     } else state.probe = setTimeout(probe,650);
   };
-  state.polling = true;
   state.probe = setTimeout(probe,400);
   let result;
   try {
     result = await api(verify ? 'mhy_qr_verify' : 'mhy_qr_poll',{qrId});
   } catch (err) {
-    if (err.code==='BUSY') result = {status:'waiting'};
+    if (err.code==='BUSY') result = verify
+      ? {status:'verification_required',message:'上次操作尚未结束，请稍后重新打开验证页。'}
+      : {status:'waiting'};
     else result = {status:'error'};
-  } finally {
-    state.polling = false;
-    clearTimeout(state.probe);
   }
-  if (state!==qrSession) return;
+  if (!currentRequest()) return;
+  state.polling = false;
+  $('qrVerify').disabled = false;
+  clearTimeout(state.probe);
   if (result.status==='verification_required') {
     clearInterval(state.clock);
     state.verification = true;
@@ -793,8 +807,14 @@ async function pollQr(state, verify=false) {
     state.poll = setTimeout(()=>loginOpen(false),1500);
     return;
   }
-  if (result.status==='verifying') qrPhase('verifying','请在浏览器中完成官方安全验证，随后将自动重试同步。');
-  else if (result.status==='scanned') qrPhase('scanned','已扫码，请在手机上确认');
+  if (result.status==='opening' || result.status==='verifying') {
+    clearInterval(state.clock);
+    state.verification = true;
+    qrPhase(result.status,result.status==='opening'?'正在打开官方安全验证页…':'请在浏览器中完成官方安全验证，随后将自动重试同步。');
+  } else if (result.status==='syncing') {
+    clearInterval(state.clock);
+    qrPhase('syncing','正在同步角色…');
+  } else if (result.status==='scanned') qrPhase('scanned','已扫码，请在手机上确认');
   else if (result.status!=='waiting') return qrFailure(result);
   state.poll = setTimeout(()=>pollQr(state),1500);
 }
@@ -1122,6 +1142,7 @@ function showGG(status) {
   const downloading = status.phase==='download', active = status.phase!=='idle';
   $('ggAction').hidden = active;
   $('ggAction').textContent = status.installed?'启动 GGScanner 并自动导入':'一键获取 GGScannerOCR';
+  $('ggGuide').hidden = !status.installed || status.phase==='ready';
   $('ggCancel').hidden = !active;
   $('ggCancel').textContent = downloading?'取消下载':'停止监听';
   $('ggProgress').hidden = !downloading;
@@ -1828,7 +1849,7 @@ function renderWizard() {
   const titles = ['连接 BetterGI-MCP','确认游戏环境','用一句话做计划','同步你的角色资料','从你的角色中开始'];
   const subtitles = ['连接后，BGI Compass 就能检查游戏状态并执行计划。','没准备好也可以继续，稍后在「准备」中完成设置。',
     '可选 · 不开启 AI 也能输入「香菱升到 80 级」这样的短句。',
-    '首选 GGScanner 导入角色和武器。按 B 打开背包，可用自带扫描补齐材料。',
+    '用 GGScanner 扫角色和武器前，先回到大世界。补材料时再按 B 打开背包，用下方自带扫描。',
     synced?'已同步 '+names.length+' 名角色，点选头像查看养成材料。':'点选头像，查看升到 90 级、天赋 1/8/8 需要的材料。'];
   $('wizard').dataset.step = step;
   $('wizardTitle').textContent = titles[step-1];
@@ -2988,7 +3009,11 @@ async function start() {
   else showHome();
   queueProgress(0);
   window.addEventListener('focus',()=>queueProgress());
-  document.addEventListener('visibilitychange',()=>{ if (!document.hidden) queueProgress(); else if ($('login').open) loginOpen(false); });
+  document.addEventListener('visibilitychange',()=>{
+    if (!document.hidden) queueProgress();
+    // Opening the verification tab hides this page before the API can reply.
+    else if ($('login').open && !qrSession?.verification && $('login').dataset.phase!=='syncing') loginOpen(false);
+  });
   heartbeat = setInterval(()=>api('ping').then(refreshServerDay).catch(()=>{
     if (ended) return;
     stopBackground(); env = null; controls();

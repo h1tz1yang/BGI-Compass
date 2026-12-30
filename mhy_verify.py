@@ -73,25 +73,36 @@ def render_verify_page(gt, challenge, callback_url, csrf_token, *, nonce=None):
 (() => {
   const config = """ + config + """;
   const status = document.getElementById('status');
-  const failed = () => {status.textContent = '验证未完成，请返回应用重新打开验证页面。'};
-  if (!window.initGeetest) return failed();
+  const failed = reason => {status.textContent = reason+'。请返回应用重新打开验证页。'};
+  if (!window.initGeetest) return failed('极验组件加载失败');
   initGeetest({gt:config.gt, challenge:config.challenge, offline:false, new_captcha:true,
                product:'embed', https:true, lang:'zh-cn'}, widget => {
-    widget.onReady(() => {status.textContent = '等待您手动验证。'});
-    widget.onError(failed);
+    let submitting = false;
+    widget.onReady(() => {if (!submitting) status.textContent = '等待您手动验证。'});
+    widget.onError(() => {if (!submitting) failed('极验组件出错')});
     widget.onSuccess(async () => {
-      const result = widget.getValidate();
-      if (!result) return failed();
-      const {geetest_challenge, geetest_validate, geetest_seccode} = result;
+      if (submitting) return;
+      let result;
+      try { result = widget.getValidate(); }
+      catch { return failed('无法读取极验结果'); }
+      const {geetest_challenge, geetest_validate, geetest_seccode} = result || {};
+      if (![geetest_challenge, geetest_validate, geetest_seccode].every(v => typeof v==='string' && v))
+        return failed('缺少极验结果');
+      submitting = true;
+      status.textContent = '正在提交验证结果…';
       try {
         const response = await fetch(config.callback, {
           method:'POST', mode:'same-origin', credentials:'omit', redirect:'error',
           headers:{'Content-Type':'application/json', 'X-Verify-CSRF':config.csrf},
           body:JSON.stringify({geetest_challenge, geetest_validate, geetest_seccode})
         });
-        if (!response.ok) return failed();
+        if (response.status !== 204) {
+          const reason = response.status === 400 ? '验证结果格式不正确' :
+                         response.status === 403 ? '回调被拒绝或已失效' : '回调失败';
+          return failed(reason+'（HTTP '+response.status+'）');
+        }
         status.textContent = '已提交验证结果，请返回应用查看同步进度。';
-      } catch {failed()}
+      } catch {failed('回调连接已断开')}
     });
     widget.appendTo('#captcha');
   });
@@ -133,21 +144,30 @@ class _Handler(BaseHTTPRequestHandler):
         server = self.server
         if (self.path != '/complete' or self.headers.get_all('Host') != [server.host]
                 or self.headers.get_all('Origin') != [server.origin]
+                or len(self.headers.get_all('Content-Type', [])) != 1
                 or self.headers.get_content_type() != 'application/json' or 'Transfer-Encoding' in self.headers):
+            return self._reply(403)
+        tokens = self.headers.get_all('X-Verify-CSRF', [])
+        with server.lock:
+            token = server.token
+        if (len(tokens) != 1 or not tokens[0].isascii() or not token
+                or not secrets.compare_digest(token, tokens[0])):
             return self._reply(403)
         try:
             length, = self.headers.get_all('Content-Length', [])
-            token, = self.headers.get_all('X-Verify-CSRF', [])
-            if not token.isascii() or not 0 < int(length) <= 4096:
+            if not re.fullmatch(r'[0-9]{1,4}', length) or not 0 < int(length) <= 4096:
                 raise ValueError
-            data = json.loads(self.rfile.read(int(length)).decode('utf8'), object_pairs_hook=offline.unique_keys)
+            raw = self.rfile.read(int(length))
+            if len(raw) != int(length):
+                raise ValueError
+            data = json.loads(raw.decode('utf8'), object_pairs_hook=offline.unique_keys)
             if type(data) is not dict or data.keys() != set(FIELDS):
                 raise ValueError
             values = tuple(_field(data[k], seccode=k == 'geetest_seccode') for k in FIELDS)
         except (ValueError, RecursionError, OSError):
             return self._reply(400)
         with server.lock:
-            accepted = server.token and secrets.compare_digest(server.token, token)
+            accepted = server.token is token  # A concurrent POST or cancellation may have consumed it.
             if accepted:
                 server.page = server.token = None
                 server.result = values

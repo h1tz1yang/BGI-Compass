@@ -134,8 +134,14 @@
       <div><strong>首选 · GGScanner 扫描并自动导入</strong>
         <small>纯 OCR 版 · 角色与已装备武器。材料数量请用下方背包扫描。</small>
         <small>来自 Anyrainel/GGScanner · 约 50 MiB。启动需管理员授权，第三方工具有账号风险。</small>
+        <div id="ggGuide" hidden>
+          <strong>先回到大世界，不要提前按 C 打开角色页</strong>
+          <small>清空背包筛选，关闭菜单和弹窗，确认左上角派蒙图标可见。使用简体中文、16:9 画面，确保 C 能打开角色页。</small>
+          <small>在 GGScanner 选「原神」，仅勾选角色和武器，填对游戏内昵称及其他改名角色名。游戏启用 HDR 时也要勾选 HDR。</small>
+          <small>扫描时不要动鼠标。若反复按 Esc，按鼠标右键中止，核对以上设置，再调大「延迟设置 → 角色 → 打开界面」。</small>
+        </div>
       </div>
-      <button id="ggAction" class="primary">一键获取 GGScannerOCR</button>
+      <button id="ggAction" class="primary" aria-describedby="ggGuide">一键获取 GGScannerOCR</button>
       <button id="ggCancel" class="soft" hidden>取消下载</button>
       <progress id="ggProgress" aria-label="GGScanner 下载进度" hidden></progress>
       <small id="ggStatus" role="status" hidden></small>

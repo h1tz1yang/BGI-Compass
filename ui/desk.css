@@ -496,6 +496,8 @@ main:has(#wizard:not([hidden]))>.wrap{display:grid;place-items:center;min-height
 .ggPanel{display:flex;align-items:center;gap:10px 18px;flex-wrap:wrap;padding:15px 17px;margin-top:14px;background:var(--soft);border-radius:14px}
 .ggPanel>div{flex:1 1 305px}
 .ggPanel small{display:block;line-height:1.5;margin-top:4px}
+#ggGuide{margin-top:10px;padding:10px 12px;border-left:3px solid var(--link);text-align:left}
+#ggGuide strong{color:var(--link)}
 #account .ggPanel button{min-height:42px}
 #ggProgress,#ggStatus{width:100%;accent-color:var(--link);margin:0}
 #ggStatus{color:var(--ink)}

@@ -1,9 +1,13 @@
-"""Loopback-only verification tests. No browser, external scripts, or real credentials."""
+"""Loopback-only verification tests. Optional --browser uses a local widget fixture."""
 import contextlib
+import http.client
 import io
 import json
 import re
+import subprocess
+import sys
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -225,6 +229,61 @@ class Verification(accounts.AccountFixture):
         self.assertIsNone(self.login.current)
         self.assertNotIn(SUBMIT, self.mock.calls)
 
+    def test_callback_headers_fields_and_v3_values(self):
+        self.start()
+        self.open_page()
+        page = self.login.current['page']
+        event = dict(geetest_challenge='ABCdef0123456789'*2+'iy', geetest_validate='AbCd1234'*4,
+                     geetest_seccode='AbCd1234'*4+'|jordan')
+        raw = json.dumps(event).encode()
+        headers = {'Host':page.host, 'Origin':self.origin, 'Content-Type':'Application/JSON; charset=UTF-8',
+                   'Content-Length':str(len(raw)), 'X-Verify-CSRF':self.token}
+
+        def send(items, expected):
+            with contextlib.closing(http.client.HTTPConnection(page.host, timeout=2)) as conn:
+                conn.putrequest('POST', '/complete', skip_host=True)
+                for key, value in items:
+                    conn.putheader(key, value)
+                conn.endheaders(raw)
+                response = conn.getresponse()
+                self.assertEqual(response.status, expected)
+                self.assertEqual(response.read(), b'')
+
+        for header in headers:
+            with self.subTest(header=header):
+                code = 400 if header == 'Content-Length' else 403
+                send([(k,v) for k,v in headers.items() if k != header], code)
+                send([*headers.items(), (header.lower(),headers[header])], code)
+        send([*headers.items(), ('Transfer-Encoding','chunked')], 403)
+        for field in event:
+            for value in ('', None, 'bad\r\nvalue', '<script>', 'x'*1025):
+                self.assertEqual(self.callback(raw=json.dumps({**event, field:value}).encode()), 400)
+        self.assertIsNone(page.take())
+        send(headers.items(), 204)
+        self.assertEqual(page.take(), tuple(event.values()))
+        self.assertIsNone(page.take())
+        self.login.cancel()
+
+    def test_opening_near_expiry_rearms_timer_and_ignores_stale_expiry(self):
+        qr_id = self.start()
+        previous = self.login.timer
+        original = self.login.current['deadline']
+        deadline = self.login.current['deadline'] = time.monotonic()+5
+
+        def open_tab(url):
+            self.assertEqual(self.login.poll(qr_id, self.desk), {'status':'opening'})
+            self.login._expire_verification(qr_id, original)
+            self.login._expire_verification(qr_id, deadline)
+            return True
+
+        self.browser.side_effect = open_tab
+        result = self.login.begin_verification(qr_id)
+        self.assertEqual(result['status'], 'verifying')
+        self.assertGreaterEqual(result['expiresIn'], 120)
+        self.assertTrue(previous.finished.is_set())
+        self.assertTrue(self.login.timer.is_alive())
+        self.login.cancel()
+
     def check_retry(self, step):
         self.start(step)
         self.open_page()
@@ -350,6 +409,28 @@ class Verification(accounts.AccountFixture):
         self.assertIsNone(page.token)
         self.assertFalse(self.desk.account.path.exists())
 
+    def browser(self):
+        self.mock.block = '/list'
+        self.mock.steps = ['Confirmed']
+        page = mhy_verify.VerifyPage(GT, INITIAL)
+        self.addCleanup(page.close)
+        begin = self.login.begin_verification
+
+        def opening(qr_id):
+            self.assertEqual(begin(qr_id)['status'], 'verifying')
+            return dict(status='opening')
+
+        with patch.object(mhy_verify, 'VerifyPage', return_value=page), \
+                patch.object(self.login, 'begin_verification', side_effect=opening), \
+                patch.object(accounts.service, 'health', return_value=dict(checks=[], blocks=[])):
+            data = dict(url=self.srv.origin+'/?token='+self.srv.start_token, callback=page.url, event=EVENT)
+            subprocess.run(['node', 'test_mhy_verify.js'], input=json.dumps(data), text=True, check=True, timeout=45)
+        self.browser.assert_called_once_with(page.url)
+        self.assertEqual(self.mock.calls.count(SUBMIT), 1)
+        self.assertIsNone(self.login.current)
+
 
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--browser']:
+        sys.exit(not unittest.TextTestRunner().run(Verification('browser')).wasSuccessful())
     unittest.main()

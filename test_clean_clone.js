@@ -57,8 +57,8 @@ const {url}=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
         assert.deepEqual(calls,[['start',{}],['poll',{qrId}]]);
         await click('#qrVerify');
         await page.locator('#login[data-phase=verifying]').waitFor();
-        assert(await verify.isHidden());
-        await verify.waitFor(); // A second 1034 must wait for another user action.
+        assert.equal(await verify.innerText(),'重新打开验证页');
+        await page.locator('#login[data-phase=verification_required]').waitFor(); // A second 1034 requires another click.
         const cancelled=page.waitForResponse(r=>r.url().endsWith('/api/mhy_qr_cancel'));
         await click('#qrCancel');
         await cancelled;

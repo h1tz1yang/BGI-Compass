@@ -202,7 +202,8 @@ class Session:
             else:
                 return dict(installed=True, phase='ready' if ready else 'watch',
                             message='发现新导出，返回本窗口后自动导入。' if ready else
-                            self.watch.warning or '正在监听程序目录。请在 GGScanner 中选择原神，仅勾选角色和武器并开始扫描。')
+                            self.watch.warning or '正在监听程序目录。请从大世界开始扫描，GGScanner 会自动按 C。'
+                            '识别不到角色名或派蒙图标时会按 Esc 重试，按鼠标右键可中止扫描。')
         active = self.thread and self.thread.is_alive()
         return dict(installed=self.installed, phase='download' if active else 'idle',
                     downloaded=self.downloaded, total=SIZE, message=self.message)
@@ -221,7 +222,7 @@ class Session:
         try:
             download(self.stop, lambda n: setattr(self, 'downloaded', n))
             self.installed = True
-            self.message = '已校验 GGScannerOCR，点击启动后请确认 Windows 授权。'
+            self.message = '已校验 GGScannerOCR。请先回到大世界，启动后确认 Windows 管理员授权。'
         except InterruptedError:
             self.message = '已取消下载。'
         except ValueError as exc:
