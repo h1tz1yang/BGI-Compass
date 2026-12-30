@@ -153,20 +153,34 @@ def collect(cookie, ws, *, device=None, active=lambda: True, on_bound=None, chal
                 raise SyncError('角色详情不完整，本地角色未更改。')
             for row in rows:
                 name = by_id[avatar_id(row)]
-                skills = {int(s['skill_type']):s for s in (row.get('skills') or []) if s.get('skill_type') in (1,2,3,'1','2','3')}
-                if not all(t in skills for t in (1,2,3)):
-                    raise SyncError('角色天赋详情不完整，本地角色未更改。')
-                talents = []
-                for t in (1,2,3):
-                    val = skills[t].get('base_level')
-                    if val is None:
-                        val = skills[t].get('level')
+                raw_skills = [s for s in (row.get('skills') or []) if isinstance(s, dict)]
+                skills = {}
+                for s in raw_skills:
+                    stype = s.get('skill_type')
+                    if type(stype) is int or (type(stype) is str and stype.isdigit()):
+                        idx = int(stype)
+                        if idx in (1, 2, 3) and idx not in skills:
+                            skills[idx] = s
+                def _talent(slot):
+                    val = slot.get('base_level') if slot else None
+                    if val is None and slot:
+                        val = slot.get('level')
+                    if type(val) is str and val.isdigit():
+                        val = int(val)
                     if type(val) is not int or val < 1:
-                        raise SyncError('角色天赋等级异常，本地角色未更改。')
-                    talents.append(min(10, val))
+                        return 1
+                    return min(10, val)
+                if not all(t in skills for t in (1, 2, 3)):
+                    # Some accounts/characters omit a skill_type in detail; keep syncing the roster.
+                    active_skills = [s for s in raw_skills if s.get('skill_type') in (1, 2, 3, '1', '2', '3')]
+                    talents = [_talent(skills.get(t) or (active_skills[t - 1] if len(active_skills) >= t else None))
+                               for t in (1, 2, 3)]
+                else:
+                    talents = [_talent(skills[t]) for t in (1, 2, 3)]
                 level = (row.get('base') or {}).get('level')
-                if type(level) is not int or not (1 <= level <= 90):
+                if type(level) is not int or not (1 <= level <= 100):
                     raise SyncError('角色等级数据异常，本地角色未更改。')
+                level = min(90, level)
                 entry = dict(level=level, talents=talents)
                 weapon = row.get('weapon') or {}
                 key = str(weapon.get('name','')).replace('「','').replace('」','')
