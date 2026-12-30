@@ -357,6 +357,8 @@ class Planner:
             words = words.replace(selected[0],'',1).lstrip('，,；;')
         action = control_action(words) if not replies and not selected else None
         if action:
+            if action['type']=='artifacts' and action.get('name'):
+                check(action['name'] in workspace.chars, '未找到该角色，请使用游戏内角色全名。')
             return action_result(action)
         rest, resin = controls(words,{} if '幽境' in words and current['mode']!='stygian' else current)
         weekday = now.isoweekday()
@@ -647,6 +649,9 @@ _CONTROLS = {
 
 def control_action(words):
     words = re.sub(r'^(?:请)?(?:帮我|我要|我想要?|给我)?', '', words)
+    artifact = re.fullmatch(r'(?:查看|看看|看|打开)(?:一下)?([\u3400-\u9fff·]{0,15}?)的?圣遗物(?:详情)?', words)
+    if artifact:
+        return dict(type='artifacts', name=artifact[1]) if artifact[1] else dict(type='artifacts')
     for key, pattern in _CONTROLS.items():
         if re.fullmatch(pattern, words, re.I):
             return dict(type=key)

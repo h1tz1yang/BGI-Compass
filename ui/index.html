@@ -154,7 +154,7 @@
     </div>
     <div class="bagOptions">
       <label><input type="checkbox" id="bagMissing">仅扫当前目标缺的材料</label>
-      <small id="bagGuide">按 B 打开背包 · 取消勾选可扫描全部材料</small>
+      <small id="bagGuide">按 B 打开背包，选择「养成道具」或「材料」 · 仅支持简体中文八列布局，结果需核对</small>
       <label><input type="checkbox" id="forceScan" autocomplete="off">我已在目标页面，强制开始翻页</label>
       <small>仅本次跳过菜单文字检查 · Esc / F12 急停</small>
     </div>
@@ -325,6 +325,13 @@
   <label>安装到新文件夹<input id="destination" maxlength="240" spellcheck="false" autocomplete="off"></label>
   <small>下载约 523 MiB，建议预留 1.6 GB。</small>
   <div class="dialogActions"><button id="installBack" class="soft">取消</button><button id="installOK" class="primary">确认安装</button></div>
+</dialog>
+<dialog id="artifacts" aria-labelledby="artifactTitle">
+  <div class="heading">
+    <h2 id="artifactTitle">圣遗物</h2>
+    <button class="round close" autofocus aria-label="关闭圣遗物详情">×</button>
+  </div>
+  <div id="artifactBody"></div>
 </dialog>
 <dialog id="picker" aria-labelledby="pickerTitle">
   <div class="heading"><h2 id="pickerTitle">添加角色</h2><button class="round close" aria-label="关闭">×</button></div>

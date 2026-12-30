@@ -19,6 +19,7 @@ async function run() {
     }
   });
   page.on('pageerror',e=>errors.push(e.message));
+  page.on('console',m=>{ if (m.type()==='error' && !m.text().startsWith('Failed to load resource:')) errors.push(m.text()); });
   page.setDefaultTimeout(7000);
   const $ = selector=>page.locator(selector);
   const ready = ()=>page.waitForSelector('main:not([inert])');
@@ -37,6 +38,17 @@ async function run() {
     await page.evaluate(()=>Promise.all([...document.images].map(i=>i.decode().catch(()=>{}))));
     await page.screenshot({path:'_preview/'+name+'.png',animations:'disabled'});
   };
+  good.artifacts = ['flower','plume','sands','goblet','circlet'].map((slotKey,i)=>({
+    slotKey,location:'RaidenShogun',rarity:5,level:20,
+    setKey:i===3?'GladiatorsFinale':'EmblemOfSeveredFate',
+    mainStatKey:['hp','atk','enerRech_','electro_dmg_','critRate_'][i],
+    substats:[
+      {key:i===4?'atk_':'critRate_',value:[7.8,10.5,6.6,7.0,9.9][i],rolls:1},
+      {key:'critDMG_',value:[21.8,14.0,20.2,18.7,24.9][i],rolls:2},
+      {key:i===2?'atk_':'enerRech_',value:[11.0,5.8,9.3,10.4,11.7][i],rolls:1},
+      {key:i===1?'hp':'atk',value:[19,239,16,18,19][i]}
+    ]
+  }));
   const sync = async ()=>{
     await $('#accountFile').setInputFiles({name:'account.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(good))});
     await ready();
@@ -284,10 +296,38 @@ async function run() {
     assert.equal(await $('#editor [aria-label="目标元素爆发"]').inputValue(),'9');
     assert.equal(await $('#editor [aria-label="选择武器"]').inputValue(),'渔获');
     assert.match(await $('#editor').innerText(),/Lv. 70/);
+    await click('#editor .artifactButton');
+    assert.equal(await $('.artifactCard').count(),5);
+    await page.keyboard.press('Escape');
+    assert(await $('#picker').isVisible());
+    assert(await $('#artifacts').isHidden());
     await click('#editor .primary');
     assert(await $('#picker').isHidden());
     assert.match(await $('#heroes').innerText(),/雷电将军/);
     assert.match(await $('#goal').inputValue(),/渔获从70/);
+    await page.emulateMedia({colorScheme:'dark'});
+    await $('html[data-theme=dark]').waitFor();
+    await click('#heroes .artifactButton');
+    assert.match(await $('#artifactBody').innerText(),/绝缘之旗印 4 件/);
+    assert.equal(await $('.artifactSub').count(),20);
+    assert.match(await $('.artifactMain').nth(2).innerText(),/51.8%/);
+    await page.mouse.move(0,0);
+    await page.screenshot({path:'_preview/v130_artifacts_dark.png',animations:'disabled'});
+    for (const width of [760,960,1280]) {
+      await page.setViewportSize({width,height:900});
+      assert(await $('#artifacts').evaluate(d=>d.scrollWidth<=d.clientWidth));
+    }
+    await $('#artifactBody select').selectOption('芙宁娜');
+    assert.match(await $('#artifactBody').innerText(),/未同步圣遗物/);
+    await click('#artifacts .close');
+    for(const text of ['查看圣遗物','看雷电将军圣遗物']) {
+      await $('#goal').fill(text);
+      await click('#preview');
+      assert(await $('#artifacts').isVisible());
+      assert.match(await $('#artifactTitle').innerText(),/雷电将军/);
+      await click('#artifacts .close');
+    }
+    console.log('OK  圣遗物详情、编辑返回、角色切换、空态、自然语言和三档宽度');
     await click('#setupLink');
     assert.equal(await $('#fightStatus').innerText(),'无现成策略');
     assert(await $('#fightAction.primary').isVisible());

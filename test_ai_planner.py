@@ -201,6 +201,15 @@ class PlannerTest(unittest.TestCase):
         self.assertEqual([c[0] for c in self.mock.calls],['/api/tags','/api/chat','/api/chat'])
         self.assertTrue(all(c[1] is None for c in self.mock.calls))
 
+    def test_artifacts_are_local_read_only_commands(self):
+        self.api('ai_save', self.openai)
+        for text,action in [('查看圣遗物',dict(type='artifacts')),
+                            ('看雷电将军圣遗物',dict(type='artifacts',name='雷电将军')),
+                            ('请帮我看看香菱的圣遗物详情',dict(type='artifacts',name='香菱'))]:
+            self.assertEqual(self.api('parse_nl',dict(text=text))['actions'],[action])
+        self.assertEqual(self.mock.calls,[])
+        self.assertEqual(self.srv.desk.workspace.data['goals'],[])
+
     def test_probe_without_saving_and_local_reinspection(self):
         self.api('ai_test', self.openai)
         self.assertFalse(self.api('ai_config')['hasKey'])

@@ -436,6 +436,12 @@ class Desk:
 
     def apply_sync(self, chars, items, good_stamp=None, *, silent=False, partial=False):
         old = self.workspace.data
+        # A GOOD export without equipment must not erase the last known details.
+        # Explicit empty relics from a complete account refresh do clear them.
+        if good_stamp is not None:
+            chars = {name:dict(row, artifacts=old['accountChars'][name]['artifacts'])
+                     if 'artifacts' not in row and 'artifacts' in old['accountChars'].get(name,{})
+                     else row for name,row in chars.items()}
         roster = {n:v for n,v in old['roster'].items() if partial or n not in old['accountChars']}
         if chars:
             roster.update({n:c['level'] for n,c in chars.items()})

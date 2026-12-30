@@ -52,6 +52,72 @@ class BagTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             service.scan_point((1880,1020),(1920,1080))
 
+    def test_pc_anchors_split_numbers_and_capacity(self):
+        rows = screen(name='养成道具') + [dict(side='capacity',y=46,text='背包容量 664/2000')]
+        self.assertIn('养成道具',scan.bag_header(rows,'development'))
+        with self.assertRaises(scan.MenuMissing):
+            scan.bag_header(screen(name='养成道具'))
+        with self.assertRaises(ValueError):
+            scan.bag_header(rows,'materials')
+        raw = bytearray(480*270*4)
+        for col in range(8):
+            for row in range(4):
+                if row==3 and col>=5:
+                    continue
+                x = round(45+36.6*col)
+                for y in range(61+44*row,68+44*row):
+                    for u in range(x-15,x+15):
+                        if abs(x-u)<5 and y%44 in range(19,23):
+                            continue
+                        i = (480*y+u)*4
+                        raw[i:i+4] = bytes((219,229,235,255))
+        cells = scan.bag_grid(raw)
+        self.assertEqual(len(cells),29)
+        self.assertEqual(cells[0][0],(180,192))
+        self.assertEqual(cells[7][0],(1204,192))
+        self.assertEqual(cells[-1][0],(764,720))
+        for w,h in ((1920,1080),(2560,1440),(3840,2160)):
+            self.assertEqual(service.scan_point('development',(w,h)),(round(.4*w),round(h*32/720)))
+            self.assertEqual(service.scan_point('materials',(w,h)),(w//2,round(h*32/720)))
+
+    def test_stuck_mid_page_is_not_an_endpoint(self):
+        job = self.job()
+        raw = bytearray(grid())
+        for y in range(71,121):
+            i = (480*y+322)*4
+            raw[i:i+4] = bytes((181,192,191,255))
+        self.assertEqual(scan.bag_scrollbar(raw),(71,120))
+        self.reader.read.return_value = raw
+        cells = job.grid(self.reader)
+        for direction in ('top','down'):
+            with self.assertRaisesRegex(ValueError,'滚轮可能未响应'):
+                job.advance(self.reader,cells,direction)
+        self.assertEqual(self.scroll.call_count,4)
+        self.click.assert_not_called()
+
+    def test_overlap_uses_motion_consensus_not_a_single_icon(self):
+        first = [((180+i*146,368), (1<<40)-1) for i in range(8) if i!=3]
+        after = [((180+i*146,312), (1<<20)-1 if i else 0) for i in range(8)]
+        seen = scan.grid_overlap(first,after)
+        self.assertEqual(seen,{point for point,_ in after if point[0]!=618})
+        self.assertFalse(scan.grid_overlap(first,first))
+        self.assertFalse(scan.grid_overlap(first,[(point,0) for point,_ in after]))
+        with self.assertRaises(scan.MenuMissing):
+            scan.BagScan(force=True).header(screen(name='养成道具'))
+
+    def test_ignored_wheel_delayed_detail_and_uncertain_quantity(self):
+        job = self.job([dict(category='character-exp',name='大英雄的经验',gap=1)])
+        job.tab = 'development'
+        first = [((188,224),1),((188,392),2**32-1)]
+        second = [((188,224),2**32-1),((188,392),2)]
+        job.grid = Mock(side_effect=[first,first,first,first,second])
+        self.reader.read.side_effect = [header(),detail('大英雄的经验','2O'),detail('大英雄的经验',3),
+                                        detail('冒险家的经验',3),header(),detail('大英雄的经验',25)]
+        job.scan_tab(self.reader)
+        self.assertEqual(self.click.call_count,3)
+        self.assertEqual([item['quantity'] for item in job.items],[20,25])
+        self.assertEqual(job.targets['development'],set())
+
     def test_mora_and_count_sources(self):
         self.assertEqual(scan.bag_count(header(),'mora'),(1023456,[]))
         self.assertEqual(scan.bag_quantity('摩拉：１２，３O４'),(12304,['quantity']))
@@ -70,29 +136,29 @@ class BagTests(unittest.TestCase):
         job.tab = 'development'
         first = [((188,224),1),((188,392),65535)]
         second = [((188,224),65535),((188,392),2**33-1)]
-        job.grid = Mock(side_effect=[first,first,second,second])
+        job.grid = Mock(side_effect=[first,first,first,second,second,second])
         self.reader.read.side_effect = [header(),detail('大英雄的经验',23),detail('流浪者的经验',5),
                                         header(),detail('冒险家的经验',10)]
         job.scan_tab(self.reader)
         self.assertEqual(self.click.call_count,3)
-        self.assertEqual([c.args[1] for c in self.scroll.call_args_list],['top','down','down'])
+        self.assertEqual([c.args[1] for c in self.scroll.call_args_list],['top','top','down','down','down'])
         self.assertEqual([item['quantity'] for item in job.items],[23,5,10])
 
     def test_missing_early_stop_skips_specialties(self):
         job = self.job([dict(category='talent-book',name='天光·蓝色',gap=3),
                         dict(category='local-specialty',name='清心',gap=0)])
-        self.reader.read.side_effect = [header(),grid(),grid(),header(),detail('大英雄的经验',5),
+        self.reader.read.side_effect = [header(),grid(),grid(),grid(),header(),detail('大英雄的经验',5),
                                         detail('「天光」的指引',11)]
         job.collect()
         self.assertEqual(job.status()['tabs'],['development'])
         self.assertIn('提前',job.message)
         self.assertEqual([i['name'] for i in job.items],['「天光」的指引'])
         self.assertEqual(self.click.call_count,2)
-        self.assertEqual(self.scroll.call_count,1)
+        self.assertEqual(self.scroll.call_count,2)
 
     def test_specialties_and_mora_only(self):
         job = self.job([dict(category='local-specialty',name='清心',gap=2),dict(category='mora',name='摩拉',gap=1)])
-        self.reader.read.side_effect = [header(),header('材料'),grid(),grid(),header('材料'),detail('清心',20,'材料')]
+        self.reader.read.side_effect = [header(),header('材料'),grid(),grid(),grid(),header('材料'),detail('清心',20,'材料')]
         job.collect()
         self.assertEqual(self.click.call_args_list[0].args[1],'materials')
         self.assertEqual([i['name'] for i in job.items],['摩拉','清心'])
@@ -101,8 +167,8 @@ class BagTests(unittest.TestCase):
     def test_all_tabs_and_cancel(self):
         job = self.job()
         one = grid([0])
-        self.reader.read.side_effect = [header(),one,one,header(),detail('大英雄的经验',3),one,
-                                        header('材料'),one,one,header('材料'),detail('清心',4,'材料'),one]
+        self.reader.read.side_effect = [header(),one,one,one,header(),detail('大英雄的经验',3),one,one,
+                                        header('材料'),one,one,one,header('材料'),detail('清心',4,'材料'),one,one]
         job.collect()
         self.assertEqual([i['name'] for i in job.items],['摩拉','大英雄的经验','清心'])
         self.assertIn('末页',job.message)
@@ -141,7 +207,7 @@ class BagTests(unittest.TestCase):
 
     def test_two_empty_bag_tabs_stop_without_claiming_completion(self):
         one = grid([0])
-        for first in ([grid([])], [one,one,header(),detail('未收录物品',1),one]):
+        for first in ([grid([])], [one,one,one,header(),detail('未收录物品',1),one,one]):
             job = self.job()
             self.reader.read.side_effect = [header(),*first,header('材料'),grid([])]
             job.collect()
@@ -152,14 +218,14 @@ class BagTests(unittest.TestCase):
 
     def test_empty_tab_and_stale_detail(self):
         job = self.job()
-        self.reader.read.side_effect = [header(),grid([]),header('材料'),grid([0]),grid([0]),
-                                        header('材料'),detail('清心',24,'材料'),grid([0])]
+        self.reader.read.side_effect = [header(),grid([]),header('材料'),grid([0]),grid([0]),grid([0]),
+                                        header('材料'),detail('清心',24,'材料'),grid([0]),grid([0])]
         job.collect()
         self.assertIn('未定位到网格',job.message)
         self.assertEqual(job.items[-1]['name'],'清心')
         job = self.job()
-        self.reader.read.side_effect = [header(),grid(),grid(),header(),detail('大英雄的经验',23),
-                                        detail('大英雄的经验',77)]
+        self.reader.read.side_effect = [header(),grid(),grid(),grid(),header(),detail('大英雄的经验',23),
+                                        detail('大英雄的经验',77),detail('大英雄的经验',77)]
         with self.assertRaisesRegex(ValueError,'详情未切换'):
             job.collect()
         self.assertEqual(job.items[-1]['quantity'],23)
@@ -233,6 +299,19 @@ class Commands(unittest.TestCase):
                     self.assertFalse(job.move('next'))
         user.SendInput.assert_not_called()
 
+    def test_wheel_detents_recheck_stop_between_inputs(self):
+        user = self.input_user()
+        user.SendInput.return_value = 2
+        job = scan.BagScan()
+        service.scan_scroll(7,'down',job.stop)
+        self.assertEqual(user.SendInput.call_count,3)
+        for call in user.SendInput.call_args_list:
+            self.assertEqual(service.ctypes.c_int32(call.args[1][1].mouse.data).value,-120)
+        user.SendInput.reset_mock()
+        user.SendInput.side_effect = lambda *args: job.stop.set() or 2
+        service.scan_scroll(7,'top',job.stop)
+        user.SendInput.assert_called_once()
+
     def test_scroll_obeys_foreground_keys_and_uipi(self):
         user = Mock()
         user.SetThreadDpiAwarenessContext.return_value = 1
@@ -258,7 +337,7 @@ class Commands(unittest.TestCase):
             events = user.SendInput.call_args.args[1]
             self.assertEqual(len(events),2)
             self.assertEqual(events[1].mouse.flags,0x0800)
-            self.assertEqual(service.ctypes.c_int32(events[1].mouse.data).value,-360)
+            self.assertEqual(service.ctypes.c_int32(events[1].mouse.data).value,-120)
 
     def test_local_intents_and_strict_api(self):
         sandbox(self.enterContext(ExitStack()))

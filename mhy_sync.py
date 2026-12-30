@@ -93,7 +93,44 @@ def read_list(url, cookie, device, payload=None, *, label='米游社接口', ste
     rows = data.get('list') if type(data) is dict else None
     if type(rows) is not list:
         raise SyncError(f'{label}返回的角色列表不完整。')
+    if step == 'detail' and type(data.get('property_map')) is dict:
+        # The numeric property IDs refer to a dictionary shared by this batch.
+        return [dict(row, property_map=data['property_map']) for row in rows]
     return rows
+
+
+def equipped_relics(rows, properties=None):
+    def obj(value):
+        return value if type(value) is dict else {}
+
+    def stat(raw):
+        prop = obj(raw)
+        key = prop.get('property_type')
+        meta = obj(obj(properties).get(str(key))) if type(key) in (str,int) else {}
+        name = next((label for label in (
+            offline.artifact_label(source.get(k)) for source in (prop, obj(prop.get('info')), meta)
+            for k in ('name','property_name','filter_name')) if label), '')
+        return offline.artifact_stat(name, prop.get('value'), prop.get('times'))
+
+    by_slot = {}
+    for row in rows if type(rows) is list else ():
+        row = obj(row)
+        slot = row.get('pos_name')
+        if slot not in offline.ARTIFACT_SLOTS:
+            pos = offline.artifact_number(row.get('pos'), 1, 5)
+            if not pos:
+                continue
+            slot = offline.ARTIFACT_SLOTS[pos-1]
+        subs = row.get('sub_property_list', row.get('sub_properties'))
+        piece = dict(slot=slot, name=offline.artifact_label(row.get('name')),
+                     set=offline.artifact_label(obj(row.get('set')).get('name') or row.get('set_name')),
+                     rarity=offline.artifact_number(row.get('rarity'),1,5),
+                     level=offline.artifact_number(row.get('level'),0,20),
+                     main=stat(row.get('main_property')),
+                     subs=[s for p in subs if (s:=stat(p))][:4] if type(subs) is list else [])
+        if piece['name'] or piece['set'] or piece['main'] or piece['subs']:
+            by_slot.setdefault(slot, piece)
+    return [by_slot[s] for s in offline.ARTIFACT_SLOTS if s in by_slot]
 
 
 def avatar_id(row):
@@ -188,6 +225,8 @@ def collect(cookie, ws, *, device=None, active=lambda: True, on_bound=None, chal
                 if (key in ws.weapons and ws.weapons[key]['type'] == ws.chars[name]['weapon']
                         and type(w_level) is int and 1 <= w_level <= 90):
                     entry['weapon'] = dict(name=key, level=w_level)
+                if type(row.get('relics')) is list:
+                    entry['artifacts'] = equipped_relics(row['relics'], row.get('property_map'))
                 chars[name] = entry
         step = 'validate'
         try:

@@ -796,3 +796,30 @@ select option{background:var(--card);color:var(--ink)}
 .avatar .fallback::after{content:"";position:absolute;inset:10%;border:1px solid #fff4;border-radius:50%;pointer-events:none}
 .who .art .fallback,#filters .art .fallback{border-radius:50%;font-size:11px}
 .weapon .fallback{font-size:12px}
+
+/* Equipped artifact snapshots */
+.heroTools .artifactButton{grid-column:1/-1}
+.artifactButton{color:var(--link);background:var(--halo);margin-top:3px}
+#editor .artifactButton,.artifactSummary select{margin-left:auto}
+#artifacts{width:min(1180px,95vw);padding:12px 26px 22px}
+#artifacts:not(:has(.artifactGrid)){width:min(650px,94vw)}
+.artifactSummary,.artifactSlot,.artifactSub{display:flex;align-items:center;gap:8px;justify-content:space-between}
+.artifactSummary{gap:14px;justify-content:flex-start;margin:8px 0 18px}
+.artifactSummary .avatar{width:56px;flex:none;border-radius:16px}
+.artifactSummary select{max-width:145px;background:var(--canvas)}
+.artifactSets{display:grid;gap:3px;overflow-wrap:anywhere}
+.artifactSets b{font-size:17px;color:var(--green)}
+.artifactGrid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-bottom:16px}
+.artifactCard{padding:16px;border:1px solid var(--line);border-radius:19px;background:var(--glass-well);overflow-wrap:anywhere}
+.artifactSlot{color:var(--muted);font-size:13px;margin-bottom:12px;min-height:25px}
+.artifactLevel{background:var(--track);border-radius:8px;padding:2px 8px;color:var(--ink);font-weight:600}
+.artifactCard h3{font-size:17px;margin:0 0 3px}
+.artifactCard .stars{margin-top:5px}
+.artifactMain{display:grid;margin:15px 0 10px;padding:10px 0;border-block:1px solid var(--line)}
+.artifactMain b{font-size:24px;color:var(--link);font-weight:600}
+.artifactSub{font-size:13px;min-height:29px;color:var(--muted)}
+.artifactSub b{color:var(--ink);font-weight:500}
+.artifactRoll{font-size:11px;margin-left:4px;color:var(--link)}
+@media(max-width:1110px){.artifactGrid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:725px){.artifactGrid{grid-template-columns:repeat(2,minmax(0,1fr))}.artifactSummary{flex-wrap:wrap}}
+@media(max-width:480px){.artifactGrid{grid-template-columns:1fr}}

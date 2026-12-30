@@ -338,7 +338,7 @@ def health():
 # Internal menu targets only. No input coordinates are accepted over HTTP.
 SCAN_POINTS = {'level':(137,105), 'weapon':(137,151), 'constellation':(137,245),
                'talent':(137,291), 'next':(1230,350),
-               'development':(512,38), 'materials':(640,38), 'grid':(446,360)}
+               'development':(512,32), 'materials':(640,32), 'grid':(446,360)}
 
 
 def scan_point(tab, size):
@@ -426,8 +426,12 @@ def scan_focus(hwnd, stopped, report):
 def scan_scroll(hwnd, direction, stopped):
     if direction not in ('top', 'down'):
         raise ValueError('无效的背包滚动方向。')
-    # Overlap rows to cover partially visible cards after scrolling.
-    scan_click(hwnd, 'grid', stopped, wheel=120*(12 if direction=='top' else -3))
+    # Individual detents: the game can clamp a combined high-delta event.
+    # Measure progress from captured rows, never assume detents equal rows.
+    for i in range(10 if direction=='top' else 3):
+        if i and stopped.wait(.035):
+            return
+        scan_click(hwnd, 'grid', stopped, wheel=120 if direction=='top' else -120)
 
 
 def scan_click(hwnd, tab, stopped, *, wheel=0):

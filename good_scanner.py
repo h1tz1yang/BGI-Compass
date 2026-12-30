@@ -699,12 +699,23 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     $g = [Drawing.Graphics]::FromImage($bitmap)
     $g.Clear([Drawing.Color]::Black)
     $g.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-    Draw-Crop 0 0 510 125 0 0 1
+    # Exclude the bag icon (often read as a Chinese character). A separate
+    # capacity heading disambiguates the bare tab name from other item menus.
+    Draw-Crop 117 12 300 70 0 8 1.5
+    Draw-Crop 1510 12 305 70 600 8 1.5
     if ($mode -eq 'header') {
-      Draw-Crop 0 970 390 110 0 200 1.4
+      # Mora follows the primogem balance and the coin icon.
+      # The preceding currency may have a variable digit count. Locate the
+      # gold coin on the balance line, never OCR the primogem count.
+      $coin = 0
+      for ($u=300; $u -le 460; $u+=2) {
+        $c = $src.GetPixel([int]($u*$scale),[int](1020*$scale))
+        if ($c.R -gt 183 -and $c.G -gt 125 -and ($c.R-$c.B) -gt 80) { $coin=$u; break }
+      }
+      if ($coin) { Draw-Crop ($coin+34) 993 200 54 0 200 2.5 }
     } else {
-      Draw-Crop 1260 105 660 910 600 105 1
-      Draw-Crop ([int]$x-58) ([int]$y+42) 116 42 0 420 3
+      Draw-Crop 1300 115 510 845 600 140 1
+      Draw-Crop ([int]$x-58) ([int]$y+40) 116 46 0 420 3
     }
     $g.Dispose()
     $result = Read-Text $bitmap
@@ -714,7 +725,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         $words = @($row.Words | Where-Object { ($_.BoundingRect.X -ge 580) -eq $right })
         if (!$words.Count) { continue }
         $pos = [int]$words[0].BoundingRect.Y
-        $side = if ($right) {'right'} elseif ($pos -lt 150) {'left'} elseif ($pos -lt 400) {'mora'} else {'card'}
+        $side = if ($right -and $pos -lt 120) {'capacity'} elseif ($right) {'right'} elseif ($pos -lt 150) {'left'} elseif ($pos -lt 400) {'mora'} else {'card'}
         @{side=$side; y=$pos; text=($words.Text -join '')}
       }
     }
@@ -784,6 +795,9 @@ BAG_COLUMNS = 8
 def bag_header(rows, tab=None):
     header = ''.join(clean(r['text']) for r in sorted(rows, key=lambda r:r['y'])
                      if r['side']=='left' and 0 <= r['y'] < 150)
+    if header in BAG_TABS.values() and any(
+            r['side']=='capacity' and '背包容量' in clean(r['text']) for r in rows):
+        header = '背包/'+header
     if not any(re.fullmatch(r'背包[/|·:丨-]*' + label, header) for label in BAG_TABS.values()):
         raise MenuMissing('未确认背包，请按 B 打开背包并选择「养成道具」或「材料」。')
     if tab and BAG_TABS[tab] not in header:
@@ -799,36 +813,74 @@ def bag_grid(raw):
     """
     if len(raw)!=480*270*4:
         raise ValueError('背包网格截图不完整。')
-    hits = []
-    for y in range(46, 247):
-        start = last = -10
-        for x in range(16, 321):
-            i = (480*y+x)*4
-            b,g,r = raw[i:i+3]
-            if r>=202 and 0<=r-b<=48 and abs(r-g)<=20 and x<320:
-                if x-last>2:
-                    start = x
-                last = x
-            elif x-last==2 and 21<=last-start+1<=36:
-                hits.append(((start+last)//2,y))
-    # The numeral can split a strip in its middle; the top/bottom edges remain
-    # continuous. Reject isolated bright pixels and artwork inside an icon.
+    # At 1080p the first centre is x=180 and the column pitch is 146.4.
+    # Count digits split the strip. Look for both ivory margins, not two
+    # uninterrupted full-width scanlines (which fail on real multi-digit stacks).
+    bright = bytearray(480*270)
+    for y in range(45, 241):
+        for i in range(y*480+20, y*480+320):
+            b,g,r = raw[4*i:4*i+3]
+            bright[i] = r>=196 and -6<=r-b<=48 and abs(r-g)<=20
     points = []
-    for x,y in reversed(hits):
-        if any(abs(x-u)<20 and abs(y-v)<31 for u,v in points):
-            continue
-        if not any(abs(x-u)<=2 and 3<=y-v<=8 for u,v in hits):
-            continue
-        if 90<=4*x<=1240 and 155<=4*y-76<=932:
-            points.append((x,y))
+    def locate(x):
+        anchors = []
+        start = None
+        for y in range(49, 241):
+            i = y*480+x
+            margins = (sum(bright[i-13:i-8])>=4 and sum(bright[i+9:i+14])>=4)
+            if margins:
+                if start is None:
+                    start = y
+                continue
+            if start is None:
+                continue
+            height, start = y-start, None
+            if not 4<=height<=12 or y<59:
+                continue
+            # Printed count, plus a contrast change above the strip. Avoid
+            # clicking a blank region of bright scenery behind the inventory.
+            ink = sum(raw[4*(v*480+x+u)+1]<177 for v in range(y-height+1,y-1) for u in range(-7,8))
+            above = (y-height-3)*480+x
+            # Require a bridge across the centre too: the gap between two
+            # adjacent cards otherwise looks like digits between two margins.
+            bridge = max(sum(bright[v*480+x-7:v*480+x+8]) for v in range(y-height,y))
+            if ink>=2 and bridge>=11 and sum(bright[above-12:above+13])<18:
+                anchors.append((x,y-1))
+        return anchors
+    points = [p for col in range(BAG_COLUMNS) for p in locate(round(45 + col*36.6))]
+    legacy = sum(len(locate(round(67 + col*36.6))) for col in range(7))
+    if legacy>=3 and legacy>len(points):
+        raise ValueError('当前背包不是支持的八列布局，请改用手动翻页。')
+    if not points:
+        # Uniform strips can survive low-resolution capture even if the
+        # digits disappear. Accept only a bounded run with both edges visible.
+        runs = {}
+        for y in range(51, 240):
+            x = 20
+            while x<320:
+                if not bright[y*480+x]:
+                    x += 1
+                    continue
+                start = x
+                while x<320 and bright[y*480+x]:
+                    x += 1
+                if 27<=x-start<=34:
+                    mid = (start+x-1)//2
+                    runs[mid] = (y, runs[mid][1]+1 if mid in runs and runs[mid][0]==y-1 else 1)
+                    if runs[mid][1]>=5 and y>=58 and 23<=mid<=310:
+                        if points and (mid,y-1) in points:
+                            points.remove((mid,y-1))
+                        points.append((mid,y))
+    points = [(x,y) for x,y in points if 155<=4*y-76<=932]
     cells = []
     while points:
         top = min(y for _,y in points)
-        row = sorted((x,y) for x,y in points if y<=top+3)
-        points = [(x,y) for x,y in points if y>top+3]
-        if len(row)>BAG_COLUMNS:
+        row = sorted((x,y) for x,y in points if y<=top+6)
+        points = [(x,y) for x,y in points if y>top+6]
+        if len(row)>BAG_COLUMNS or len(set(x for x,y in row)) != len(row):
             raise ValueError('无法确认背包的八列布局。')
-        for x,y in row:
+        y = sorted(v for _,v in row)[len(row)//2]
+        for x,_ in row:
             # Difference hash, robust to slight brightness changes and JPEG noise.
             digest = 0
             for v in range(y-30,y-8,2):
@@ -839,10 +891,49 @@ def bag_grid(raw):
     return cells
 
 
+def bag_scrollbar(raw):
+    # A positive thumb detection can disprove an endpoint. An invisible or
+    # ambiguous scrollbar cannot prove one. Coordinates are on the 480x270 grid.
+    spans = []
+    start = None
+    for y in range(30,238):
+        i = (480*y+322)*4
+        b,g,r = raw[i:i+3]
+        if r>=170 and abs(r-g)<20 and abs(r-b)<32 and g-raw[i+5]>=24:
+            if start is None:
+                start = y
+        elif start is not None:
+            if y-start>=9:
+                spans.append((start,y-1))
+            start = None
+    if start is not None and 237-start>=9:
+        spans.append((start,237))
+    return spans[0] if len(spans)==1 else None
+
+
 def same_grid(before, after):
     return len(before)==len(after) and all(
         abs(p[0]-q[0])<=8 and abs(p[1]-q[1])<=8 and (a^b).bit_count()<=12
         for (p,a),(q,b) in zip(before,after))
+
+
+def grid_overlap(before, after):
+    # Estimate vertical travel by voting across icons. A one-pixel resample
+    # can flip many bits in one icon. A single wrong match cannot align a page.
+    votes = []
+    for (x,y),a in before:
+        for (u,v),b in after:
+            if abs(x-u)<=8 and y-v>8 and (a^b).bit_count()<=24:
+                votes.append(y-v)
+    if not votes:
+        return set()
+    delta = max(set(votes), key=lambda d:(sum(abs(d-t)<=12 for t in votes),-d))
+    if sum(abs(delta-t)<=12 for t in votes)<min(4, max(1,min(len(before),len(after))//2)):
+        return set()
+    # Match by column and observed displacement. An unseen cell in a sparse
+    # preceding row still needs its own click, even if its neighbours overlap.
+    return {point for point,_ in after if any(
+        abs(x-point[0])<=8 and abs(y-point[1]-delta)<=12 for (x,y),_ in before)}
 
 
 def bag_targets(gaps):
@@ -867,6 +958,7 @@ class BagScan(AutoScan):
         self.unread = 0
         self.checked = 0
         self.empty_tabs = []
+        self.thumb = None
         self.tabs = [tab for tab in BAG_TABS if targets is None or targets[tab]]
 
     def status(self, offset=0):
@@ -879,8 +971,9 @@ class BagScan(AutoScan):
         if self.targets is not None and name not in self.targets[self.tab]:
             return
         old = self.found.get(name)
-        if old and (old['quantity'] is not None and 'name' not in old.get('review',[])
-                    or item['quantity'] is None):
+        def confirmed(row):
+            return row['quantity'] is not None and not row.get('review')
+        if old and (confirmed(old) or not confirmed(item)):
             return
         with self.lock:
             if self.stop.is_set():
@@ -888,11 +981,14 @@ class BagScan(AutoScan):
             self.name = name
             self.found[name] = item
             self.items.append(item)
-            if self.targets is not None and item['quantity'] is not None and 'name' not in item.get('review',[]):
+            if self.targets is not None and confirmed(item):
                 self.targets[self.tab].discard(name)
 
     def grid(self, reader):
-        return bag_grid(reader.read('grid'))
+        raw = reader.read('grid')
+        cells = bag_grid(raw)
+        self.thumb = bag_scrollbar(raw)
+        return cells
 
     def scroll(self, reader, direction):
         if self.stop.is_set():
@@ -905,13 +1001,23 @@ class BagScan(AutoScan):
             raise ValueError('滚动后未能定位背包网格。')
         return cells
 
+    def advance(self, reader, cells, direction):
+        # One ignored wheel event or an old capture is not an endpoint.
+        for _ in range(2):
+            after = self.scroll(reader, direction)
+            if self.stop.is_set() or not same_grid(cells, after):
+                return after
+        if self.thumb and (self.thumb[0]>35 if direction=='top' else self.thumb[1]<230):
+            raise ValueError('滚动条尚未到达边界，滚轮可能未响应，已停止扫描。')
+        return cells
+
     def scan_tab(self, reader):
         cells = self.grid(reader)
         if not cells:
             return
         # The game remembers scroll position. Rewind before visiting the first row.
-        for _ in range(40):
-            top = self.scroll(reader, 'top')
+        for _ in range(120):
+            top = self.advance(reader, cells, 'top')
             if self.stop.is_set():
                 return
             if same_grid(cells, top):
@@ -919,30 +1025,33 @@ class BagScan(AutoScan):
             cells = top
         else:
             raise ValueError('未能确认背包顶部，已停止滚动。')
-        previous = []
-        for page in range(1, 101):
+        previous, last = [], None
+        for page in range(1, 301):
             self.page = page
             if self.stop.is_set():
                 return
             self.header(reader.read('header'), self.tab)
-            # Skip only an overlapping suffix/prefix, never equal-looking items
-            # within a page (e.g. two rarities of the same material).
-            overlap = 0
-            for n in range(min(len(previous),len(cells)), 0, -1):
-                if all(abs(p[0]-q[0])<=8 and (a^b).bit_count()<=6
-                       for (p,a),(q,b) in zip(previous[-n:],cells[:n])):
-                    overlap = n
-                    break
-            last = None
-            for point,_ in cells[overlap:]:
+            seen = grid_overlap(previous, cells)
+            if previous and not seen and len(previous)>=16 and len(cells)>=16:
+                raise ValueError('翻页后未确认重叠行，可能漏扫，请手动核对。')
+            for point,_ in cells:
+                if point in seen:
+                    continue
                 if self.stop.is_set():
                     return
                 service.scan_click(self.hwnd, point, self.stop)
                 if self.stop.wait(.22):
                     return
-                rows = reader.read('detail', point)
-                self.header(rows, self.tab)
-                item = bag_detail(rows)
+                for attempt in range(2):
+                    rows = reader.read('detail', point)
+                    self.header(rows, self.tab)
+                    item = bag_detail(rows)
+                    if not item or item['name']!=last or attempt:
+                        break
+                    # Give a delayed detail panel one more frame, without
+                    # injecting a second click or accepting a stale count.
+                    if self.stop.wait(.35):
+                        return
                 self.checked += 1
                 if item and item['name']==last:
                     # A click may have been ignored even after SendInput succeeded.
@@ -957,7 +1066,7 @@ class BagScan(AutoScan):
                     self.unread += 1
             if self.stop.is_set():
                 return
-            previous, cells = cells, self.scroll(reader, 'down')
+            previous, cells = cells, self.advance(reader, cells, 'down')
             if self.stop.is_set() or same_grid(previous, cells):
                 return
         raise ValueError('已达到背包翻页上限，请核对结果。')
@@ -966,9 +1075,10 @@ class BagScan(AutoScan):
         try:
             return bag_header(rows, tab)
         except MenuMissing:
-            if not self.force:
+            # Force may tolerate an unreadable heading, never a known wrong
+            # heading or an item selection screen without inventory capacity.
+            if not self.force or any(r['side']=='left' and clean(r['text']) for r in rows):
                 raise
-            # An explicitly recognized wrong tab still raises, even in forced mode.
             return ''
 
     def collect(self):
@@ -1004,7 +1114,8 @@ class BagScan(AutoScan):
             missing = sum(map(len,self.targets.values()))
             message = f'仍有 {missing} 项缺口未确认，保留原库存。' if missing else '目标材料已全部读到，提前结束。'
         else:
-            message = '已扫至背包末页。' if not self.empty_tabs else '已结束本次背包扫描。'
+            message = ('连续滚动后网格未变化，可能已到末页或滚轮未响应，请核对库存。'
+                       if not self.empty_tabs else '已结束本次背包扫描。')
         if self.empty_tabs:
             message += '「'+'、'.join(self.empty_tabs)+'」未识别到物品或未定位到网格，请手动核对。'
         if self.unread:

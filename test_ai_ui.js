@@ -5,7 +5,7 @@ const {chromium} = require('playwright');
 const {url,base,text,shots} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
 
 async function run() {
-  const browser = await chromium.launch({headless:true});
+  const browser = await chromium.launch({channel:process.env.BROWSER_CHANNEL || undefined,headless:true});
   try {
     const page = await browser.newPage({viewport:{width:1280,height:900},colorScheme:'light',reducedMotion:'reduce'});
     page.setDefaultTimeout(7000);

@@ -61,6 +61,62 @@ def state_write(version, path, *related):
             marker.unlink(missing_ok=True)
 
 
+ARTIFACT_SLOTS = ('生之花', '死之羽', '时之沙', '空之杯', '理之冠')
+ARTIFACT_VALUE = re.compile(r'\+?(?:[0-9]{1,7}|[0-9]{1,3}(?:,[0-9]{3}){1,2})(?:\.[0-9]{1,5})?%?')
+
+
+def artifact_label(value):
+    if type(value) is str and len(value) <= 64:
+        value = value.replace('\xa0',' ').strip()
+        if value.isprintable() and not re.search(r'[<>]', value):
+            return value
+    return ''
+
+
+def artifact_number(value, low, high):
+    if type(value) is str and re.fullmatch('[0-9]{1,2}', value):
+        value = int(value)
+    return value if type(value) is int and low <= value <= high else None
+
+
+def artifact_stat(name, value, times=None):
+    name = artifact_label(name)
+    if type(value) in (int, float) and 0 <= value < 10**7:
+        value = str(value)
+    if not name or type(value) is not str or len(value)>24 or not ARTIFACT_VALUE.fullmatch(value.strip()):
+        return None
+    stat = dict(name=name, value=value.strip())
+    times = artifact_number(times, 0, 6)
+    if times is not None:
+        stat['times'] = times
+    return stat
+
+
+def valid_artifacts(pieces):
+    if type(pieces) is not list or len(pieces)>5:
+        return False
+    seen = set()
+    for piece in pieces:
+        if type(piece) is not dict or piece.keys() != {'slot','name','set','rarity','level','main','subs'}:
+            return False
+        slot = piece['slot']
+        if slot not in ARTIFACT_SLOTS or slot in seen:
+            return False
+        seen.add(slot)
+        if any(artifact_label(piece[k]) != piece[k] for k in ('name','set')):
+            return False
+        for k,low,high in [('rarity',1,5), ('level',0,20)]:
+            if piece[k] is not None and (type(piece[k]) is not int or not low <= piece[k] <= high):
+                return False
+        if type(piece['subs']) is not list or len(piece['subs'])>4:
+            return False
+        for stat in piece['subs'] + ([] if piece['main'] is None else [piece['main']]):
+            if (type(stat) is not dict or ('times' in stat and type(stat['times']) is not int)
+                    or artifact_stat(stat.get('name'),stat.get('value'),stat.get('times')) != stat):
+                return False
+    return True
+
+
 class Workspace:
     """Only canonical public goals, stock, theater levels, setup completion and appearance cross restarts."""
     def __init__(self, folder):
@@ -94,8 +150,12 @@ class Workspace:
         try:
             self.check_path()
             self._version = state_version(self.path)
-            if self.path.exists():
-                saved = read_json(self.path)
+            legacy = folder/'draft.json'
+            if self.path.exists() or legacy.exists():
+                source = self.path if self.path.exists() else legacy
+                if source.resolve()!=source or source.stat().st_nlink!=1:
+                    raise ValueError('草稿路径无效。')
+                saved = read_json(source, limit=2 * 1024**2)
                 if type(saved) is dict:  # v1 drafts from before the setup assistant
                     saved.setdefault('onboardingDone', False)
                     saved.setdefault('accountChars', {})
@@ -126,7 +186,8 @@ class Workspace:
         account = data['accountChars']
         require(type(account) is dict and len(account) <= len(self.chars))
         for name, row in account.items():
-            require(name in self.chars and type(row) is dict and row.keys() <= {'level','talents','weapon'}
+            require(name in self.chars and type(row) is dict and row.keys() <= {'level','talents','weapon','artifacts'}
+                    and valid_artifacts(row.get('artifacts', []))
                     and type(row.get('level')) is int and 1 <= row['level'] <= 90
                     and type(row.get('talents')) is list and len(row['talents']) == 3
                     and all(type(n) is int and 1 <= n <= 10 for n in row['talents']))
@@ -214,8 +275,10 @@ def unique_keys(pairs):
     return obj
 
 
-def read_json(path):
-    if path.suffix.lower() != '.json' or not path.is_file() or path.stat().st_size > MAX_BYTES:
+def read_json(path, *, limit=MAX_BYTES):
+    if path.suffix.lower() != '.json' or not path.is_file() or path.stat().st_size > limit:
+        if limit != MAX_BYTES:
+            raise ValueError('本地草稿文件无效或过大。')
         raise ValueError('请选择不超过 512 KiB 的本地排期 JSON 文件')
     return json.loads(path.read_text('utf-8-sig'), object_pairs_hook=unique_keys)
 

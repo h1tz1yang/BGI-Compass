@@ -337,6 +337,70 @@ class Isolated(AccountFixture):
             with self.assertRaises(ValueError):
                 self.desk.revert_sync(reloaded['undo'])
 
+    def test_relic_property_map_and_malformed_pieces(self):
+        ws = self.desk.workspace
+        valid = dict(pos=3, name='雷云之笼', set=dict(name='绝缘之旗印'), rarity=5, level='20',
+                     main_property=dict(property_type=23, value='51.8%'),
+                     sub_property_list=[None, {}, dict(property_type=20,value='7.8%',times=1),
+                                        dict(name='攻击力', value=33),dict(name='x',value=[]),True])
+        row = dict(base=dict(id=10000052, level=86), relics=[
+            None, [], 3, dict(pos=[],name='坏数据'), dict(pos=1,rarity=True,name='明威之镡',
+                level=21,set=[],main_property=[],sub_property_list=True),
+            dict(pos_name='死之羽',name='切落之羽',level=0,main_property=dict(name='攻击力',value='47')),
+            valid, valid, dict(pos=4,name='绯花之壶'),dict(pos=5,name='华饰之兜')])
+        detail = dict(list=[row],property_map={'23':dict(name='元素充能效率'),'20':dict(name='暴击率')})
+        with patch.object(mhy_sync,'request_data',side_effect=[
+                dict(list=[dict(game_uid=UID,region='cn_gf01')]),dict(list=[dict(id=10000052)]),detail]):
+            chars,_ = mhy_sync.collect(COOKIE,ws)
+        pieces = chars['雷电将军']['artifacts']
+        self.assertEqual([p['slot'] for p in pieces],list(offline.ARTIFACT_SLOTS))
+        self.assertIsNone(pieces[0]['level'])
+        self.assertIsNone(pieces[0]['rarity'])
+        self.assertEqual(pieces[1]['level'],0)
+        self.assertEqual(pieces[2]['main'],dict(name='元素充能效率',value='51.8%'))
+        self.assertEqual(pieces[2]['subs'],[dict(name='暴击率',value='7.8%',times=1),dict(name='攻击力',value='33')])
+        self.assertEqual(mhy_sync.equipped_relics('bad'),[])
+        ws.update(accountChars=chars)
+        for bad in [pieces*2, [pieces[0]]*2, [dict(pieces[0],level=True)], [dict(pieces[0],level=21)],
+                    [dict(pieces[0],name='<svg>')], [dict(pieces[2],subs=[dict(name='x',value='1%',times=True)])],
+                    [dict(pieces[0],main=dict(name='x',value='nan'))], [dict(pieces[0],extra='private')]]:
+            with self.assertRaises(ValueError):
+                ws.update(accountChars={'雷电将军':dict(chars['雷电将军'],artifacts=bad)})
+
+    def test_good_equipment_persistence_undo_and_legacy_draft(self):
+        ws = self.desk.workspace
+        legacy = dict(ws.data,accountChars={'雷电将军':dict(level=60,talents=[1,2,3])})
+        ws.path.parent.mkdir(exist_ok=True)
+        (ws.path.parent/'draft.json').write_text(json.dumps(legacy),encoding='utf8')
+        old = offline.Workspace(ws.path.parent)
+        self.assertFalse(old.recovered)
+        self.assertEqual(old.data,legacy)
+        ws.update(accountChars=legacy['accountChars'])
+        data = sample()
+        flower = dict(location='RaidenShogun',slotKey='flower',setKey='EmblemOfSeveredFate',
+                      rarity=5,level=20,mainStatKey='hp',substats=[dict(key='critDMG_',value=14.8,rolls=1)])
+        data['artifacts'] = [None,dict(flower,location=''),dict(flower,location=[]),dict(flower,slotKey={}),
+                             dict(flower,slotKey='sands',mainStatKey='enerRech_',setKey='FutureSet'),
+                             flower,flower,dict(flower,slotKey='circlet',mainStatKey='critRate_',level=0)]
+        result = self.api('good',dict(content=json.dumps(data),scope='account'))
+        saved = offline.Workspace(ws.path.parent)
+        self.assertFalse(saved.recovered)
+        self.assertEqual(saved.data['accountChars'],result['accountChars'])
+        pieces = result['accountChars']['雷电将军']['artifacts']
+        self.assertEqual([p['slot'] for p in pieces],['生之花','时之沙','理之冠'])
+        self.assertEqual((pieces[0]['name'],pieces[0]['set']),('明威之镡','绝缘之旗印'))
+        self.assertEqual(pieces[0]['main'],dict(name='生命值',value='4780'))
+        self.assertEqual(pieces[0]['subs'],[dict(name='暴击伤害',value='14.8%',times=1)])
+        self.assertEqual((pieces[1]['set'],pieces[1]['main']['value']),('FutureSet','51.8%'))
+        self.assertEqual(pieces[2]['main']['value'],'4.7%')
+        self.assertEqual(result['accountChars']['芙宁娜']['artifacts'],[])
+        undone = self.api('sync_undo',dict(token=result['undo']))
+        self.assertEqual(undone['accountChars'],legacy['accountChars'])
+        update = good_import.parse(json.dumps(dict(format='GOOD',artifacts=[flower])).encode(),ws)
+        self.assertTrue(update['partial'])
+        self.assertEqual(update['accountChars']['雷电将军']['level'],60)
+        self.assertEqual(update['accountChars']['雷电将军']['artifacts'],pieces[:1])
+
     def test_good_undo_and_persistence(self):
         data = sample()
         parsed = good_import.parse(json.dumps(data).encode(),self.desk.workspace)

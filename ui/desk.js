@@ -271,6 +271,7 @@ function hero(g, i) {
     };
     tools.prepend(move('上移',-1),move('下移',1));
   }
+  if (piecesFor(name).length) tools.append(artifactButton(name));
   const card = el('article','hero',portrait(name),identity,stat('等级',g.levelFrom,g.levelTo,'level'),
     stat('天赋',g.talentFrom.join('/'),g.talentTo.join('/'),'talent'),tools,span('readiness',ring(),small('备齐度')));
   card.dataset.el = a.element;
@@ -558,6 +559,13 @@ async function acceptSync(result, plan=false, silent=false) {
   baseRevision = revision = result.revision;
   ticket = null; condensed = false; rounds = 1; $('collect').checked = false;
   info.workspace.accountChars = result.accountChars;
+  // Equipment can change without changing the plan or its level targets.
+  for (const card of all('#heroes .hero[data-name]')) {
+    const tools = card.querySelector('.heroTools');
+    tools.querySelector('.artifactButton')?.remove();
+    if (current?.plan.mode==='grow' && piecesFor(card.dataset.name).length)
+      tools.append(artifactButton(card.dataset.name));
+  }
   info.mhy = result.mhy;
   for (const [dest,source] of [[roster,result.roster],[owned,result.owned]]) {
     for (const k of Object.keys(dest)) delete dest[k];
@@ -1517,6 +1525,71 @@ function choose(name) {
   $('editor').querySelector('input').focus({preventScroll:true});
   $('picker').scrollTop = 0;
 }
+const artifactSlots = ['生之花','死之羽','时之沙','空之杯','理之冠'];
+const noArtifacts = '未同步圣遗物（米游社扫码或导入含圣遗物的 GOOD 文件后可查看）';
+const piecesFor = name => info.workspace.accountChars[name]?.artifacts || [];
+function artifactButton(name) {
+  return button('圣遗物',()=>showArtifacts(name),'artifactButton');
+}
+function artifactCard(slot,piece) {
+  const card = el('section','artifactCard');
+  const head = el('div','artifactSlot',strong(slot));
+  card.append(head);
+  if (!piece) {
+    card.append(small('无部位数据'));
+    return card;
+  }
+  const {level,rarity,main,subs} = piece;
+  if (level!=null) head.append(span('artifactLevel','+'+level));
+  card.append(el('h3','',piece.name || '名称未知'),small(piece.set || '套装未知'),
+    span('stars',rarity ? '★'.repeat(rarity) : '星级未知'),
+    el('div','artifactMain',small(main?.name || '主词条未提供'),strong(main?.value || '—')));
+  for (const stat of subs) {
+    const label = span('',stat.name);
+    if (stat.times>0) {
+      const upgrade = span('artifactRoll','×'+stat.times);
+      upgrade.title = '强化 '+stat.times+' 次';
+      label.append(upgrade);
+    }
+    card.append(el('div','artifactSub',label,strong(stat.value)));
+  }
+  if (!subs.length) card.append(small('无副词条数据'));
+  return card;
+}
+function showArtifacts(name) {
+  const names = accountNames();
+  const goals = goalList().map(g=>g.characterName);
+  name ||= goals.find(n=>piecesFor(n).length) || names.find(n=>piecesFor(n).length) || goals[0] || names[0];
+  const dialog = $('artifacts'), body = $('artifactBody'), pieces = piecesFor(name);
+  $('artifactTitle').textContent = (name ? name+' · ' : '')+'圣遗物';
+  const summary = el('div','artifactSummary');
+  if (name) summary.append(portrait(name));
+  const counts = new Map();
+  for (const p of pieces) if (p.set) counts.set(p.set,(counts.get(p.set)||0)+1);
+  const active = [];
+  for (const [set,n] of counts) {
+    const tier = /^祭[火水雷冰]之人$/.test(set) ? 1 : n>=4 ? 4 : n>=2 ? 2 : 0;
+    if (tier) active.push(set+' '+tier+' 件');
+  }
+  if (pieces.length) summary.append(el('div','artifactSets',small('已激活套装'),
+    strong(active.join('  +  ') || '未识别到激活套装')));
+  else summary.append(small(noArtifacts));
+  const choices = new Set([name,...goals,...names].filter(Boolean));
+  if (choices.size>1 && !$('picker').open) {
+    const select = el('select');
+    select.setAttribute('aria-label','切换圣遗物角色');
+    for (const n of choices) select.add(new Option(n,n));
+    select.value = name;
+    select.onchange = ()=>{ showArtifacts(select.value); body.querySelector('select').focus(); };
+    summary.append(select);
+  }
+  body.replaceChildren(summary);
+  if (pieces.length) body.append(el('div','artifactGrid',...artifactSlots.map(slot=>
+    artifactCard(slot,pieces.find(p=>p.slot===slot)))),
+    small('仅供查看 · × 表示数据源提供的强化次数'));
+  if (!dialog.open) dialog.showModal();
+  dialog.scrollTop = 0;
+}
 function edit(name,g) {
   $('browse').hidden = true; $('editor').hidden = false;
   $('pickerTitle').textContent = g ? '编辑目标' : '设定目标';
@@ -1582,7 +1655,9 @@ function edit(name,g) {
   });
   const who = el('div','hero',portrait(name),el('div','identity',el('h2','',name),span('stars','★'.repeat(a.rank)),span('who',element(a.element),a.element+'元素 · '+info.profiles[name].weapon)));
   who.dataset.el = a.element;
+  if (piecesFor(name).length) who.append(artifactButton(name));
   $('editor').replaceChildren(who,
+    ...(piecesFor(name).length ? [] : [small(noArtifacts)]),
     field('当前等级',step('当前等级',draft.levelFrom,1,90,n=>draft.levelFrom=n)),
     field('目标等级',chips(levels,draft.levelTo,n=>draft.levelTo=n)),
     field('当前天赋',...talents('talentFrom')),
@@ -2631,6 +2706,10 @@ async function performAction(result,text) {
     if (action.type==='countdown') $('dates').scrollIntoView({block:'nearest'});
     return;
   }
+  if (action.type==='artifacts') {
+    showArtifacts(action.name);
+    return;
+  }
   if (action.type==='checkUpdate') {
     openPage('setup','update');
     return requestUpdate('check');
@@ -2929,6 +3008,7 @@ function bind() {
   $('add').onclick = ()=>picker();
   $('poolAdd').onclick = ()=>picker(true);
   $('find').oninput = grid;
+  $('artifacts').querySelector('.close').onclick = ()=>$('artifacts').close();
   $('picker').querySelector('.close').onclick = ()=>$('picker').close();
   bindAccount(); bindInstall();
   $('goal').oninput = ()=>{
