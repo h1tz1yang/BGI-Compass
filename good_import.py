@@ -1,7 +1,7 @@
 """GOOD keys joined by ID to the CHS catalog using the public tables in
 frzyc/genshin-optimizer libs/gi/dm/src/mapping/{character,weapon}.ts.
 """
-from build import ROOT, load
+from resources import ROOT, load
 import good
 from game_data import overlay
 

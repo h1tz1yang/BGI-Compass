@@ -60,7 +60,7 @@ class Web(unittest.TestCase):
         for headers in [{'Origin':'null'}, {'Origin':'http://localhost'}, {'Origin':''},
                         {'Host':'evil.invalid'}, {'Sec-Fetch-Site':'cross-site'}, {'Content-Type':'text/plain'}]:
             self.api('info', expected=403, **headers)
-        for path in ['/../service.py','/Pro/catalog.json','/api/execute','/output/','/ui/desk.js']:
+        for path in ['/../service.py','/data/catalog.json','/api/execute','/output/','/ui/desk.js']:
             self.assertEqual(desktop.request(self.srv,path)[0],404)
         self.assertEqual(desktop.request(self.srv,'/',Host='other')[0],404)
         self.api('preview',b'{"text":"one","text":"two"}',400)
@@ -107,19 +107,19 @@ class Web(unittest.TestCase):
         public = json.loads(raw)
         self.assertEqual(set(public), {'avatars','weapons','materials','elements'})
         self.assertEqual(set(public['avatars']), set(self.api('info')['names']))
-        self.assertNotIn('hutao_cache', str(public))
-        allowed = ['/asset/resin_inventory/original_resin.png', '/asset/resin_inventory/condensed_resin.png']
+        self.assertNotIn('costItems', str(public))
+        allowed = ['/asset/original_resin.svg', '/asset/condensed_resin.svg']
         name = public['avatars']['雷电将军']['file']
         if name:
             allowed.append('/icon/'+name)
         for path in allowed:
             code, png = desktop.request(self.srv, path)
             self.assertEqual(code, 200)
-            self.assertTrue(png.startswith(b'\x89PNG\r\n\x1a\n'))
+            self.assertTrue(png.startswith(b'<svg' if path.endswith('.svg') else b'\x89PNG\r\n\x1a\n'))
             self.assertEqual(desktop.request(self.srv, path, **{'Sec-Fetch-Site':'cross-site'})[0], 404)
         for path in ['/asset/resin_inventory/fragile_resin.png','/asset/boss/../box.png',
-                     '/icon/../Pro/data/run_data/', '/asset/%2e%2e%2fdata%2fhutao_cache/CHS/Material.json',
-                     '/icon/%2E%2E%5CPro%5Ccatalog.json', '/icon/UI_ItemIcon_999999999.png',
+                     '/icon/../state/', '/asset/%2e%2e%2fdata%2fcatalog.json',
+                     '/icon/%2E%2E%5Cdata%5Ccatalog.json', '/icon/UI_ItemIcon_999999999.png',
                      '/icon/manifest.json/..','/icon/manifest.json%00.png','/asset/box.png',
                      '/icon/../desktop.py','/asset//boss/wolf.png','/icon/theme.txt']:
             self.assertEqual(desktop.request(self.srv, path)[0],404,path)
@@ -327,7 +327,7 @@ class Web(unittest.TestCase):
     def test_stygian_single_claim_limits(self):
         now=datetime.now(timezone.utc).replace(microsecond=0)
         dates=dict(Begin=(now-timedelta(hours=1)).isoformat(),End=(now+timedelta(hours=1)).isoformat())
-        db=desktop.load(service.PRO/'catalog.json')
+        db=desktop.offline.catalog()
         schedules={k:[dict(db[k][-1],**dates)] for k in ('hard','windows')}
         with patch.object(offline,'overrides',return_value=schedules):
             for condensed,limit in [(False,20),(True,1)]:
@@ -410,7 +410,7 @@ class Web(unittest.TestCase):
 
     def test_import_strict_and_theater(self):
         now = datetime.now(timezone.utc).replace(microsecond=0)
-        source = desktop.load(service.PRO/'catalog.json')['theater'][-1]
+        source = desktop.load(desktop.ROOT/'test_schedule.json')
         row = dict(source,Begin=(now-timedelta(hours=1)).isoformat(),End=(now+timedelta(hours=1)).isoformat())
         data = self.api('import',dict(content=json.dumps([row])))
         self.assertEqual(data['schedules'][0]['state'],'有效')
@@ -427,7 +427,7 @@ class Web(unittest.TestCase):
         self.single.assert_not_called()
 
     def test_schedule_reset_hides_past_and_future_cast(self):
-        db = desktop.load(service.PRO/'catalog.json')
+        db = desktop.offline.catalog()
         boundary = datetime.fromisoformat('2026-12-28T04:00:00+08:00')
         row = dict(db['theater'][-1],Begin='2026-12-01T04:00:00+08:00',End='2026-12-27T20:00:00Z')
         future = dict(row,Id=row['Id']+1,Begin='2027-01-01T04:00:00+08:00',End='2027-02-01T04:00:00+08:00')
@@ -442,7 +442,7 @@ class Web(unittest.TestCase):
             self.assertNotIn('opening',expired)
 
     def test_import_and_refresh_keep_all_previous_files_on_failure(self):
-        db = desktop.load(service.PRO/'catalog.json')
+        db = desktop.offline.catalog()
         now = datetime.now(timezone.utc).replace(microsecond=0)
         times = dict(Begin=(now-timedelta(hours=1)).isoformat(),End=(now+timedelta(days=2)).isoformat())
         rows = {k:dict(db[k][-1],**times) for k in offline.LABELS}

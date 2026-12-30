@@ -1,4 +1,38 @@
-﻿// The only entry referenced by the managed manifest. No legacy main or queue.
+// BetterGI owns item recognition. Never infer a zero from an absent, unreadable row.
+async function readResin() {
+    const param=new CountInventoryItemParam();
+    const names=param.ItemNames??param.itemNames;
+    for(const name of ['浓缩树脂','脆弱树脂','须臾树脂']) {
+        if(typeof names.Add==='function') names.Add(name);
+        else names.add(name);
+    }
+    const bag=await dispatcher.runCountInventoryItemTask(param);
+    const balance={condensed:bag['浓缩树脂'],fragile:bag['脆弱树脂'],transient:bag['须臾树脂']};
+    if(!Object.values(balance).every(n=>Number.isSafeInteger(n)&&n>=0)) throw Error('背包树脂数量不完整');
+    await genshin.returnMainUi();
+    keyPress('M');
+    try {
+        await sleep(1400);
+        // The map uses a fixed /200 denominator at 16:9. Require two independent frames.
+        for(let i=0;i<2;i++) {
+            if(i) await sleep(300);
+            const frame=captureGameRegion();
+            try {
+                const lines=frame.findMulti(RecognitionObject.ocr(1200,15,660,85));
+                const readings=[];
+                for(let j=0;j<(lines.count??lines.length);j++) {
+                    const m=String(lines[j].text).replace(/\s/g,'').match(/^(\d{1,4})[\/／]200$/);
+                    if(m) readings.push(Number(m[1]));
+                }
+                if(readings.length!==1 || (i && balance.original!==readings[0])) throw Error('原粹树脂识别不一致');
+                balance.original=readings[0];
+            } finally { frame.dispose(); }
+        }
+    } finally { await genshin.returnMainUi(); }
+    return balance;
+}
+
+// Single-use entry point for the temporary BetterGI project.
 async function managedRun() {
     const read = p => JSON.parse(file.readTextSync(p));
     const write = (p,v) => file.writeTextSync(p,JSON.stringify(v));
@@ -60,7 +94,7 @@ async function managedRun() {
             }
             const fields=['original','condensed','fragile','transient'];
             const snapshot=async()=>{
-                const v=await ResinInventory.queryAll();
+                const v=await readResin();
                 for(const k of fields)
                     check(Number.isSafeInteger(v[k])&&v[k]>=0,'树脂识别失败');
                 check(v.original<=2000 && v.condensed<=5,'树脂识别异常');

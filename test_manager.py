@@ -1,73 +1,27 @@
-﻿import json, tempfile, unittest, zipfile
+﻿import json, tempfile, unittest
 from pathlib import Path
 from unittest.mock import patch
-import build, service, app
+import resources, service, app
 import offline
 from datetime import datetime, timezone, timedelta
 
 
 class Packaging(unittest.TestCase):
-    def test_whitelist_and_reproducibility(self):
-        real=zipfile.ZipFile.open
-        opened=[]
-        def guarded(z,name,*a,**kw):
-            self.assertIn(name[len(build.PREFIX):],build.PUBLIC)
-            self.assertFalse(build.FORBIDDEN.search(name))
-            opened.append(name)
-            return real(z,name,*a,**kw)
-        with tempfile.TemporaryDirectory() as folder, patch.object(zipfile.ZipFile,'open',guarded):
-            dest=Path(folder)/'test'
-            build.build(dest)
-            self.assertEqual(len(opened),529)
-            self.assertEqual(len(set(opened)),529)
-            self.assertEqual(list((dest/'data/run_data').iterdir()),[])
-            files=build.PUBLIC|{'manager.js','catalog.json','manager-defaults.json'}
-            build.verify(dest,files)
-            build.verify(service.PRO,files)
-            for p in files:
-                self.assertEqual((dest/p).read_bytes(),(service.PRO/p).read_bytes(),p)
-            with self.assertRaises(FileExistsError):
-                build.build(dest)
-            (dest/'data/run_data/unexpected').touch()
-            with self.assertRaises(ValueError):
-                build.verify(dest,files)
-
-    def test_local_planner_is_reproducible(self):
-        # Verify the installed public data and rebuild the entry without the source archive.
-        self.assertEqual(build.catalog(service.PRO), build.load(service.PRO/'catalog.json'))
-        with tempfile.TemporaryDirectory() as folder:
-            target = Path(folder)
-            (target/'lib').mkdir()
-            for name in ('constants','utils','calculator','plannerContract','cultivationPlanner',
-                         'plannerRunner','resinInventory'):
-                library = Path('lib')/(name+'.js')
-                (target/library).write_bytes((service.PRO/library).read_bytes())
-            build.bundle(target)
-            self.assertEqual((target/'manager.js').read_bytes(), (service.PRO/'manager.js').read_bytes())
-
-    def test_injected_archive_member_never_opened(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path=Path(folder)/'fake.zip'
-            with zipfile.ZipFile(path,'w') as z:
-                z.writestr(build.PREFIX+'../outside.txt','fake')
-            with self.assertRaises(ValueError):
-                build.export(Path(folder)/'copy',path)
-            self.assertFalse((Path(folder)/'outside.txt').exists())
+    def test_isolated_host(self):
+        import subprocess
+        result=subprocess.check_output(['node','-p',"require('./engine').code"],cwd=resources.ROOT)
+        self.assertEqual(result.decode('utf8').replace('\r\n','\n').rstrip(),resources.host_code().rstrip())
+        self.assertEqual(resources.MANIFEST['main'],'manager.js')
+        self.assertFalse(resources.MANIFEST['http_allowed_urls'])
+        self.assertFalse(resources.MANIFEST['saved_files'])
 
     def test_defaults(self):
-        cfg=build.load(service.PRO/'manager-defaults.json')
+        cfg=resources.load(resources.ROOT/'defaults.json')
         self.assertEqual(cfg['plannerStygianResinMode'],'specified')
         for k in ('plannerArtifactAutoUpgrade','plannerArtifactAutoRecycle','plannerArtifactRuntimeEnabled',
                   'plannerNetworkEnabled','plannerExtraResinEnabled','plannerStygianExhaustUseTransientResin',
                   'plannerStygianExhaustUseFragileResin','plannerStygianAutoArtifactSalvage'):
             self.assertIs(cfg[k],False)
-        self.assertEqual(build.load(service.PRO/'manifest.json')['main'],'manager.js')
-
-    def test_no_protected_members(self):
-        for s in ['data/mhy_device_fp.json','data/mhy_device_id.json','data/mhy_example.json',
-                  'data/user_settings.json','data/run_data/example','DATA/RUN_DATA/x']:
-            self.assertTrue(build.FORBIDDEN.search(s))
-            self.assertNotIn(s,build.PUBLIC)
 
 
 class Flow(unittest.TestCase):
@@ -219,10 +173,10 @@ class Flow(unittest.TestCase):
                     calls.append(path)
                     self.assertFalse((path/'main.js').exists())
                     self.assertFalse((path/'data').exists())
-                    req=build.load(path/'request.json')
+                    req=resources.load(path/'request.json')
                     self.assertEqual(req['approvedResin'],'original')
                     self.assertEqual(req['task'],task)
-                    build.save(path/'report.json',dict(id=req['id'],action='single',status='verified-spend',
+                    resources.save(path/'report.json',dict(id=req['id'],action='single',status='verified-spend',
                         stage='done',task=task,resin='original',dispatched=True,
                         delta=dict(original=40,condensed=0,fragile=0,transient=0)))
                     return {'job':{'id':7}}
@@ -260,35 +214,35 @@ class Offline(unittest.TestCase):
         directory=patch.object(offline,'local_dir',side_effect=lambda name:self.root/name)
         directory.start()
         self.addCleanup(directory.stop)
-        self.db=build.load(service.PRO/'catalog.json')
+        self.db=offline.catalog()
         self.now=datetime.now(timezone.utc).replace(microsecond=0)
         self.dates=dict(Begin=(self.now-timedelta(hours=1)).isoformat(),End=(self.now+timedelta(days=1)).isoformat())
-        self.row=dict(self.db['theater'][-1],**self.dates)
+        self.row=dict(resources.load(resources.ROOT/'test_schedule.json'),**self.dates)
         self.src=self.root/'import.json'
 
     def test_group_is_disabled_and_separate(self):
         group=offline.group_template()
         path=offline.export_group(group)
         self.assertEqual(path.parent,self.root/'output')
-        self.assertEqual(build.load(path),group)
+        self.assertEqual(resources.load(path),group)
         self.assertFalse(group['config']['enableShellConfig'])
         project=group['projects'][0]
         self.assertEqual((project['type'],project['status'],project['runNum']),('Javascript','Disabled',1))
         self.assertEqual(project['allowJsHTTPHash'],'')
-        self.assertEqual(project['jsScriptSettingsObject'],build.load(service.PRO/'manager-defaults.json'))
+        self.assertEqual(project['jsScriptSettingsObject'],resources.load(resources.ROOT/'defaults.json'))
         project['status']='Enabled'
         with self.assertRaises(ValueError):
             offline.export_group(group)
 
     def test_import_and_recheck(self):
-        build.save(self.src,[self.row])
+        resources.save(self.src,[self.row])
         offline.import_schedule(self.src)
         data=service.engine(text='剧诗备战',roster={'香菱':80,'行秋':65})
         self.assertIn('行秋 65级 → 70级',' '.join(data['report']['plan']['notes']))
         with patch.object(service,'record') as record:
             service.save_plan(data)
             record.assert_called_once()
-        build.save(self.root/'schedules/theater.json',[dict(self.row,Elements=[1,2,99])])
+        resources.save(self.root/'schedules/theater.json',[dict(self.row,Elements=[1,2,99])])
         warnings=[]
         self.assertEqual(offline.overrides(warnings)['theater'],[])
         self.assertIn('无效',warnings[0])
@@ -296,16 +250,16 @@ class Offline(unittest.TestCase):
             service.save_plan(data)
 
     def test_invalid_import_preserves_previous(self):
-        build.save(self.src,[self.row])
+        resources.save(self.src,[self.row])
         offline.import_schedule(self.src)
         for changes in [dict(End=self.now.isoformat()),dict(End=self.row['Begin']),dict(Id=True),
                         dict(Begin='2025-02-29T12:00:00Z'),dict(Begin='2026-01-01T00:00:00'),
                         dict(Elements=[True,4,5]),dict(Elements=[1,4,5]),dict(Elements=[2,2,5]),
                         dict(InitialAvatars=[1]*6),dict(SpecialAvatars=[1,2,3,4]),dict(extra=True)]:
-            build.save(self.src,[dict(self.row,**changes)])
+            resources.save(self.src,[dict(self.row,**changes)])
             with self.subTest(changes=changes),self.assertRaises(ValueError):
                 offline.import_schedule(self.src)
-        build.save(self.src,[self.row,dict(self.row,Id=39)])
+        resources.save(self.src,[self.row,dict(self.row,Id=39)])
         with self.assertRaisesRegex(ValueError,'重叠'):
             offline.import_schedule(self.src)
         self.src.write_text('[{"Id":1,"Id":2}]',encoding='utf8')
@@ -314,19 +268,19 @@ class Offline(unittest.TestCase):
         self.assertEqual(offline.overrides(),{'theater':[self.row]})
 
     def test_hard_import_requires_outbreak(self):
-        build.save(self.src,[dict(self.db['hard'][-1],**self.dates)])
+        resources.save(self.src,[dict(self.db['hard'][-1],**self.dates)])
         offline.import_schedule(self.src)
         # Keep the no-outbreak case independent of the current public calendar.
-        build.save(self.root/'schedules/windows.json',self.db['windows'][-1:])
+        resources.save(self.root/'schedules/windows.json',[dict(self.db['windows'][-1],Begin='2020-01-01T00:00:00Z',End='2020-02-01T00:00:00Z')])
         self.assertFalse(service.engine(text='幽境困难')['report']['plan']['tasks'])
-        wrapper=build.load(service.PRO/'data/HardChallengeSchedule.json')
+        wrapper=dict(version=3,source='mihoyo-official-sources-mirror',updatedAt=self.now.isoformat())
         window=dict(self.db['windows'][-1],**self.dates)
         wrapper['schedules']=[dict(window,WindowKind='other')]
-        build.save(self.src,wrapper)
+        resources.save(self.src,wrapper)
         with self.assertRaises(ValueError):
             offline.import_schedule(self.src)
         wrapper['schedules']=[window]
-        build.save(self.src,wrapper)
+        resources.save(self.src,wrapper)
         offline.import_schedule(self.src)
         data=service.engine(text='幽境困难')
         self.assertEqual(len(data['report']['plan']['tasks']),1)

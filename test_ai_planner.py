@@ -162,7 +162,7 @@ class PlannerTest(unittest.TestCase):
         self.api('workspace',dict(roster={'行秋':60},owned={'摩拉':10000}))
         self.api('preview',dict(text='香菱80级',owned={},roster={'行秋':60},inspect=False,condensed=False))
         now=datetime.now(timezone.utc).replace(microsecond=0)
-        row=dict(desktop.load(service.PRO/'catalog.json')['hard'][-1], Name='private-import-label',
+        row=dict(desktop.offline.catalog()['hard'][-1], Name='private-import-label',
                  Begin=(now-timedelta(hours=1)).isoformat(),End=(now+timedelta(hours=1)).isoformat())
         self.api('import',dict(content=json.dumps([row])))
         self.mock.answer=dict(INTENT, goals=[dict(GOAL,weapon={'name':'「渔获」','from':60,'to':90}),INTENT['goals'][1]])

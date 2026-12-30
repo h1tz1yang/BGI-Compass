@@ -5,12 +5,12 @@ from pathlib import Path
 import stat
 from functools import lru_cache
 
-from build import ROOT, load
+from resources import ROOT, load
 from offline import unique_keys
 
 MAX_BYTES = 2 * 1024 * 1024
 
-# Each block starts at an explicit CHS Material.json ID. '-' leaves an ID unmapped.
+# Each block starts at an explicit material ID. '-' leaves an ID unmapped.
 DIRECT = {
     202: 'Mora',
     104001: 'WanderersAdvice AdventurersExperience HerosWit',
@@ -89,7 +89,7 @@ SunderedGloryOfTheFarNorthScions UnyieldingDelusionOfTheFarNorthScions OblationO
 @lru_cache(maxsize=1)
 def _tables():
     from game_data import overlay
-    chs = {m['Id']: m['Name'] for m in load(ROOT/'Pro/data/hutao_cache/CHS/Material.json')}
+    chs = {int(k):m['name'] for k,m in load(ROOT/'data/catalog.json')['materials'].items()}
     result, names = {}, {}
     for first, block in DIRECT.items():
         for ident, key in enumerate(block.split(), first):
@@ -120,7 +120,7 @@ def _tables():
     for key, name in result.items():
         if not name.endswith(grade_suffixes):
             names[name] = key
-    return result, names, frozenset(filter(None, chs.values()))
+    return result, names, frozenset(chs.values()) | frozenset(names)
 
 
 def mapping():

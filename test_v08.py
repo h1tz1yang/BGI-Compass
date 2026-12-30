@@ -455,7 +455,7 @@ def browser(interactive=False):
         info.update(hwnd=7)
         data=fixture()
         write(target.parent/'schedules/theater.json',data['schedule'])
-        db=desktop.load(service.PRO/'catalog.json')
+        db=desktop.offline.catalog()
         for kind in ('hard','windows'):
             write(target.parent/('schedules/'+kind+'.json'),[dict(db[kind][-1],**{
                 k:data['schedule'][0][k] for k in ('Begin','End')})])

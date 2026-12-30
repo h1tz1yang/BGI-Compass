@@ -12,7 +12,6 @@ from game_data import overlay
 from offline import _DirectOnly
 
 ROOT = Path(__file__).resolve().parent
-CHS = ROOT/'Pro/data/hutao_cache/CHS'
 CACHE = ROOT/'ui/icons'
 SOURCES = ('https://enka.network/ui/', 'https://gi.yatta.moe/assets/UI/')
 PNG = b'\x89PNG\r\n\x1a\n'
@@ -24,30 +23,16 @@ def read(path):
 
 
 def index(patch=None):
-    db = read(ROOT/'Pro/catalog.json')
+    db = read(ROOT/'data/catalog.json')
     avatars, weapons, materials, elements = {}, {}, {}, {}
-    for name, c in db['chars'].items():
-        a = read(CHS/'Avatar'/f"{c['id']}.json")
-        avatars[name] = dict(file=a['Icon']+'.png', element=c['element'][0],
-                             rank=5 if a['Quality'] >= 5 else 4, weapon=c['weapon'])
-    by_name = {w['Name']: w for w in read(CHS/'Weapon.json')}
-    for name, w in db['weapons'].items():
-        a = by_name[w['name']]
-        weapons[name] = dict(file=a['Icon']+'.png', rank=a['RankLevel'], type=w['type'], name=w['name'])
-    names = {n for k in ('chars', 'weapons') for c in db[k].values() for n in c['items']}
-    names.update(('大英雄的经验', '冒险家的经验', '流浪者的经验', '摩拉', '精锻用魔矿', '智识之冕'))
-    for a in read(CHS/'Material.json'):
-        kind, n = a['TypeDescription'], a['Name']
-        if n in names or kind in ('角色天赋素材', '角色与武器培养素材', '武器突破素材', '角色培养素材', '角色突破素材') or kind.endswith('区域特产'):
-            materials[n] = dict(file=a['Icon']+'.png', rank=a['RankLevel'], category=kind)
     for name, key in zip('火水风雷草冰岩', ('Fire', 'Water', 'Wind', 'Electric', 'Grass', 'Ice', 'Rock')):
         elements[name] = dict(file='UI_Buff_Element_'+key+'.png')
     patch = overlay() if patch is None else patch
-    for name, c in patch.get('chars', {}).items():
+    for name, c in (db['chars'] | patch.get('chars', {})).items():
         avatars[name] = dict(file=c['icon']+'.png', element=c['element'][0], rank=c['star'], weapon=c['weapon'])
-    for name, w in patch.get('weapons', {}).items():
+    for name, w in (db['weapons'] | patch.get('weapons', {})).items():
         weapons[name] = dict(file=w['icon']+'.png', rank=w['star'], type=w['type'], name=w['name'])
-    for m in patch.get('materials', {}).values():
+    for m in (db['materials'] | patch.get('materials', {})).values():
         materials[m['name']] = dict(file=m['icon']+'.png', rank=m['rank'], category=m['category'])
     return dict(avatars=avatars, weapons=weapons, materials=materials, elements=elements)
 

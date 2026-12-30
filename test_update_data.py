@@ -16,13 +16,13 @@ import update_data
 
 
 class Safety(unittest.TestCase):
-    def test_failed_download_preserves_snapshot(self):
+    def test_failed_validation_preserves_snapshot(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder).resolve()/'public.json'
             path.write_bytes(b'original')
             with patch.object(update_data,'PUBLIC',path), \
-                    patch.object(fetch_icons,'refresh',side_effect=OSError('offline')):
-                with self.assertRaises(OSError):
+                    patch.object(update_data,'validate_overlay',side_effect=ValueError('invalid')):
+                with self.assertRaises(ValueError):
                     update_data.install({'schema':1})
             self.assertEqual(path.read_bytes(),b'original')
             self.assertEqual(list(path.parent.iterdir()),[path])
@@ -36,7 +36,6 @@ class Safety(unittest.TestCase):
             update_data.costs(dict(costItems={'unknown':1},coinCost=1),{})
 
 
-@unittest.skipUnless(game_data.PUBLIC.exists(), '本机未运行公共数据更新')
 class PublicData(unittest.TestCase):
     def test_good_catalog_and_workspace(self):
         db, data = game_data.catalog(), game_data.overlay()
@@ -87,7 +86,9 @@ class PublicData(unittest.TestCase):
         self.assertIn('法尔伽',db['chars'])
         for group in fetch_icons.index().values():
             for entry in group.values():
-                self.assertTrue(fetch_icons.valid_png((fetch_icons.CACHE/entry['file']).read_bytes()),entry)
+                self.assertTrue(fetch_icons.NAME.fullmatch(entry['file']),entry)
+                path=fetch_icons.CACHE/entry['file']
+                if path.exists(): self.assertTrue(fetch_icons.valid_png(path.read_bytes()),entry)
         for m in patch_data['materials'].values():
             self.assertIn(m['good'], good.mapping())
 

@@ -60,15 +60,24 @@
 
 ### 从源码运行
 
-准备 Python 3.11+ 和 Node.js 22+。本仓库不分发第三方规划引擎和游戏素材。运行前需要自行取得有权使用、与白名单匹配的「角色养成一条龙Pro版」资源包，放在仓库的上一级目录，保留原始文件名。没有该依赖时，单独克隆仓库无法启动完整应用。
+Windows 上安装 Python 3.11+ 和 Node.js 22+，克隆后即可启动。应用只用标准库，离线规划无需账号、游戏进程或 BetterGI-MCP。
 
 ```powershell
-python -B build.py
+git clone https://github.com/h1tz1yang/BGI-Compass.git
+cd BGI-Compass
 python -B desktop.py --smoke
 python -B desktop.py
 ```
 
-首次构建会在本地生成规划资源，已有匹配资源时跳过第一行。若需要角色和材料图标，运行 `python -B fetch_icons.py` 后重启。图标通过网络按需获取，缺失时界面使用文字占位。
+自检可跳过。首次启动点「跳过」即可输入养成目标。角色、武器和材料默认显示首字徽章，角色按元素着色。可选运行 `python -B fetch_icons.py` 下载高清图标到忽略的 `ui/icons/`，完成后重启。下载失败的图标继续显示徽章。
+
+`core.js` 负责材料、库存、开放日和预算，`engine.js` 在本地运行规划并连接标准 IPC 管道。仅在执行确认后，`service.py` 才会部署本项目的单次入口 `host.js` 与规划模块。执行需要兼容的 BetterGI-MCP、背包物品计数和地图 OCR。未读到任一类树脂时中止，缺失数量不推定为零。
+
+### 构建与测试
+
+- `python -B -m unittest discover` 和 `node --test test_engine.js` 检查服务与引擎。浏览器回归另需 Chrome 和 Node Playwright，干净副本中运行 `python -B test_clean_clone.py`。
+- `python -B build_portable.py` 用 Windows .NET Framework 编译启动器，首次构建会下载并核验 Python 与 Node.js。默认只带仓库内的公开数据和自绘图标。`--with-icons` 可另带本机已有的图标，仅供有权使用时选择。
+- 若 `dist/BGI Compass/` 已含 `state/` 或额外文件，构建改写入同级的 `BGI Compass-1.0.0/`。若该目录也存在则停止，不覆盖用户数据。
 
 ### 更新公开游戏数据
 
@@ -78,7 +87,7 @@ python -B desktop.py
 
 更新器读取 [Yatta](https://gi.yatta.moe/api/v2/chs/avatar) 的角色、武器、材料与秘境数据，用 [Genshin Optimizer](https://github.com/frzyc/genshin-optimizer/tree/master/libs/gi/dm/src) 的 ID 表匹配 GOOD 键。等级经验、剧诗名单与幽境赛季来自 [AnimeGameData](https://github.com/DimbreathBot/AnimeGameData/tree/main/ExcelBinOutput)，幽境可用时间和爆发期以[原神官网公告](https://ys.mihoyo.com/main/news/detail/168433)为准。图标来自 Enka Network 和 Yatta。
 
-公共数据只写入 `game_data/public.json` 和 `ui/icons/`。角色或图标下载失败时旧数据仍可用。排期单独校验，手动导入的同类排期优先。独立版构建仅接受已核对哈希的公开快照，新版本数据需复核哈希后才能重新打包。
+内置数据在 `data/catalog.json` 和 `data/public.json`。维护者可用 `generate_catalog.py` 从公开索引、突破和天赋表重新生成基础目录。`update_data.py` 只将通过校验的增量快照写入 `game_data/public.json`，失败时保留原数据。图标下载单独运行。排期单独校验，手动导入的同类排期优先。
 
 ## 同步与隐私
 
@@ -93,4 +102,4 @@ python -B desktop.py
 
 BGI Compass 是独立的第三方项目，与米哈游及 BetterGI 团队无隶属关系。请遵守游戏和相关服务的使用规则，并自行评估使用自动化功能的风险。
 
-本仓库尚未指定开源许可证。游戏名称、图像和第三方资源的权利归各自权利人所有。截图仅用于说明功能。未经相应授权，请勿再分发第三方资源或包含这些资源的独立包。
+本项目原创代码与自绘 SVG 采用 [MIT 许可证](LICENSE)。该许可不涵盖第三方数据、游戏素材或商标。游戏名称、图像和第三方资源的权利归各自权利人所有。截图仅用于说明功能。未经相应授权，请勿再分发第三方资源或包含这些资源的独立包。

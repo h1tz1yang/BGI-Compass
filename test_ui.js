@@ -57,10 +57,10 @@ async function test() {
         await $('#goal').fill(text);
         await click($('#preview'));
         assert.deepEqual(await names(),[name]);
-        await $('#heroes .avatar img.loaded').waitFor();
-        if (text.includes('武器')) await $('#heroes .weapon img.loaded').waitFor();
+        await $('#heroes .avatar :is(img.loaded,.fallback)').waitFor();
+        if (text.includes('武器')) await $('#heroes .weapon :is(img.loaded,.fallback)').waitFor();
         await page.waitForFunction(()=>Array.from(document.querySelectorAll('#rows .line .art'))
-          .every(box=>box.querySelector('img.loaded')?.naturalWidth>0));
+          .every(box=>box.querySelector('img.loaded')?.naturalWidth>0 || (!box.querySelector('img') && box.querySelector('.fallback')?.dataset.initial)));
       }
       await click($('#heroes .remove').first());
       await button('撤回').waitFor({state:'hidden'});
@@ -153,7 +153,7 @@ async function test() {
     await click($('#preview'));
     assert.deepEqual(await names(),[first,second]);
     assert.equal(await $('.domain').count(),2);
-    assert.equal(await $('.domain .domainArt img[src^="/icon/UI_ItemIcon_"]').count(),2);
+    assert.equal(await $('.domain .domainArt :is(img[src^="/icon/UI_ItemIcon_"],.fallback)').count(),2);
     const originalTask = await $('.domain.selected').innerText();
     await click($('.domain').last());
     assert.equal(await $('#task').inputValue(),'1');
@@ -301,11 +301,11 @@ async function test() {
     await click($('#condensed'));
     assert.equal(await $('#condensed').getAttribute('aria-pressed'),'true');
     assert.match(await $('#budget').getAttribute('title'),/本轮折合 60 原粹/);
-    const selectedImage = await $('.domain.selected .domainArt img').getAttribute('src');
+    const selectedImage = await $('.domain.selected .domainArt').getAttribute('title');
     await click($('#run'));
     assert.match(await $('#reviewCost').innerText(),/1 浓缩（等值 60 原粹）/);
     assert.match(await $('#reviewSteps').innerText(),/1 浓缩（60）/);
-    assert.equal(await $('#reviewTask .domainArt img').getAttribute('src'),selectedImage);
+    assert.equal(await $('#reviewTask .domainArt').getAttribute('title'),selectedImage);
     assert(await focus($('#cancel')));
     await page.keyboard.press('Shift+Tab'); assert(await focus($('#agree')));
     await page.keyboard.press('Space'); await page.keyboard.press('Shift+Tab');

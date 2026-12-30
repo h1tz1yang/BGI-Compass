@@ -2,9 +2,9 @@
 const fs=require('node:fs'), path=require('node:path'), vm=require('node:vm');
 const net=require('node:net'), {randomUUID}=require('node:crypto');
 const {isDeepStrictEqual}=require('node:util');
-const read=p=>fs.readFileSync(path.join(__dirname,'Pro',p),'utf8');
-const code=read('manager.js');
-const library=code.slice(0,code.indexOf('async function managedRun()'));
+const read=p=>fs.readFileSync(path.join(__dirname,p),'utf8');
+const library='var SAFE_DEFAULTS='+JSON.stringify(JSON.parse(read('defaults.json')))+';\n'+read('core.js');
+const code=library+'\n'+read('host.js');
 const log={info(){},warn(){},error(){}};
 
 // Preserve current talent 10 and partially levelled weapons when the desktop
@@ -33,23 +33,30 @@ function parseDesktop(text,m,db) {
     return input;
 }
 
+function catalog() {
+    const db=JSON.parse(read('data/catalog.json'));
+    delete db.materials;
+    Object.assign(db,{hard:[],theater:[],windows:[]});
+    const local=path.join(__dirname,'game_data','public.json');
+    const filePath=fs.existsSync(local)?local:path.join(__dirname,'data','public.json');
+    const stat=fs.statSync(filePath);
+    if(fs.realpathSync(filePath)!==filePath || stat.nlink!==1 || stat.size>8000000) throw Error('公共数据路径异常');
+    const patch=JSON.parse(fs.readFileSync(filePath,'utf8'));
+    if(patch.schema!==1) throw Error('公共数据版本无效');
+    const valid=n=>Number.isSafeInteger(n) && n>0 && n<=2147483647;
+    if(patch.exp?.avatar?.length!==89 || !patch.exp.avatar.every(valid) ||
+        patch.exp.weapon?.length!==89 || !patch.exp.weapon.every(row=>Array.isArray(row) &&
+            row.length===5 && row.every(valid))) throw Error('公共等级经验表不完整');
+    for(const key of ['chars','weapons']) db[key]={...db[key],...patch[key]};
+    Object.assign(db.domains,patch.domains);
+    for(const key of ['costItems','exp']) db[key]=patch[key];
+    for(const key of ['theater','hard','windows'])
+        if(patch.schedules[key]) db[key]=patch.schedules[key];
+    return db;
+}
+
 async function preview(req) {
-    const db=JSON.parse(read('catalog.json'));
-    const filePath=path.join(__dirname,'game_data','public.json');
-    if(fs.existsSync(filePath)) {
-        const stat=fs.statSync(filePath);
-        if(fs.realpathSync(filePath)!==filePath || stat.nlink!==1 || stat.size>8000000) throw Error('公共数据路径异常');
-        const patch=JSON.parse(fs.readFileSync(filePath,'utf8'));
-        if(patch.schema!==1) throw Error('公共数据版本无效');
-        const valid=n=>Number.isSafeInteger(n) && n>0 && n<=2147483647;
-        if(patch.exp?.avatar?.length!==89 || !patch.exp.avatar.every(valid) ||
-            patch.exp.weapon?.length!==89 || !patch.exp.weapon.every(row=>Array.isArray(row) &&
-                row.length===5 && row.every(valid))) throw Error('公共等级经验表不完整');
-        for(const key of ['chars','weapons']) db[key]={...db[key],...patch[key]};
-        for(const key of ['domains','costItems','exp']) db[key]=patch[key];
-        for(const key of ['theater','hard','windows'])
-            if(patch.schedules[key]) db[key]=patch.schedules[key];
-    }
+    const db=catalog();
     for(const key of ['theater','hard','windows'])
         if(req.schedules?.[key]) db[key]=req.schedules[key];
     const box={log};
@@ -148,7 +155,7 @@ function ipc(sid,script,frame=false) {
         });
     });
 }
-module.exports={preview,ipc,code};
+module.exports={preview,ipc,code,catalog};
 if(require.main===module) (async()=>{
     const req=JSON.parse(fs.readFileSync(0,'utf8').replace(/^\uFEFF/,''));
     const out=req.op==='ipc'?await ipc(req.sid,req.script,req.frame):await preview(req);

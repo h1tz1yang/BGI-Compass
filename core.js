@@ -91,8 +91,7 @@ var Manager = (function () {
         const days={};
         for(const [name,ch] of Object.entries(db.chars)) {
             const group=ch.items[4]?.match(/「(.+?)」/)?.[1];
-            const pos=Constants.bookToPosition[group==='诤言'?'净言':group];
-            const row=pos?pos.row+1:db.domains?.[group]?.row;
+            const row=db.domains[group]?.row;
             if(row) days[name]=row;
         }
         return days;
@@ -181,9 +180,36 @@ var Manager = (function () {
             '本期元素不符且非特邀：'+(excluded.join('、')||'无'));
     }
     const DAILY_RESIN=180, NATURAL_CAP=200;
-    // PlannerEngine.makeDomainTask uses hundredths of a purple item. Round once per family.
+    // Each resource is priced once after aggregating outstanding quantities.
+    const caps=[20,40,50,60,70,80,90];
+    const phase=level=>caps.findIndex(cap=>level<=cap);
+    const books=[['大英雄的经验',20000],['冒险家的经验',5000],['流浪者的经验',1000]];
+    const charStages=[
+        // gem suffix, count, boss, local specialty, lowest-tier enemy units, mora
+        ['碎屑',1,0,3,3,20000],['断片',3,2,10,15,40000],['断片',6,4,20,36,60000],
+        ['块',3,8,30,54,80000],['块',6,12,45,108,100000],['',6,20,60,216,120000]
+    ];
+    const talentStages=[
+        // book tier, count, enemy units, weekly boss, mora
+        ['绿色',3,6,0,12500],['蓝色',2,9,0,17500],['蓝色',4,12,0,25000],
+        ['蓝色',6,18,0,30000],['蓝色',9,27,0,37500],['紫色',4,36,1,120000],
+        ['紫色',6,54,1,260000],['紫色',12,81,2,450000],['紫色',16,108,2,700000]
+    ];
+    function readGoals(cfg) {
+        return JSON.parse(cfg.plannerCharacters).map((r,priority)=>{
+            const goal={priority,characterName:r.characterName,levelFrom:Number(r.characterLevel),
+                levelTo:parseInt(r.bossRequireCounts,10)+10,levelSource:'manual',
+                talentFrom:r.talentLevel.split('-').map(Number),talentTo:r.talentBookRequireCounts.split('-').map(Number)};
+            if(r.weaponName) {
+                const levelTo=parseInt(r.weaponMaterialRequireCounts,10)+10;
+                goal.weapon={weaponName:r.weaponName,levelFrom:Number(r.weaponLevel),levelTo,
+                    promoteTo:phase(levelTo),starLevel:['三星','四星','五星'].indexOf(r.weaponStar)+3};
+            }
+            return goal;
+        });
+    }
+
     function estimate(gaps,exp,domainCost) {
-        const costs=PlannerContract.RESIN_PER_RUN, yields=PlannerContract.YIELD_PER_RUN;
         const families=new Map(), items=[], excluded=[];
         for(const x of gaps) {
             if(x.category==='character-exp') continue;
@@ -199,19 +225,17 @@ var Manager = (function () {
                 for(const a of x.allocations) if(a.gap) for(const i of a.roles) f.roles.add(i);
             } else if(!x.gap) continue;
             else if(x.category==='boss') {
-                // Same high-world-level estimate as Pro makeBossTask.
-                items.push({category:x.category,name:x.name,runs:Math.ceil(x.gap*10/22),cost:costs.boss});
+                items.push({category:x.category,name:x.name,runs:Math.ceil(x.gap*10/22),cost:40});
             } else if(x.category==='mora') {
-                items.push({category:x.category,runs:Math.ceil(x.gap/resinCalculation.WORLD_LEVEL_MORA_DROP[8]),cost:costs.leylineBase});
+                items.push({category:x.category,runs:Math.ceil(x.gap/60000),cost:20});
             } else excluded.push(x.name);
         }
-        if(exp) items.push({category:'character-exp',runs:Math.ceil(exp/resinCalculation.calculateSingleRunExp(8).expectedExp),cost:costs.leylineBase});
+        if(exp) items.push({category:'character-exp',runs:Math.ceil(exp/122500),cost:20});
         for(const [key,f] of families) {
             if(!f.units) { families.delete(key); continue; }
             const talent=f.category==='talent-book';
-            // Pro gives yields per 20 resin. Round only after scaling to a full claim.
-            const baseCost=talent?costs.talentDomain:costs.weaponDomain;
-            const baseYield=Math.round(100*(talent?yields.talentBookPurpleEq:yields.weaponMaterialPurpleEq));
+            // Estimated purple equivalents per 20 resin, in hundredths.
+            const baseCost=20, baseYield=talent?85:70;
             f.cost=domainCost;
             f.runs=Math.ceil(f.units*baseCost/(baseYield*f.cost));
             items.push({category:f.category,group:f.group,runs:f.runs,cost:f.cost});
@@ -232,14 +256,14 @@ var Manager = (function () {
     };
     function plan(input,cfg,db,defaults,now) {
         check(same(cfg,convert(input,db,defaults)),'最终配置与授权不一致');
-        const goals=PlannerRunner._createGoalsFromSettings(cfg).characters;
-        check(goals.length===input.goals.length,'Pro 目标数量不一致');
+        const goals=readGoals(cfg);
+        check(goals.length===input.goals.length,'目标数量不一致');
         const total=new Map(), tasks=[], notes=[], unavailable=[];
         const owned=input.owned===undefined?{}:input.owned;
         check(owned && typeof owned==='object' && !Array.isArray(owned) &&
             Object.values(owned).every(n=>Number.isSafeInteger(n)&&n>=0),'库存请填非负整数');
-        const bookTypes=Object.entries(expCalculator.EXP_BOOKS);
-        const stock=bookTypes.map(([,b])=>owned[b.name]??0);
+
+        const stock=books.map(([name])=>owned[name]??0);
         let expGap=0, credit=0, rounding=0;
         // One named weapon at the same current level is a shared upgrade, up to the highest target.
         const shared=new Map();
@@ -259,8 +283,8 @@ var Manager = (function () {
                 && same(g.talentTo,wanted.talents??g.talentFrom)
                 && (!wanted.weapon || (g.weapon && g.weapon.levelTo===wanted.weapon.to &&
                     g.weapon.levelFrom===(wanted.weapon.from??1) && g.weapon.weaponName===db.weapons[wanted.weapon.name].name)),
-                'Pro 回读等级或天赋不一致');
-            // Pro's numeric fallback is not evidence of a manually entered theater level.
+                '回读等级或天赋不一致');
+            // A numeric fallback is not evidence of a manually entered theater level.
             if(input.mode==='theater' && wanted.from===undefined)
                 g.levelSource=input.roster?.[wanted.name]===undefined?'default':'local';
             const [gem,boss,special,mob,book,weekly]=ch.items;
@@ -296,55 +320,53 @@ var Manager = (function () {
                 }
                 add('摩拉',phase.mora,'mora',undefined,roles);
             };
-            const first=CultivationPlanner.ascensionPhaseOf(g.levelFrom), last=CultivationPlanner.ascensionPhaseOf(g.levelTo);
-            const threshold=Constants.charLevels[last-1]??0;
+            const first=phase(g.levelFrom), last=phase(g.levelTo);
             if(ch.promote) {
                 check(ch.promote.length===6 && ch.talent?.length===9,'角色突破或天赋阶段不完整');
                 ch.promote.slice(first,last).forEach(p=>addStage(p));
                 g.talentFrom.forEach((from,j)=>ch.talent.slice(from-1,g.talentTo[j]-1).forEach(p=>addStage(p)));
             } else {
-                CultivationMaterialCalculator.calculateTalentBookCounts(g.talentFrom,g.talentTo)
-                    .forEach((n,q)=>add(group+'·'+['绿色','蓝色','紫色'][q],n,'talent-book',group));
-                add(weekly,CultivationPlanner.calculateWeeklyBossNeed(g.talentFrom,g.talentTo),'weekly-boss');
-                add('智识之冕',CultivationPlanner.calculateCrownNeed(g.talentFrom,g.talentTo),'talent-crown');
-                const stages=Constants.charLevels.slice(first,last);
-                for(let p=first;p<last;p++)
-                    add(gem+['碎屑','断片','断片','块','块',''][p],[1,3,6,3,6,6][p],'gem');
-                add(boss,stages.reduce((n,l)=>n+Constants.charBossMaterialRules[l],0),'boss');
-                add(special,Utils.calcCharBreakLocal(g.levelFrom,threshold),'local-specialty');
-                const units=m=>m.star1+3*m.star2+9*m.star3;
-                add(mob,units(Utils.calcCharBreakMonster(g.levelFrom,threshold))+
-                    units(Utils.calcTalentMonster(g.talentFrom,g.talentTo)),'enemy');
+                for(const [suffix,n,b,local,enemy,mora] of charStages.slice(first,last)) {
+                    add(gem+suffix,n,'gem');
+                    add(boss,b,'boss');
+                    add(special,local,'local-specialty');
+                    add(mob,enemy,'enemy');
+                    add('摩拉',mora,'mora');
+                }
+                g.talentFrom.forEach((from,j)=>{
+                    for(const [tier,n,enemy,w,mora] of talentStages.slice(from-1,g.talentTo[j]-1)) {
+                        add(group+'·'+tier,n,'talent-book',group);
+                        add(mob,enemy,'enemy');
+                        add(weekly,w,'weekly-boss');
+                        add('摩拉',mora,'mora');
+                    }
+                    if(from<10 && g.talentTo[j]===10) add('智识之冕',1,'talent-crown');
+                });
             }
-            const required=db.exp?.avatar?db.exp.avatar.slice(g.levelFrom-1,g.levelTo-1).reduce((a,b)=>a+b,0):
-                g.levelFrom===g.levelTo?0:expCalculator.calculateExpRequired(g.levelFrom,0,g.levelTo);
+            const required=db.exp.avatar.slice(g.levelFrom-1,g.levelTo-1).reduce((a,b)=>a+b,0);
             check(Number.isSafeInteger(required) && required>=0,'角色经验资料异常');
             let bookMora=0;
             if(required) {
                 // Spend pooled stock once, in character priority order. Carry excess XP
                 // across goals and round only the book mix, never the ley line budget.
                 let left=required-credit;
-                const used=bookTypes.map(([,book],j)=>{
-                    const count=Math.min(stock[j],Math.ceil(Math.max(0,left)/book.experience));
+                const used=books.map(([,xp],j)=>{
+                    const count=Math.min(stock[j],Math.ceil(Math.max(0,left)/xp));
                     stock[j]-=count;
-                    left-=count*book.experience;
+                    left-=count*xp;
                     return count;
                 });
                 credit=Math.max(0,-left);
                 expGap+=Math.max(0,left);
                 rounding+=Math.max(0,left);
-                const missing=expCalculator.convertExpToBooks(Math.max(0,rounding));
-                bookTypes.forEach(([key,book],j)=>{
-                    const count=missing[key.toLowerCase()];
-                    rounding-=count*book.experience;
-                    bookMora+=(used[j]+count)*(book.experience/5);
-                    add(book.name,used[j]+count,'character-exp');
+                books.forEach(([name,xp],j)=>{
+                    const count=Math.max(0,(j===books.length-1?Math.ceil:Math.floor)(rounding/xp));
+                    rounding-=count*xp;
+                    bookMora+=(used[j]+count)*(xp/5);
+                    add(name,used[j]+count,'character-exp');
                 });
             }
-            const mc=moraCalculation;
-            const legacyMora=ch.promote?0:mc.calculateCharacterAscensionMora(g.levelFrom,threshold)+
-                g.talentFrom.reduce((sum,t,j)=>sum+mc.calculateTalentUpgradeMora(t,g.talentTo[j]),0);
-            add('摩拉',legacyMora+bookMora,'mora');
+            add('摩拉',bookMora,'mora');
             const w=g.weapon;
             if(!w) return;
             const joint=shared.get(w.weaponName);
@@ -363,14 +385,15 @@ var Manager = (function () {
             const costs=weaponCosts[weapon.star];
             if(weapon.promote) check(weapon.promote.length===6,'武器突破阶段不完整');
             // Charge each phase to its first user, keeping all beneficiaries for ranking.
-            for(let p=CultivationPlanner.ascensionPhaseOf(from)+1;p<=w.promoteTo;p++) {
+            for(let p=phase(from)+1;p<=w.promoteTo;p++) {
                 const roles=joint.roles.filter(j=>goals[j].weapon.promoteTo>=p);
                 if(weapon.promote) {
                     addStage(weapon.promote[p-1],roles);
                     continue;
                 }
-                const counts=CultivationPlanner.calculateWeaponMaterialCounts(p-1,p,w.starLevel);
-                counts.forEach((n,q)=>add(family+'·'+['绿色','蓝色','紫色','金色'][q],n,'weapon-material',family,roles));
+                const n={3:[2,2,4,2,4,3],4:[3,3,6,3,6,4],5:[5,5,9,5,9,6]}[weapon.star][p-1];
+                const tier=['绿色','蓝色','蓝色','紫色','紫色','金色'][p-1];
+                add(family+'·'+tier,n,'weapon-material',family,roles);
                 add(a,costs.elite[p-1],'enemy',undefined,roles);
                 add(b,costs.common[p-1],'enemy',undefined,roles);
                 add('摩拉',costs.mora[p-1],'mora',undefined,roles);
@@ -409,11 +432,10 @@ var Manager = (function () {
         const domainCost=input.condensed?60:40;
         const estimateData=estimate(gaps,expGap,domainCost);
         for(const x of estimateData.families.values()) {
-            const alias={'诤言':'净言','今昔剧画':'今昔剧话','悠古弦音':'幽谷弦音'};
-            const pos=(x.category==='talent-book'?Constants.bookToPosition:Constants.weaponMaterialToPosition)[alias[x.group]||x.group];
-            const extra=db.domains?.[x.group];
-            if(!pos && !extra) { notes.push(x.group+' 缺少秘境资料，需手动核对'); continue; }
-            const domain=pos?Constants.domainNameByCountry[pos.country]:extra.name, row=pos?pos.row+1:extra.row;
+            const entry=db.domains[x.group];
+            if(!entry) { notes.push(x.group+' 缺少秘境资料，需手动核对'); continue; }
+            const {name:domain,row}=entry;
+            check(typeof domain==='string' && domain.length>0 && number(row,3),'秘境资料异常');
             const open=day===7||day===row||day===row+3;
             const line=x.group+' · '+domain+' · 周'+['一/四','二/五','三/六'][row-1]+'/日'+(open?'，今日开放':'');
             if(!notes.includes(line)) notes.push(line);

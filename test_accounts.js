@@ -267,7 +267,7 @@ async function run() {
     assert.equal(await $('#stepCount').innerText(),'5 / 5');
     await page.emulateMedia({colorScheme:'light'});
     await $('html[data-theme=light]').waitFor();
-    await $('.wizardPicks img.loaded').last().waitFor();
+    await $('.wizardPicks :is(img.loaded,.fallback)').last().waitFor();
     assert.match(await $('.wizardPicks button').first().innerText(),/哥伦比娅\s*Lv. 90/);
     await $('#toast .notice').last().waitFor({state:'hidden'});
     await shot('wizard_account_step5_light');

@@ -35,7 +35,7 @@ def summary(plan):
     if plan['gaps']:
         lines+=['','材料估算    需求 − 已有 = 缺口']
         lines.extend(f"{x['name']}    {x['need']:,} − {x['owned']:,} = {x['gap']:,}" for x in plan['gaps'])
-        lines+=['','未填库存按 0 估算，等级默认 1，天赋默认 1/1/1。','魔物材料按 Pro 折算。未扫描背包，实际缺口请在游戏中核对。']
+        lines+=['','未填库存按 0 估算，等级默认 1，天赋默认 1/1/1。','同系列魔物材料按规划表折算。未扫描背包，实际缺口请在游戏中核对。']
     if not plan['tasks']:
         lines.append('本次仅提供规划，没有可执行的单次任务。')
     return '\n'.join(lines)

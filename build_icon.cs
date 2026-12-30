@@ -6,17 +6,24 @@ using System.IO;
 
 internal static class BuildIcon
 {
-    private static byte[] Frame(Image source, int size)
+    private static byte[] Frame(int size)
     {
         using (var pixels = new Bitmap(size, size, PixelFormat.Format32bppArgb))
         using (var buffer = new MemoryStream())
         {
             using (var g = Graphics.FromImage(pixels))
             {
-                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                g.PixelOffsetMode = PixelOffsetMode.Half;
-                g.DrawImage(source, new Rectangle(0, 0, size, size),
-                            0, 0, source.Width, source.Height, GraphicsUnit.Pixel);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.ScaleTransform(size / 48f, size / 48f);
+                using (var brush = new LinearGradientBrush(new Point(4, 4), new Point(42, 44),
+                    Color.FromArgb(164, 244, 255), Color.FromArgb(48, 114, 214)))
+                using (var ring = new Pen(brush, 5))
+                {
+                    g.DrawEllipse(ring, 4, 4, 40, 40);
+                    g.FillPolygon(brush, new Point[] {new Point(35, 12), new Point(28, 28),
+                        new Point(13, 36), new Point(20, 20)});
+                    g.FillEllipse(Brushes.White, 21, 21, 6, 6);
+                }
             }
             pixels.Save(buffer, ImageFormat.Png);
             return buffer.ToArray();
@@ -26,8 +33,7 @@ internal static class BuildIcon
     private static void Main(string[] args)
     {
         int[] sizes = { 16, 20, 24, 32, 40, 48, 64, 96, 128 };
-        using (var source = Image.FromFile(args[0]))
-        using (var writer = new BinaryWriter(File.Create(args[1])))
+        using (var writer = new BinaryWriter(File.Create(args[0])))
         {
             writer.Write((ushort)0);
             writer.Write((ushort)1);
@@ -35,7 +41,7 @@ internal static class BuildIcon
             int offset = 6 + 16 * sizes.Length;
             foreach (int size in sizes)
             {
-                byte[] png = Frame(source, size);
+                byte[] png = Frame(size);
                 writer.Write((byte)size);
                 writer.Write((byte)size);
                 writer.Write((ushort)0);

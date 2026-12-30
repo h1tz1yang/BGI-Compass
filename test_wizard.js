@@ -139,8 +139,8 @@ async function run() {
     await click('#wizardNext');
     assert.equal(await $('#stepCount').innerText(),'5 / 5');
     assert.equal(await $('#wizardTitle').innerText(),'从你的角色中开始');
-    await $('.wizardPicks img.loaded').last().waitFor();
-    assert.equal(await $('.wizardPicks img').count(),6);
+    await $('.wizardPicks :is(img.loaded,.fallback)').last().waitFor();
+    assert.equal(await $('.wizardPicks .avatar').count(),6);
     await shot('wizard_step5_dark');
     if (preview) await click('#wizardNext');
     else {

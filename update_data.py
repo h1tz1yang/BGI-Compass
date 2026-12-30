@@ -9,7 +9,7 @@ import re
 import tempfile
 from urllib.request import Request, build_opener
 
-from build import ROOT, load
+from resources import ROOT, load
 import fetch_icons
 from game_data import PUBLIC, TRAVELERS, overlay, validate_overlay
 import offline
@@ -25,7 +25,8 @@ ELEMENTS = dict(Fire='火元素', Water='水元素', Wind='风元素', Rock='岩
                 Grass='草元素', Ice='冰元素', Electric='雷元素')
 TYPES = dict(WEAPON_SWORD_ONE_HAND=1, WEAPON_CLAYMORE=11, WEAPON_POLE=13,
              WEAPON_BOW=12, WEAPON_CATALYST=10)
-ALIASES = {'安娜丝塔夏': ['冰神', '冰之女皇'], '达妮卡': ['达尼卡']}
+ALIASES = {'安娜丝塔夏': ['冰神', '冰之女皇'], '达妮卡': ['达尼卡'],
+           '赛诺': ['塞诺'], '迪奥娜': ['猫猫','冰猫']}
 TIERS = ('绿色', '蓝色', '紫色', '金色')
 KINDS = {'characterLevelUpMaterial', 'characterAscensionMaterial', 'characterTalentMaterial',
          'characterandWeaponEnhancementMaterial', 'weaponAscensionMaterial'}
@@ -262,7 +263,7 @@ def schedules(chars, previous):
 
 
 def collect():
-    base = load(ROOT/'Pro/catalog.json')
+    base = load(ROOT/'data/catalog.json')
     previous = overlay()
     version = api('static/version')['vh']
     check(re.fullmatch(r'[A-Za-z0-9]{2,16}', version), '版本号无效')
@@ -274,7 +275,7 @@ def collect():
     table = api('chs/material')
     mats = table['items']
     go_materials = get(GO+'dm/material/MaterialExcelConfigData_idmap_gen.json')
-    known = {m['Id'] for m in load(fetch_icons.CHS/'Material.json')}
+    known = set(map(int,base['materials']))
     for ident, row in mats.items():
         kind = row['type']
         if row['id'] in known or not (kind in KINDS or kind.startswith('localSpecialty')):
@@ -361,7 +362,7 @@ def install(patch):
         temp = Path(stream.name)
         stream.write(data)
     try:
-        fetch_icons.refresh(patch)
+        validate_overlay(patch)
         temp.replace(PUBLIC)
         overlay.cache_clear()
     finally:

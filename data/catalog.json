@@ -1,0 +1,8033 @@
+{
+ "chars": {
+  "七七": {
+   "aliases": [
+    "七七",
+    "Qiqi"
+   ],
+   "element": "冰元素",
+   "icon": "UI_AvatarIcon_Qiqi",
+   "id": 10000035,
+   "items": [
+    "哀叙冰玉",
+    "极寒之核",
+    "琉璃袋",
+    "禁咒绘卷",
+    "「繁荣」的哲学",
+    "北风之尾"
+   ],
+   "name": "七七",
+   "star": 5,
+   "weapon": 1
+  },
+  "丝柯克": {
+   "aliases": [
+    "丝柯克",
+    "Skirk"
+   ],
+   "element": "冰元素",
+   "icon": "UI_AvatarIcon_SkirkNew",
+   "id": 10000114,
+   "items": [
+    "哀叙冰玉",
+    "深邃纠缠的凝视",
+    "云岩裂叶",
+    "奇械机芯齿轮",
+    "「角逐」的哲学",
+    "升扬样本·骑士"
+   ],
+   "name": "丝柯克",
+   "star": 5,
+   "weapon": 1
+  },
+  "丽莎": {
+   "aliases": [
+    "丽莎",
+    "Lisa"
+   ],
+   "element": "雷元素",
+   "icon": "UI_AvatarIcon_Lisa",
+   "id": 10000006,
+   "items": [
+    "最胜紫晶",
+    "雷光棱镜",
+    "落落莓",
+    "史莱姆原浆",
+    "「诗文」的哲学",
+    "东风之爪"
+   ],
+   "name": "丽莎",
+   "star": 4,
+   "weapon": 10
+  },
+  "久岐忍": {
+   "aliases": [
+    "久岐忍",
+    "KukiShinobu",
+    "阿忍"
+   ],
+   "element": "雷元素",
+   "icon": "UI_AvatarIcon_Shinobu",
+   "id": 10000065,
+   "items": [
+    "最胜紫晶",
+    "符纹之齿",
+    "鸣草",
+    "浮游晶化核",
+    "「风雅」的哲学",
+    "祸神之禊泪"
+   ],
+   "name": "久岐忍",
+   "star": 4,
+   "weapon": 1
+  },
+  "九条裟罗": {
+   "aliases": [
+    "九条裟罗",
+    "KujouSara"
+   ],
+   "element": "雷元素",
+   "icon": "UI_AvatarIcon_Sara",
+   "id": 10000056,
+   "items": [
+    "最胜紫晶",
+    "雷霆数珠",
+    "血斛",
+    "不祥的面具",
+    "「风雅」的哲学",
+    "灰烬之心"
+   ],
+   "name": "九条裟罗",
+   "star": 4,
+   "weapon": 12
+  },
+  "云堇": {
+   "aliases": [
+    "云堇",
+    "YunJin"
+   ],
+   "element": "岩元素",
+   "icon": "UI_AvatarIcon_Yunjin",
+   "id": 10000064,
+   "items": [
+    "坚牢黄玉",
+    "兽境王器",
+    "琉璃百合",
+    "不祥的面具",
+    "「勤劳」的哲学",
+    "灰烬之心"
+   ],
+   "name": "云堇",
+   "star": 4,
+   "weapon": 13
+  },
+  "五郎": {
+   "aliases": [
+    "五郎",
+    "Gorou"
+   ],
+   "element": "岩元素",
+   "icon": "UI_AvatarIcon_Gorou",
+   "id": 10000055,
+   "items": [
+    "坚牢黄玉",
+    "恒常机关之心",
+    "珊瑚真珠",
+    "浮游晶化核",
+    "「天光」的哲学",
+    "熔毁之刻"
+   ],
+   "name": "五郎",
+   "star": 4,
+   "weapon": 12
+  },
+  "伊安珊": {
+   "aliases": [
+    "伊安珊",
+    "Iansan"
+   ],
+   "element": "雷元素",
+   "icon": "UI_AvatarIcon_Iansan",
+   "id": 10000110,
+   "items": [
+    "最胜紫晶",
+    "深邃纠缠的凝视",
+    "琉鳞石",
+    "龙冠武士的金哨",
+    "「角逐」的哲学",
+    "否定裁断"
+   ],
+   "name": "伊安珊",
+   "star": 4,
+   "weapon": 13
+  },
+  "伊法": {
+   "aliases": [
+    "伊法",
+    "Ifa"
+   ],
+   "element": "风元素",
+   "icon": "UI_AvatarIcon_Ifa",
+   "id": 10000113,
+   "items": [
+    "自在松石",
+    "龙像的无智核",
+    "肉龙掌",
+    "横行霸者的利齿",
+    "「纷争」的哲学",
+    "升扬样本·战车"
+   ],
+   "name": "伊法",
+   "star": 4,
+   "weapon": 10
+  },
+  "伊涅芙": {
+   "aliases": [
+    "伊涅芙",
+    "Ineffa"
+   ],
+   "element": "雷元素",
+   "icon": "UI_AvatarIcon_Ineffa",
+   "id": 10000116,
+   "items": [
+    "最胜紫晶",
+    "秘源积气喉",
+    "微光角菌",
+    "龙冠武士的金哨",
+    "「纷争」的哲学",
+    "蚀灭的阳焰"
+   ],
+   "name": "伊涅芙",
+   "star": 5,
+   "weapon": 13
+  },
+  "优菈": {
+   "aliases": [
+    "优菈",
+    "Eula"
+   ],
+   "element": "冰元素",
+   "icon": "UI_AvatarIcon_Eula",
+   "id": 10000051,
+   "items": [
+    "哀叙冰玉",
+    "晶凝之华",
+    "蒲公英籽",
+    "不祥的面具",
+    "「抗争」的哲学",
+    "龙王之冕"
+   ],
+   "name": "优菈",
+   "star": 5,
+   "weapon": 11
+  },
+  "克洛琳德": {
+   "aliases": [
+    "克洛琳德",
+    "Clorinde"
+   ],
+   "element": "雷元素",
+   "icon": "UI_AvatarIcon_Clorinde",
+   "id": 10000098,
+   "items": [
+    "最胜紫晶",
+    "原海麟角",
+    "幽光星星",
+    "异色结晶石",
+    "「正义」的哲学",
+    "亘古树海之一瞬"
+   ],
+   "name": "克洛琳德",
+   "star": 5,
+   "weapon": 1
+  },
+  "八重神子": {
+   "aliases": [
+    "八重神子",
+    "YaeMiko",
+    "神子",
+    "八重"
+   ],
+   "element": "雷元素",
+   "icon": "UI_AvatarIcon_Yae",
+   "id": 10000058,
+   "items": [
+    "最胜紫晶",
+    "龙嗣伪鳍",
+    "海灵芝",
+    "名刀镡",
+    "「天光」的哲学",
+    "万劫之真意"
+   ],
+   "name": "八重神子",
+   "star": 5,
+   "weapon": 10
+  },
+  "兹白": {
+   "aliases": [
+    "兹白",
+    "Zibai"
+   ],
+   "element": "岩元素",
+   "icon": "UI_AvatarIcon_Zibai",
+   "id": 10000126,
+   "items": [
+    "坚牢黄玉",
+    "魇翼枯骸",
+    "琉璃百合",
+    "霜镌的执凭",
+    "「黄金」的哲学",
+    "升扬样本·王族"
+   ],
+   "name": "兹白",
+   "star": 5,
+   "weapon": 1
+  },
+  "凝光": {
+   "aliases": [
+    "凝光",
+    "Ningguang"
+   ],
+   "element": "岩元素",
+   "icon": "UI_AvatarIcon_Ningguang",
+   "id": 10000027,
+   "items": [
+    "坚牢黄玉",
+    "玄岩之塔",
+    "琉璃百合",
+    "尉官的徽记",
+    "「繁荣」的哲学",
+    "北风的魂匣"
+   ],
+   "name": "凝光",
+   "star": 4,
+   "weapon": 10
+  },
+  "凯亚": {
+   "aliases": [
+    "凯亚",
+    "Kaeya"
+   ],
+   "element": "冰元素",
+   "icon": "UI_AvatarIcon_Kaeya",
+   "id": 10000015,
+   "items": [
+    "哀叙冰玉",
+    "极寒之核",
+    "嘟嘟莲",
+    "攫金鸦印",
+    "「诗文」的哲学",
+    "北风的魂匣"
+   ],
+   "name": "凯亚",
+   "star": 4,
+   "weapon": 1
+  },
+  "刻晴": {
+   "aliases": [
+    "刻晴",
+    "Keqing"
+   ],
+   "element": "雷元素",
+   "icon": "UI_AvatarIcon_Keqing",
+   "id": 10000042,
+   "items": [
+    "最胜紫晶",
+    "雷光棱镜",
+    "石珀",
+    "原素花蜜",
+    "「繁荣」的哲学",
+    "北风之环"
+   ],
+   "name": "刻晴",
+   "star": 5,
+   "weapon": 1
+  },
+  "北斗": {
+   "aliases": [
+    "北斗",
+    "Beidou"
+   ],
+   "element": "雷元素",
+   "icon": "UI_AvatarIcon_Beidou",
+   "id": 10000024,
+   "items": [
+    "最胜紫晶",
+    "雷光棱镜",
+    "夜泊石",
+    "攫金鸦印",
+    "「黄金」的哲学",
+    "东风的吐息"
+   ],
+   "name": "北斗",
+   "star": 4,
+   "weapon": 11
+  },
+  "千织": {
+   "aliases": [
+    "千织",
+    "Chiori"
+   ],
+   "element": "岩元素",
+   "icon": "UI_AvatarIcon_Chiori",
+   "id": 10000094,
+   "items": [
+    "坚牢黄玉",
+    "奇械发条备件·歌裴莉娅",
+    "血斛",
+    "浮游晶化核",
+    "「天光」的哲学",
+    "无光丝线"
+   ],
+   "name": "千织",
+   "star": 5,
+   "weapon": 1
+  },
+  "卡维": {
+   "aliases": [
+    "卡维",
+    "Kaveh"
+   ],
+   "element": "草元素",
+   "icon": "UI_AvatarIcon_Kaveh",
+   "id": 10000081,
+   "items": [
+    "生长碧翡",
+    "灭诤草蔓",
+    "悼灵花",
+    "孢囊晶尘",
+    "「巧思」的哲学",
+    "原初绿洲之初绽"
+   ],
+   "name": "卡维",
+   "star": 4,
+   "weapon": 11
+  },
+  "卡齐娜": {
+   "aliases": [
+    "卡齐娜",
+    "Kachina"
+   ],
+   "element": "岩元素",
+   "icon": "UI_AvatarIcon_Kachina",
+   "id": 10000100,
+   "items": [
+    "坚牢黄玉",
+    "过熟的火榴果",
+    "青蜜莓",
+    "龙冠武士的金哨",
+    "「纷争」的哲学",
+    "残火灯烛"
+   ],
+   "name": "卡齐娜",
+   "star": 4,
+   "weapon": 13
+  },
+  "可莉": {
+   "aliases": [
+    "可莉",
+    "Klee"
+   ],
+   "element": "火元素",
+   "icon": "UI_AvatarIcon_Klee",
+   "id": 10000029,
+   "items": [
+    "燃愿玛瑙",
+    "常燃火种",
+    "慕风蘑菇",
+    "禁咒绘卷",
+    "「自由」的哲学",
+    "北风之环"
+   ],
+   "name": "可莉",
+   "star": 5,
+   "weapon": 10
+  },
+  "叶洛亚": {
+   "aliases": [
+    "叶洛亚",
+    "Illuga"
+   ],
+   "element": "岩元素",
+   "icon": "UI_AvatarIcon_Illuga",
+   "id": 10000127,
+   "items": [
+    "坚牢黄玉",
+    "循环式军用月矩核心",
+    "松珀香",
+    "精制机轴",
+    "「乐园」的哲学",
+    "蚀灭的灵犀"
+   ],
+   "name": "叶洛亚",
+   "star": 4,
+   "weapon": 13
+  },
+  "哥伦比娅": {
+   "aliases": [
+    "哥伦比娅",
+    "Columbina",
+    "少女"
+   ],
+   "element": "水元素",
+   "icon": "UI_AvatarIcon_Columbina",
+   "id": 10000125,
+   "items": [
+    "涤净青金",
+    "漫光的辉角",
+    "冬凌草",
+    "史莱姆原浆",
+    "「月光」的哲学",
+    "贤医的假面"
+   ],
+   "name": "哥伦比娅",
+   "star": 5,
+   "weapon": 10
+  },
+  "嘉明": {
+   "aliases": [
+    "嘉明",
+    "Gaming"
+   ],
+   "element": "火元素",
+   "icon": "UI_AvatarIcon_Gaming",
+   "id": 10000092,
+   "items": [
+    "燃愿玛瑙",
+    "帝皇的决断",
+    "星螺",
+    "史莱姆原浆",
+    "「繁荣」的哲学",
+    "无光质块"
+   ],
+   "name": "嘉明",
+   "star": 4,
+   "weapon": 11
+  },
+  "坎蒂丝": {
+   "aliases": [
+    "坎蒂丝",
+    "Candace"
+   ],
+   "element": "水元素",
+   "icon": "UI_AvatarIcon_Candace",
+   "id": 10000072,
+   "items": [
+    "涤净青金",
+    "导光四面体",
+    "赤念果",
+    "织金红绸",
+    "「诤言」的哲学",
+    "祸神之禊泪"
+   ],
+   "name": "坎蒂丝",
+   "star": 4,
+   "weapon": 13
+  },
+  "埃洛伊": {
+   "aliases": [
+    "埃洛伊",
+    "Aloy"
+   ],
+   "element": "冰元素",
+   "icon": "UI_AvatarIcon_Aloy",
+   "id": 10000062,
+   "items": [
+    "哀叙冰玉",
+    "晶凝之华",
+    "晶化骨髓",
+    "浮游晶化核",
+    "「自由」的哲学",
+    "熔毁之刻"
+   ],
+   "name": "埃洛伊",
+   "star": 5,
+   "weapon": 12
+  },
+  "基尼奇": {
+   "aliases": [
+    "基尼奇",
+    "Kinich"
+   ],
+   "element": "草元素",
+   "icon": "UI_AvatarIcon_Kinich",
+   "id": 10000101,
+   "items": [
+    "生长碧翡",
+    "过熟的火榴果",
+    "肉龙掌",
+    "横行霸者的利齿",
+    "「焚燔」的哲学",
+    "否定裁断"
+   ],
+   "name": "基尼奇",
+   "star": 5,
+   "weapon": 11
+  },
+  "塔利雅": {
+   "aliases": [
+    "塔利雅",
+    "Dahlia"
+   ],
+   "element": "水元素",
+   "icon": "UI_AvatarIcon_Dahlia",
+   "id": 10000115,
+   "items": [
+    "涤净青金",
+    "秘源积气喉",
+    "嘟嘟莲",
+    "历战的箭簇",
+    "「诗文」的哲学",
+    "蚀灭的鳞羽"
+   ],
+   "name": "塔利雅",
+   "star": 4,
+   "weapon": 1
+  },
+  "夏沃蕾": {
+   "aliases": [
+    "夏沃蕾",
+    "Chevreuse"
+   ],
+   "element": "火元素",
+   "icon": "UI_AvatarIcon_Chevreuse",
+   "id": 10000090,
+   "items": [
+    "燃愿玛瑙",
+    "原海麟角",
+    "柔灯铃",
+    "奇械机芯齿轮",
+    "「秩序」的哲学",
+    "无光涡眼"
+   ],
+   "name": "夏沃蕾",
+   "star": 4,
+   "weapon": 13
+  },
+  "夏洛蒂": {
+   "aliases": [
+    "夏洛蒂",
+    "Charlotte"
+   ],
+   "element": "冰元素",
+   "icon": "UI_AvatarIcon_Charlotte",
+   "id": 10000088,
+   "items": [
+    "哀叙冰玉",
+    "「图比昂装置」",
+    "苍晶螺",
+    "奇械机芯齿轮",
+    "「正义」的哲学",
+    "无光丝线"
+   ],
+   "name": "夏洛蒂",
+   "star": 4,
+   "weapon": 10
+  },
+  "多莉": {
+   "aliases": [
+    "多莉",
+    "Dori"
+   ],
+   "element": "雷元素",
+   "icon": "UI_AvatarIcon_Dori",
+   "id": 10000068,
+   "items": [
+    "最胜紫晶",
+    "藏雷野实",
+    "劫波莲",
+    "织金红绸",
+    "「巧思」的哲学",
+    "血玉之枝"
+   ],
+   "name": "多莉",
+   "star": 4,
+   "weapon": 11
+  },
+  "夜兰": {
+   "aliases": [
+    "夜兰",
+    "Yelan"
+   ],
+   "element": "水元素",
+   "icon": "UI_AvatarIcon_Yelan",
+   "id": 10000060,
+   "items": [
+    "涤净青金",
+    "符纹之齿",
+    "星螺",
+    "尉官的徽记",
+    "「繁荣」的哲学",
+    "鎏金之鳞"
+   ],
+   "name": "夜兰",
+   "star": 5,
+   "weapon": 12
+  },
+  "奈芙尔": {
+   "aliases": [
+    "奈芙尔",
+    "Nefer"
+   ],
+   "element": "草元素",
+   "icon": "UI_AvatarIcon_Nefer",
+   "id": 10000122,
+   "items": [
+    "生长碧翡",
+    "漫光的辉角",
+    "月落银",
+    "霜镌的执凭",
+    "「乐园」的哲学",
+    "升扬样本·战车"
+   ],
+   "name": "奈芙尔",
+   "star": 5,
+   "weapon": 10
+  },
+  "妮露": {
+   "aliases": [
+    "妮露",
+    "Nilou"
+   ],
+   "element": "水元素",
+   "icon": "UI_AvatarIcon_Nilou",
+   "id": 10000070,
+   "items": [
+    "涤净青金",
+    "永续机芯",
+    "帕蒂沙兰",
+    "孢囊晶尘",
+    "「笃行」的哲学",
+    "祸神之禊泪"
+   ],
+   "name": "妮露",
+   "star": 5,
+   "weapon": 1
+  },
+  "娜维娅": {
+   "aliases": [
+    "娜维娅",
+    "Navia"
+   ],
+   "element": "岩元素",
+   "icon": "UI_AvatarIcon_Navia",
+   "id": 10000091,
+   "items": [
+    "坚牢黄玉",
+    "奇械发条备件·科培琉司",
+    "初露之源",
+    "异色结晶石",
+    "「公平」的哲学",
+    "无光丝线"
+   ],
+   "name": "娜维娅",
+   "star": 5,
+   "weapon": 11
+  },
+  "安柏": {
+   "aliases": [
+    "安柏",
+    "Amber"
+   ],
+   "element": "火元素",
+   "icon": "UI_AvatarIcon_Ambor",
+   "id": 10000021,
+   "items": [
+    "燃愿玛瑙",
+    "常燃火种",
+    "小灯草",
+    "历战的箭簇",
+    "「自由」的哲学",
+    "东风的吐息"
+   ],
+   "name": "安柏",
+   "star": 4,
+   "weapon": 12
+  },
+  "宵宫": {
+   "aliases": [
+    "宵宫",
+    "Yoimiya"
+   ],
+   "element": "火元素",
+   "icon": "UI_AvatarIcon_Yoimiya",
+   "id": 10000049,
+   "items": [
+    "燃愿玛瑙",
+    "阴燃之珠",
+    "鸣草",
+    "禁咒绘卷",
+    "「浮世」的哲学",
+    "龙王之冕"
+   ],
+   "name": "宵宫",
+   "star": 5,
+   "weapon": 12
+  },
+  "布伦妮": {
+   "aliases": [
+    "布伦妮",
+    "Prune"
+   ],
+   "element": "风元素",
+   "icon": "UI_AvatarIcon_Prune",
+   "id": 10000132,
+   "items": [
+    "自在松石",
+    "漫光的辉角",
+    "冬凌草",
+    "攫金鸦印",
+    "「抗争」的哲学",
+    "贤医的假面"
+   ],
+   "name": "布伦妮",
+   "star": 4,
+   "weapon": 10
+  },
+  "希格雯": {
+   "aliases": [
+    "希格雯",
+    "Sigewinne"
+   ],
+   "element": "水元素",
+   "icon": "UI_AvatarIcon_Sigewinne",
+   "id": 10000095,
+   "items": [
+    "涤净青金",
+    "未能达成超越之水",
+    "海露花",
+    "异色结晶石",
+    "「公平」的哲学",
+    "无光涡眼"
+   ],
+   "name": "希格雯",
+   "star": 5,
+   "weapon": 12
+  },
+  "希诺宁": {
+   "aliases": [
+    "希诺宁",
+    "Xilonen"
+   ],
+   "element": "岩元素",
+   "icon": "UI_AvatarIcon_Xilonen",
+   "id": 10000103,
+   "items": [
+    "坚牢黄玉",
+    "秘刻金纹的源核",
+    "灼灼彩菊",
+    "龙冠武士的金哨",
+    "「焚燔」的哲学",
+    "无心的渊镜"
+   ],
+   "name": "希诺宁",
+   "star": 5,
+   "weapon": 1
+  },
+  "恰斯卡": {
+   "aliases": [
+    "恰斯卡",
+    "Chasca"
+   ],
+   "element": "风元素",
+   "icon": "UI_AvatarIcon_Chasca",
+   "id": 10000104,
+   "items": [
+    "自在松石",
+    "深邃纠缠的凝视",
+    "枯叶紫英",
+    "横行霸者的利齿",
+    "「纷争」的哲学",
+    "丝织之羽"
+   ],
+   "name": "恰斯卡",
+   "star": 5,
+   "weapon": 12
+  },
+  "托马": {
+   "aliases": [
+    "托马",
+    "Thoma"
+   ],
+   "element": "火元素",
+   "icon": "UI_AvatarIcon_Tohma",
+   "id": 10000050,
+   "items": [
+    "燃愿玛瑙",
+    "阴燃之珠",
+    "幽灯蕈",
+    "攫金鸦印",
+    "「浮世」的哲学",
+    "狱火之蝶"
+   ],
+   "name": "托马",
+   "star": 4,
+   "weapon": 13
+  },
+  "提纳里": {
+   "aliases": [
+    "提纳里",
+    "Tighnari"
+   ],
+   "element": "草元素",
+   "icon": "UI_AvatarIcon_Tighnari",
+   "id": 10000069,
+   "items": [
+    "生长碧翡",
+    "蕈王钩喙",
+    "月莲",
+    "孢囊晶尘",
+    "「诤言」的哲学",
+    "万劫之真意"
+   ],
+   "name": "提纳里",
+   "star": 5,
+   "weapon": 12
+  },
+  "早柚": {
+   "aliases": [
+    "早柚",
+    "Sayu"
+   ],
+   "element": "风元素",
+   "icon": "UI_AvatarIcon_Sayu",
+   "id": 10000053,
+   "items": [
+    "自在松石",
+    "魔偶机心",
+    "晶化骨髓",
+    "原素花蜜",
+    "「天光」的哲学",
+    "鎏金之鳞"
+   ],
+   "name": "早柚",
+   "star": 4,
+   "weapon": 11
+  },
+  "杜林": {
+   "aliases": [
+    "杜林",
+    "Durin"
+   ],
+   "element": "火元素",
+   "icon": "UI_AvatarIcon_Durin",
+   "id": 10000123,
+   "items": [
+    "燃愿玛瑙",
+    "循环式军用月矩核心",
+    "霜盏花",
+    "霜镌的执凭",
+    "「诗文」的哲学",
+    "蚀灭的阳焰"
+   ],
+   "name": "杜林",
+   "star": 5,
+   "weapon": 1
+  },
+  "林尼": {
+   "aliases": [
+    "林尼",
+    "Lyney"
+   ],
+   "element": "火元素",
+   "icon": "UI_AvatarIcon_Liney",
+   "id": 10000084,
+   "items": [
+    "燃愿玛瑙",
+    "帝皇的决断",
+    "虹彩蔷薇",
+    "尉官的徽记",
+    "「公平」的哲学",
+    "原初绿洲之初绽"
+   ],
+   "name": "林尼",
+   "star": 5,
+   "weapon": 12
+  },
+  "枫原万叶": {
+   "aliases": [
+    "枫原万叶",
+    "KaedeharaKazuha",
+    "万叶"
+   ],
+   "element": "风元素",
+   "icon": "UI_AvatarIcon_Kazuha",
+   "id": 10000047,
+   "items": [
+    "自在松石",
+    "魔偶机心",
+    "海灵芝",
+    "攫金鸦印",
+    "「勤劳」的哲学",
+    "鎏金之鳞"
+   ],
+   "name": "枫原万叶",
+   "star": 5,
+   "weapon": 1
+  },
+  "柯莱": {
+   "aliases": [
+    "柯莱",
+    "Collei"
+   ],
+   "element": "草元素",
+   "icon": "UI_AvatarIcon_Collei",
+   "id": 10000067,
+   "items": [
+    "生长碧翡",
+    "蕈王钩喙",
+    "树王圣体菇",
+    "历战的箭簇",
+    "「笃行」的哲学",
+    "祸神之禊泪"
+   ],
+   "name": "柯莱",
+   "star": 4,
+   "weapon": 12
+  },
+  "桑多涅": {
+   "aliases": [
+    "桑多涅",
+    "Sandrone"
+   ],
+   "element": "冰元素",
+   "icon": "UI_AvatarIcon_MarionetteNew",
+   "id": 10000133,
+   "items": [
+    "哀叙冰玉",
+    "堕天的落羽",
+    "子探测单元",
+    "精制机轴",
+    "「浪迹」的哲学",
+    "狂人的约束"
+   ],
+   "name": "桑多涅",
+   "star": 5,
+   "weapon": 11
+  },
+  "梦见月瑞希": {
+   "aliases": [
+    "梦见月瑞希",
+    "YumemizukiMizuki"
+   ],
+   "element": "风元素",
+   "icon": "UI_AvatarIcon_Mizuki",
+   "id": 10000109,
+   "items": [
+    "自在松石",
+    "谜土的护符",
+    "海灵芝",
+    "名刀镡",
+    "「浮世」的哲学",
+    "残火灯烛"
+   ],
+   "name": "梦见月瑞希",
+   "star": 5,
+   "weapon": 10
+  },
+  "欧洛伦": {
+   "aliases": [
+    "欧洛伦",
+    "Ororon"
+   ],
+   "element": "雷元素",
+   "icon": "UI_AvatarIcon_Olorun",
+   "id": 10000105,
+   "items": [
+    "最胜紫晶",
+    "受祝所缚之印",
+    "微光角菌",
+    "横行霸者的利齿",
+    "「焚燔」的哲学",
+    "无光丝线"
+   ],
+   "name": "欧洛伦",
+   "star": 4,
+   "weapon": 12
+  },
+  "法尔伽": {
+   "aliases": [
+    "法尔伽",
+    "Varka"
+   ],
+   "element": "风元素",
+   "icon": "UI_AvatarIcon_Varka",
+   "id": 10000128,
+   "items": [
+    "自在松石",
+    "棱光的断尾",
+    "钩钩果",
+    "精制机轴",
+    "「自由」的哲学",
+    "升扬样本·战车"
+   ],
+   "name": "法尔伽",
+   "star": 5,
+   "weapon": 11
+  },
+  "流浪者": {
+   "aliases": [
+    "流浪者",
+    "Wanderer",
+    "散兵"
+   ],
+   "element": "风元素",
+   "icon": "UI_AvatarIcon_Wanderer",
+   "id": 10000075,
+   "items": [
+    "自在松石",
+    "永续机芯",
+    "树王圣体菇",
+    "名刀镡",
+    "「笃行」的哲学",
+    "空行的虚铃"
+   ],
+   "name": "流浪者",
+   "star": 5,
+   "weapon": 10
+  },
+  "温迪": {
+   "aliases": [
+    "温迪",
+    "Venti",
+    "风神"
+   ],
+   "element": "风元素",
+   "icon": "UI_AvatarIcon_Venti",
+   "id": 10000022,
+   "items": [
+    "自在松石",
+    "飓风之种",
+    "塞西莉亚花",
+    "史莱姆原浆",
+    "「诗文」的哲学",
+    "北风之尾"
+   ],
+   "name": "温迪",
+   "star": 5,
+   "weapon": 12
+  },
+  "烟绯": {
+   "aliases": [
+    "烟绯",
+    "Yanfei"
+   ],
+   "element": "火元素",
+   "icon": "UI_AvatarIcon_Feiyan",
+   "id": 10000048,
+   "items": [
+    "燃愿玛瑙",
+    "未熟之玉",
+    "夜泊石",
+    "攫金鸦印",
+    "「黄金」的哲学",
+    "血玉之枝"
+   ],
+   "name": "烟绯",
+   "star": 4,
+   "weapon": 10
+  },
+  "爱可菲": {
+   "aliases": [
+    "爱可菲",
+    "Escoffier"
+   ],
+   "element": "冰元素",
+   "icon": "UI_AvatarIcon_Escoffier",
+   "id": 10000112,
+   "items": [
+    "哀叙冰玉",
+    "秘源积气喉",
+    "苍晶螺",
+    "奇械机芯齿轮",
+    "「正义」的哲学",
+    "蚀灭的灵犀"
+   ],
+   "name": "爱可菲",
+   "star": 5,
+   "weapon": 13
+  },
+  "爱诺": {
+   "aliases": [
+    "爱诺",
+    "Aino"
+   ],
+   "element": "水元素",
+   "icon": "UI_AvatarIcon_Aino",
+   "id": 10000121,
+   "items": [
+    "涤净青金",
+    "精密型月矩力冲鸭模具",
+    "便携轴承",
+    "精制机轴",
+    "「乐园」的哲学",
+    "丝织之羽"
+   ],
+   "name": "爱诺",
+   "star": 4,
+   "weapon": 11
+  },
+  "玛拉妮": {
+   "aliases": [
+    "玛拉妮",
+    "Mualani"
+   ],
+   "element": "水元素",
+   "icon": "UI_AvatarIcon_Mualani",
+   "id": 10000102,
+   "items": [
+    "涤净青金",
+    "受祝所缚之印",
+    "浪沫羽鳃",
+    "龙冠武士的金哨",
+    "「角逐」的哲学",
+    "无光质块"
+   ],
+   "name": "玛拉妮",
+   "star": 5,
+   "weapon": 10
+  },
+  "玛薇卡": {
+   "aliases": [
+    "玛薇卡",
+    "Mavuika",
+    "火神"
+   ],
+   "element": "火元素",
+   "icon": "UI_AvatarIcon_Mavuika",
+   "id": 10000106,
+   "items": [
+    "燃愿玛瑙",
+    "秘刻金纹的源核",
+    "枯叶紫英",
+    "龙冠武士的金哨",
+    "「角逐」的哲学",
+    "蚀灭的灵犀"
+   ],
+   "name": "玛薇卡",
+   "star": 5,
+   "weapon": 11
+  },
+  "珊瑚宫心海": {
+   "aliases": [
+    "珊瑚宫心海",
+    "SangonomiyaKokomi",
+    "心海"
+   ],
+   "element": "水元素",
+   "icon": "UI_AvatarIcon_Kokomi",
+   "id": 10000054,
+   "items": [
+    "涤净青金",
+    "排异之露",
+    "珊瑚真珠",
+    "浮游晶化核",
+    "「浮世」的哲学",
+    "狱火之蝶"
+   ],
+   "name": "珊瑚宫心海",
+   "star": 5,
+   "weapon": 10
+  },
+  "珐露珊": {
+   "aliases": [
+    "珐露珊",
+    "Faruzan"
+   ],
+   "element": "风元素",
+   "icon": "UI_AvatarIcon_Faruzan",
+   "id": 10000076,
+   "items": [
+    "自在松石",
+    "导光四面体",
+    "赤念果",
+    "织金红绸",
+    "「诤言」的哲学",
+    "傀儡的悬丝"
+   ],
+   "name": "珐露珊",
+   "star": 4,
+   "weapon": 12
+  },
+  "班尼特": {
+   "aliases": [
+    "班尼特",
+    "Bennett",
+    "班神"
+   ],
+   "element": "火元素",
+   "icon": "UI_AvatarIcon_Bennett",
+   "id": 10000032,
+   "items": [
+    "燃愿玛瑙",
+    "常燃火种",
+    "风车菊",
+    "攫金鸦印",
+    "「抗争」的哲学",
+    "东风之翎"
+   ],
+   "name": "班尼特",
+   "star": 4,
+   "weapon": 1
+  },
+  "琳妮特": {
+   "aliases": [
+    "琳妮特",
+    "Lynette"
+   ],
+   "element": "风元素",
+   "icon": "UI_AvatarIcon_Linette",
+   "id": 10000083,
+   "items": [
+    "自在松石",
+    "奇械发条备件·歌裴莉娅",
+    "柔灯铃",
+    "奇械机芯齿轮",
+    "「秩序」的哲学",
+    "亘古树海之一瞬"
+   ],
+   "name": "琳妮特",
+   "star": 4,
+   "weapon": 1
+  },
+  "琴": {
+   "aliases": [
+    "琴",
+    "Jean"
+   ],
+   "element": "风元素",
+   "icon": "UI_AvatarIcon_Qin",
+   "id": 10000003,
+   "items": [
+    "自在松石",
+    "飓风之种",
+    "蒲公英籽",
+    "不祥的面具",
+    "「抗争」的哲学",
+    "东风之翎"
+   ],
+   "name": "琴",
+   "star": 5,
+   "weapon": 1
+  },
+  "瑶瑶": {
+   "aliases": [
+    "瑶瑶",
+    "Yaoyao"
+   ],
+   "element": "草元素",
+   "icon": "UI_AvatarIcon_Yaoyao",
+   "id": 10000077,
+   "items": [
+    "生长碧翡",
+    "灭诤草蔓",
+    "绝云椒椒",
+    "史莱姆原浆",
+    "「勤劳」的哲学",
+    "空行的虚铃"
+   ],
+   "name": "瑶瑶",
+   "star": 4,
+   "weapon": 13
+  },
+  "瓦雷莎": {
+   "aliases": [
+    "瓦雷莎",
+    "Varesa"
+   ],
+   "element": "雷元素",
+   "icon": "UI_AvatarIcon_Varesa",
+   "id": 10000111,
+   "items": [
+    "最胜紫晶",
+    "龙像的无智核",
+    "云岩裂叶",
+    "横行霸者的利齿",
+    "「纷争」的哲学",
+    "蚀灭的鳞羽"
+   ],
+   "name": "瓦雷莎",
+   "star": 5,
+   "weapon": 10
+  },
+  "甘雨": {
+   "aliases": [
+    "甘雨",
+    "Ganyu"
+   ],
+   "element": "冰元素",
+   "icon": "UI_AvatarIcon_Ganyu",
+   "id": 10000037,
+   "items": [
+    "哀叙冰玉",
+    "极寒之核",
+    "清心",
+    "原素花蜜",
+    "「勤劳」的哲学",
+    "武炼之魂·孤影"
+   ],
+   "name": "甘雨",
+   "star": 5,
+   "weapon": 12
+  },
+  "申鹤": {
+   "aliases": [
+    "申鹤",
+    "Shenhe"
+   ],
+   "element": "冰元素",
+   "icon": "UI_AvatarIcon_Shenhe",
+   "id": 10000063,
+   "items": [
+    "哀叙冰玉",
+    "龙嗣伪鳍",
+    "清心",
+    "原素花蜜",
+    "「繁荣」的哲学",
+    "狱火之蝶"
+   ],
+   "name": "申鹤",
+   "star": 5,
+   "weapon": 13
+  },
+  "白术": {
+   "aliases": [
+    "白术",
+    "Baizhu"
+   ],
+   "element": "草元素",
+   "icon": "UI_AvatarIcon_Baizhuer",
+   "id": 10000082,
+   "items": [
+    "生长碧翡",
+    "常暗圆环",
+    "琉璃袋",
+    "孢囊晶尘",
+    "「黄金」的哲学",
+    "生长天地之蕨草"
+   ],
+   "name": "白术",
+   "star": 5,
+   "weapon": 10
+  },
+  "砂糖": {
+   "aliases": [
+    "砂糖",
+    "Sucrose"
+   ],
+   "element": "风元素",
+   "icon": "UI_AvatarIcon_Sucrose",
+   "id": 10000043,
+   "items": [
+    "自在松石",
+    "飓风之种",
+    "风车菊",
+    "原素花蜜",
+    "「自由」的哲学",
+    "北风的魂匣"
+   ],
+   "name": "砂糖",
+   "star": 4,
+   "weapon": 10
+  },
+  "神里绫人": {
+   "aliases": [
+    "神里绫人",
+    "KamisatoAyato",
+    "绫人"
+   ],
+   "element": "水元素",
+   "icon": "UI_AvatarIcon_Ayato",
+   "id": 10000066,
+   "items": [
+    "涤净青金",
+    "排异之露",
+    "绯樱绣球",
+    "名刀镡",
+    "「风雅」的哲学",
+    "凶将之手眼"
+   ],
+   "name": "神里绫人",
+   "star": 5,
+   "weapon": 1
+  },
+  "神里绫华": {
+   "aliases": [
+    "神里绫华",
+    "KamisatoAyaka",
+    "绫华",
+    "神里"
+   ],
+   "element": "冰元素",
+   "icon": "UI_AvatarIcon_Ayaka",
+   "id": 10000002,
+   "items": [
+    "哀叙冰玉",
+    "恒常机关之心",
+    "绯樱绣球",
+    "名刀镡",
+    "「风雅」的哲学",
+    "血玉之枝"
+   ],
+   "name": "神里绫华",
+   "star": 5,
+   "weapon": 1
+  },
+  "米卡": {
+   "aliases": [
+    "米卡",
+    "Mika"
+   ],
+   "element": "冰元素",
+   "icon": "UI_AvatarIcon_Mika",
+   "id": 10000080,
+   "items": [
+    "哀叙冰玉",
+    "苍砾蕊羽",
+    "钩钩果",
+    "尉官的徽记",
+    "「诗文」的哲学",
+    "无心的渊镜"
+   ],
+   "name": "米卡",
+   "star": 4,
+   "weapon": 13
+  },
+  "纳西妲": {
+   "aliases": [
+    "纳西妲",
+    "Nahida",
+    "草神",
+    "小草神",
+    "草萝莉"
+   ],
+   "element": "草元素",
+   "icon": "UI_AvatarIcon_Nahida",
+   "id": 10000073,
+   "items": [
+    "生长碧翡",
+    "灭诤草蔓",
+    "劫波莲",
+    "孢囊晶尘",
+    "「巧思」的哲学",
+    "傀儡的悬丝"
+   ],
+   "name": "纳西妲",
+   "star": 5,
+   "weapon": 10
+  },
+  "绮良良": {
+   "aliases": [
+    "绮良良",
+    "Kirara"
+   ],
+   "element": "草元素",
+   "icon": "UI_AvatarIcon_Momoka",
+   "id": 10000061,
+   "items": [
+    "生长碧翡",
+    "常暗圆环",
+    "天云草实",
+    "浮游晶化核",
+    "「浮世」的哲学",
+    "亘古树海之一瞬"
+   ],
+   "name": "绮良良",
+   "star": 4,
+   "weapon": 1
+  },
+  "罗莎莉亚": {
+   "aliases": [
+    "罗莎莉亚",
+    "Rosaria"
+   ],
+   "element": "冰元素",
+   "icon": "UI_AvatarIcon_Rosaria",
+   "id": 10000045,
+   "items": [
+    "哀叙冰玉",
+    "极寒之核",
+    "落落莓",
+    "尉官的徽记",
+    "「诗文」的哲学",
+    "武炼之魂·孤影"
+   ],
+   "name": "罗莎莉亚",
+   "star": 4,
+   "weapon": 13
+  },
+  "胡桃": {
+   "aliases": [
+    "胡桃",
+    "HuTao"
+   ],
+   "element": "火元素",
+   "icon": "UI_AvatarIcon_Hutao",
+   "id": 10000046,
+   "items": [
+    "燃愿玛瑙",
+    "未熟之玉",
+    "霓裳花",
+    "原素花蜜",
+    "「勤劳」的哲学",
+    "魔王之刃·残片"
+   ],
+   "name": "胡桃",
+   "star": 5,
+   "weapon": 13
+  },
+  "艾尔海森": {
+   "aliases": [
+    "艾尔海森",
+    "Alhaitham",
+    "海森"
+   ],
+   "element": "草元素",
+   "icon": "UI_AvatarIcon_Alhatham",
+   "id": 10000078,
+   "items": [
+    "生长碧翡",
+    "苍砾蕊羽",
+    "沙脂蛹",
+    "织金红绸",
+    "「巧思」的哲学",
+    "无心的渊镜"
+   ],
+   "name": "艾尔海森",
+   "star": 5,
+   "weapon": 1
+  },
+  "艾梅莉埃": {
+   "aliases": [
+    "艾梅莉埃",
+    "Emilie"
+   ],
+   "element": "草元素",
+   "icon": "UI_AvatarIcon_Emilie",
+   "id": 10000099,
+   "items": [
+    "生长碧翡",
+    "金色旋律的断章",
+    "湖光铃兰",
+    "奇械机芯齿轮",
+    "「秩序」的哲学",
+    "丝织之羽"
+   ],
+   "name": "艾梅莉埃",
+   "star": 5,
+   "weapon": 13
+  },
+  "芙宁娜": {
+   "aliases": [
+    "芙宁娜",
+    "Furina",
+    "水神",
+    "芙芙"
+   ],
+   "element": "水元素",
+   "icon": "UI_AvatarIcon_Furina",
+   "id": 10000089,
+   "items": [
+    "涤净青金",
+    "未能达成超越之水",
+    "湖光铃兰",
+    "原素花蜜",
+    "「正义」的哲学",
+    "无光质块"
+   ],
+   "name": "芙宁娜",
+   "star": 5,
+   "weapon": 1
+  },
+  "芭芭拉": {
+   "aliases": [
+    "芭芭拉",
+    "Barbara"
+   ],
+   "element": "水元素",
+   "icon": "UI_AvatarIcon_Barbara",
+   "id": 10000014,
+   "items": [
+    "涤净青金",
+    "净水之心",
+    "慕风蘑菇",
+    "禁咒绘卷",
+    "「自由」的哲学",
+    "北风之环"
+   ],
+   "name": "芭芭拉",
+   "star": 4,
+   "weapon": 10
+  },
+  "茜特菈莉": {
+   "aliases": [
+    "茜特菈莉",
+    "Citlali",
+    "奶奶"
+   ],
+   "element": "冰元素",
+   "icon": "UI_AvatarIcon_Citlali",
+   "id": 10000107,
+   "items": [
+    "哀叙冰玉",
+    "谜土的护符",
+    "青蜜莓",
+    "横行霸者的利齿",
+    "「焚燔」的哲学",
+    "否定裁断"
+   ],
+   "name": "茜特菈莉",
+   "star": 5,
+   "weapon": 10
+  },
+  "荒泷一斗": {
+   "aliases": [
+    "荒泷一斗",
+    "AratakiItto",
+    "一斗"
+   ],
+   "element": "岩元素",
+   "icon": "UI_AvatarIcon_Itto",
+   "id": 10000057,
+   "items": [
+    "坚牢黄玉",
+    "兽境王器",
+    "鬼兜虫",
+    "史莱姆原浆",
+    "「风雅」的哲学",
+    "灰烬之心"
+   ],
+   "name": "荒泷一斗",
+   "star": 5,
+   "weapon": 11
+  },
+  "莉奈娅": {
+   "aliases": [
+    "莉奈娅",
+    "Linnea"
+   ],
+   "element": "岩元素",
+   "icon": "UI_AvatarIcon_Linnea",
+   "id": 10000130,
+   "items": [
+    "坚牢黄玉",
+    "堕天的落羽",
+    "空羽蛾",
+    "霜镌的执凭",
+    "「浪迹」的哲学",
+    "异端的瓶剂"
+   ],
+   "name": "莉奈娅",
+   "star": 5,
+   "weapon": 12
+  },
+  "莫娜": {
+   "aliases": [
+    "莫娜",
+    "Mona"
+   ],
+   "element": "水元素",
+   "icon": "UI_AvatarIcon_Mona",
+   "id": 10000041,
+   "items": [
+    "涤净青金",
+    "净水之心",
+    "慕风蘑菇",
+    "原素花蜜",
+    "「抗争」的哲学",
+    "北风之环"
+   ],
+   "name": "莫娜",
+   "star": 5,
+   "weapon": 10
+  },
+  "莱依拉": {
+   "aliases": [
+    "莱依拉",
+    "Layla"
+   ],
+   "element": "冰元素",
+   "icon": "UI_AvatarIcon_Layla",
+   "id": 10000074,
+   "items": [
+    "哀叙冰玉",
+    "永续机芯",
+    "月莲",
+    "禁咒绘卷",
+    "「巧思」的哲学",
+    "无心的渊镜"
+   ],
+   "name": "莱依拉",
+   "star": 4,
+   "weapon": 1
+  },
+  "莱欧斯利": {
+   "aliases": [
+    "莱欧斯利",
+    "Wriothesley"
+   ],
+   "element": "冰元素",
+   "icon": "UI_AvatarIcon_Wriothesley",
+   "id": 10000086,
+   "items": [
+    "哀叙冰玉",
+    "「图比昂装置」",
+    "子探测单元",
+    "奇械机芯齿轮",
+    "「秩序」的哲学",
+    "原初绿洲之初绽"
+   ],
+   "name": "莱欧斯利",
+   "star": 5,
+   "weapon": 10
+  },
+  "菈乌玛": {
+   "aliases": [
+    "菈乌玛",
+    "Lauma"
+   ],
+   "element": "草元素",
+   "icon": "UI_AvatarIcon_Lauma",
+   "id": 10000119,
+   "items": [
+    "生长碧翡",
+    "承光的鳞羽",
+    "月落银",
+    "霜镌的执凭",
+    "「月光」的哲学",
+    "蚀灭的鳞羽"
+   ],
+   "name": "菈乌玛",
+   "star": 5,
+   "weapon": 10
+  },
+  "菲林斯": {
+   "aliases": [
+    "菲林斯",
+    "Flins"
+   ],
+   "element": "雷元素",
+   "icon": "UI_AvatarIcon_Flins",
+   "id": 10000120,
+   "items": [
+    "最胜紫晶",
+    "精密型月矩力冲鸭模具",
+    "霜盏花",
+    "精制机轴",
+    "「浪迹」的哲学",
+    "升扬样本·王族"
+   ],
+   "name": "菲林斯",
+   "star": 5,
+   "weapon": 13
+  },
+  "菲米尼": {
+   "aliases": [
+    "菲米尼",
+    "Freminet"
+   ],
+   "element": "冰元素",
+   "icon": "UI_AvatarIcon_Freminet",
+   "id": 10000085,
+   "items": [
+    "哀叙冰玉",
+    "奇械发条备件·科培琉司",
+    "海露花",
+    "异色结晶石",
+    "「正义」的哲学",
+    "生长天地之蕨草"
+   ],
+   "name": "菲米尼",
+   "star": 4,
+   "weapon": 11
+  },
+  "菲谢尔": {
+   "aliases": [
+    "菲谢尔",
+    "Fischl",
+    "皇女"
+   ],
+   "element": "雷元素",
+   "icon": "UI_AvatarIcon_Fischl",
+   "id": 10000031,
+   "items": [
+    "最胜紫晶",
+    "雷光棱镜",
+    "小灯草",
+    "历战的箭簇",
+    "「诗文」的哲学",
+    "北风的魂匣"
+   ],
+   "name": "菲谢尔",
+   "star": 4,
+   "weapon": 12
+  },
+  "蓝砚": {
+   "aliases": [
+    "蓝砚",
+    "LanYan"
+   ],
+   "element": "风元素",
+   "icon": "UI_AvatarIcon_Lanyan",
+   "id": 10000108,
+   "items": [
+    "自在松石",
+    "秘刻金纹的源核",
+    "清水玉",
+    "原素花蜜",
+    "「勤劳」的哲学",
+    "蚀灭的阳焰"
+   ],
+   "name": "蓝砚",
+   "star": 4,
+   "weapon": 10
+  },
+  "行秋": {
+   "aliases": [
+    "行秋",
+    "Xingqiu"
+   ],
+   "element": "水元素",
+   "icon": "UI_AvatarIcon_Xingqiu",
+   "id": 10000025,
+   "items": [
+    "涤净青金",
+    "净水之心",
+    "霓裳花",
+    "不祥的面具",
+    "「黄金」的哲学",
+    "北风之尾"
+   ],
+   "name": "行秋",
+   "star": 4,
+   "weapon": 1
+  },
+  "诺艾尔": {
+   "aliases": [
+    "诺艾尔",
+    "Noelle",
+    "女仆"
+   ],
+   "element": "岩元素",
+   "icon": "UI_AvatarIcon_Noel",
+   "id": 10000034,
+   "items": [
+    "坚牢黄玉",
+    "玄岩之塔",
+    "落落莓",
+    "不祥的面具",
+    "「抗争」的哲学",
+    "东风之爪"
+   ],
+   "name": "诺艾尔",
+   "star": 4,
+   "weapon": 11
+  },
+  "赛索斯": {
+   "aliases": [
+    "赛索斯",
+    "Sethos"
+   ],
+   "element": "雷元素",
+   "icon": "UI_AvatarIcon_Sethos",
+   "id": 10000097,
+   "items": [
+    "最胜紫晶",
+    "凝云鳞甲",
+    "万相石",
+    "织金红绸",
+    "「笃行」的哲学",
+    "空行的虚铃"
+   ],
+   "name": "赛索斯",
+   "star": 4,
+   "weapon": 12
+  },
+  "辛焱": {
+   "aliases": [
+    "辛焱",
+    "Xinyan"
+   ],
+   "element": "火元素",
+   "icon": "UI_AvatarIcon_Xinyan",
+   "id": 10000044,
+   "items": [
+    "燃愿玛瑙",
+    "常燃火种",
+    "琉璃袋",
+    "攫金鸦印",
+    "「黄金」的哲学",
+    "吞天之鲸·只角"
+   ],
+   "name": "辛焱",
+   "star": 4,
+   "weapon": 11
+  },
+  "达达利亚": {
+   "aliases": [
+    "达达利亚",
+    "Tartaglia",
+    "公子"
+   ],
+   "element": "水元素",
+   "icon": "UI_AvatarIcon_Tartaglia",
+   "id": 10000033,
+   "items": [
+    "涤净青金",
+    "净水之心",
+    "星螺",
+    "尉官的徽记",
+    "「自由」的哲学",
+    "魔王之刃·残片"
+   ],
+   "name": "达达利亚",
+   "star": 5,
+   "weapon": 12
+  },
+  "迪卢克": {
+   "aliases": [
+    "迪卢克",
+    "Diluc",
+    "卢姥爷",
+    "迪老爷"
+   ],
+   "element": "火元素",
+   "icon": "UI_AvatarIcon_Diluc",
+   "id": 10000016,
+   "items": [
+    "燃愿玛瑙",
+    "常燃火种",
+    "小灯草",
+    "尉官的徽记",
+    "「抗争」的哲学",
+    "东风之翎"
+   ],
+   "name": "迪卢克",
+   "star": 5,
+   "weapon": 11
+  },
+  "迪希雅": {
+   "aliases": [
+    "迪希雅",
+    "Dehya"
+   ],
+   "element": "火元素",
+   "icon": "UI_AvatarIcon_Dehya",
+   "id": 10000079,
+   "items": [
+    "燃愿玛瑙",
+    "导光四面体",
+    "沙脂蛹",
+    "织金红绸",
+    "「笃行」的哲学",
+    "傀儡的悬丝"
+   ],
+   "name": "迪希雅",
+   "star": 5,
+   "weapon": 11
+  },
+  "那维莱特": {
+   "aliases": [
+    "那维莱特",
+    "Neuvillette",
+    "龙王",
+    "水龙王",
+    "那维"
+   ],
+   "element": "水元素",
+   "icon": "UI_AvatarIcon_Neuvillette",
+   "id": 10000087,
+   "items": [
+    "涤净青金",
+    "原海麟角",
+    "幽光星星",
+    "异色结晶石",
+    "「公平」的哲学",
+    "亘古树海之一瞬"
+   ],
+   "name": "那维莱特",
+   "star": 5,
+   "weapon": 10
+  },
+  "重云": {
+   "aliases": [
+    "重云",
+    "Chongyun"
+   ],
+   "element": "冰元素",
+   "icon": "UI_AvatarIcon_Chongyun",
+   "id": 10000036,
+   "items": [
+    "哀叙冰玉",
+    "极寒之核",
+    "石珀",
+    "不祥的面具",
+    "「勤劳」的哲学",
+    "东风的吐息"
+   ],
+   "name": "重云",
+   "star": 4,
+   "weapon": 11
+  },
+  "钟离": {
+   "aliases": [
+    "钟离",
+    "Zhongli",
+    "岩神",
+    "帝君",
+    "岩王帝君",
+    "钟老爷子"
+   ],
+   "element": "岩元素",
+   "icon": "UI_AvatarIcon_Zhongli",
+   "id": 10000030,
+   "items": [
+    "坚牢黄玉",
+    "玄岩之塔",
+    "石珀",
+    "史莱姆原浆",
+    "「黄金」的哲学",
+    "吞天之鲸·只角"
+   ],
+   "name": "钟离",
+   "star": 5,
+   "weapon": 13
+  },
+  "闲云": {
+   "aliases": [
+    "闲云",
+    "Xianyun",
+    "留云"
+   ],
+   "element": "风元素",
+   "icon": "UI_AvatarIcon_Liuyun",
+   "id": 10000093,
+   "items": [
+    "自在松石",
+    "凝云鳞甲",
+    "清水玉",
+    "禁咒绘卷",
+    "「黄金」的哲学",
+    "无光涡眼"
+   ],
+   "name": "闲云",
+   "star": 5,
+   "weapon": 10
+  },
+  "阿蕾奇诺": {
+   "aliases": [
+    "阿蕾奇诺",
+    "Arlecchino",
+    "仆人"
+   ],
+   "element": "火元素",
+   "icon": "UI_AvatarIcon_Arlecchino",
+   "id": 10000096,
+   "items": [
+    "燃愿玛瑙",
+    "金色旋律的断章",
+    "虹彩蔷薇",
+    "尉官的徽记",
+    "「秩序」的哲学",
+    "残火灯烛"
+   ],
+   "name": "阿蕾奇诺",
+   "star": 5,
+   "weapon": 13
+  },
+  "阿贝多": {
+   "aliases": [
+    "阿贝多",
+    "Albedo"
+   ],
+   "element": "岩元素",
+   "icon": "UI_AvatarIcon_Albedo",
+   "id": 10000038,
+   "items": [
+    "坚牢黄玉",
+    "玄岩之塔",
+    "塞西莉亚花",
+    "禁咒绘卷",
+    "「诗文」的哲学",
+    "吞天之鲸·只角"
+   ],
+   "name": "阿贝多",
+   "star": 5,
+   "weapon": 1
+  },
+  "雅珂达": {
+   "aliases": [
+    "雅珂达",
+    "Jahoda"
+   ],
+   "element": "风元素",
+   "icon": "UI_AvatarIcon_Jahoda",
+   "id": 10000124,
+   "items": [
+    "自在松石",
+    "承光的鳞羽",
+    "便携轴承",
+    "精制机轴",
+    "「浪迹」的哲学",
+    "升扬样本·骑士"
+   ],
+   "name": "雅珂达",
+   "star": 4,
+   "weapon": 12
+  },
+  "雷泽": {
+   "aliases": [
+    "雷泽",
+    "Razor"
+   ],
+   "element": "雷元素",
+   "icon": "UI_AvatarIcon_Razor",
+   "id": 10000020,
+   "items": [
+    "最胜紫晶",
+    "雷光棱镜",
+    "钩钩果",
+    "不祥的面具",
+    "「抗争」的哲学",
+    "东风之爪"
+   ],
+   "name": "雷泽",
+   "star": 4,
+   "weapon": 11
+  },
+  "雷电将军": {
+   "aliases": [
+    "雷电将军",
+    "RaidenShogun",
+    "雷神",
+    "影",
+    "雷电影",
+    "将军",
+    "雷军"
+   ],
+   "element": "雷元素",
+   "icon": "UI_AvatarIcon_Shougun",
+   "id": 10000052,
+   "items": [
+    "最胜紫晶",
+    "雷霆数珠",
+    "天云草实",
+    "名刀镡",
+    "「天光」的哲学",
+    "熔毁之刻"
+   ],
+   "name": "雷电将军",
+   "star": 5,
+   "weapon": 13
+  },
+  "香菱": {
+   "aliases": [
+    "香菱",
+    "Xiangling"
+   ],
+   "element": "火元素",
+   "icon": "UI_AvatarIcon_Xiangling",
+   "id": 10000023,
+   "items": [
+    "燃愿玛瑙",
+    "常燃火种",
+    "绝云椒椒",
+    "史莱姆原浆",
+    "「勤劳」的哲学",
+    "东风之爪"
+   ],
+   "name": "香菱",
+   "star": 4,
+   "weapon": 13
+  },
+  "魈": {
+   "aliases": [
+    "魈",
+    "Xiao"
+   ],
+   "element": "风元素",
+   "icon": "UI_AvatarIcon_Xiao",
+   "id": 10000026,
+   "items": [
+    "自在松石",
+    "未熟之玉",
+    "清心",
+    "史莱姆原浆",
+    "「繁荣」的哲学",
+    "武炼之魂·孤影"
+   ],
+   "name": "魈",
+   "star": 5,
+   "weapon": 13
+  },
+  "鹿野院平藏": {
+   "aliases": [
+    "鹿野院平藏",
+    "ShikanoinHeizou"
+   ],
+   "element": "风元素",
+   "icon": "UI_AvatarIcon_Heizo",
+   "id": 10000059,
+   "items": [
+    "自在松石",
+    "符纹之齿",
+    "鬼兜虫",
+    "攫金鸦印",
+    "「浮世」的哲学",
+    "万劫之真意"
+   ],
+   "name": "鹿野院平藏",
+   "star": 4,
+   "weapon": 10
+  }
+ },
+ "domains": {
+  "乐园": {
+   "name": "无光的深都",
+   "row": 2
+  },
+  "今昔剧画": {
+   "name": "砂流之庭",
+   "row": 3
+  },
+  "公平": {
+   "name": "苍白的遗荣",
+   "row": 1
+  },
+  "凛雪帝皇": {
+   "name": "妄念的创痕",
+   "row": 3
+  },
+  "凛风奔狼": {
+   "name": "塞西莉亚苗圃",
+   "row": 2
+  },
+  "勤劳": {
+   "name": "太山府",
+   "row": 2
+  },
+  "坚忍": {
+   "name": "荒坠的圣迹",
+   "row": 2
+  },
+  "天光": {
+   "name": "堇色之庭",
+   "row": 3
+  },
+  "奇巧秘器": {
+   "name": "失落的月庭",
+   "row": 1
+  },
+  "孤云寒林": {
+   "name": "震雷连山密宫",
+   "row": 1
+  },
+  "巧思": {
+   "name": "昏识塔",
+   "row": 2
+  },
+  "悠古弦音": {
+   "name": "深潮的余响",
+   "row": 1
+  },
+  "慈爱": {
+   "name": "荒坠的圣迹",
+   "row": 1
+  },
+  "抗争": {
+   "name": "忘却之峡",
+   "row": 2
+  },
+  "无垢之海": {
+   "name": "深潮的余响",
+   "row": 3
+  },
+  "月光": {
+   "name": "无光的深都",
+   "row": 1
+  },
+  "正义": {
+   "name": "苍白的遗荣",
+   "row": 2
+  },
+  "浪迹": {
+   "name": "无光的深都",
+   "row": 3
+  },
+  "浮世": {
+   "name": "堇色之庭",
+   "row": 1
+  },
+  "漆黑陨铁": {
+   "name": "震雷连山密宫",
+   "row": 3
+  },
+  "烈日威权": {
+   "name": "有顶塔",
+   "row": 3
+  },
+  "焚燔": {
+   "name": "蕴火的幽墟",
+   "row": 2
+  },
+  "狮牙斗士": {
+   "name": "塞西莉亚苗圃",
+   "row": 3
+  },
+  "神合秘烟": {
+   "name": "深古瞭望所",
+   "row": 3
+  },
+  "秩序": {
+   "name": "苍白的遗荣",
+   "row": 3
+  },
+  "笃行": {
+   "name": "昏识塔",
+   "row": 3
+  },
+  "繁荣": {
+   "name": "太山府",
+   "row": 1
+  },
+  "纯圣露滴": {
+   "name": "深潮的余响",
+   "row": 2
+  },
+  "纷争": {
+   "name": "蕴火的幽墟",
+   "row": 3
+  },
+  "终北遗嗣": {
+   "name": "失落的月庭",
+   "row": 3
+  },
+  "绿洲花园": {
+   "name": "有顶塔",
+   "row": 2
+  },
+  "自由": {
+   "name": "忘却之峡",
+   "row": 1
+  },
+  "苍星军势": {
+   "name": "妄念的创痕",
+   "row": 1
+  },
+  "荣光": {
+   "name": "荒坠的圣迹",
+   "row": 3
+  },
+  "藏窖灵浆": {
+   "name": "妄念的创痕",
+   "row": 2
+  },
+  "角逐": {
+   "name": "蕴火的幽墟",
+   "row": 1
+  },
+  "诗文": {
+   "name": "忘却之峡",
+   "row": 3
+  },
+  "诤言": {
+   "name": "昏识塔",
+   "row": 1
+  },
+  "谧林涓露": {
+   "name": "有顶塔",
+   "row": 1
+  },
+  "谵妄圣主": {
+   "name": "深古瞭望所",
+   "row": 2
+  },
+  "贡祭炽心": {
+   "name": "深古瞭望所",
+   "row": 1
+  },
+  "远海夷地": {
+   "name": "砂流之庭",
+   "row": 1
+  },
+  "长夜燧火": {
+   "name": "失落的月庭",
+   "row": 2
+  },
+  "雾海云间": {
+   "name": "震雷连山密宫",
+   "row": 2
+  },
+  "风雅": {
+   "name": "堇色之庭",
+   "row": 2
+  },
+  "高塔孤王": {
+   "name": "塞西莉亚苗圃",
+   "row": 1
+  },
+  "鸣神御灵": {
+   "name": "砂流之庭",
+   "row": 2
+  },
+  "黄金": {
+   "name": "太山府",
+   "row": 3
+  }
+ },
+ "materials": {
+  "100021": {
+   "category": "蒙德区域特产",
+   "icon": "UI_ItemIcon_100021",
+   "name": "钩钩果",
+   "rank": 1
+  },
+  "100022": {
+   "category": "蒙德区域特产",
+   "icon": "UI_ItemIcon_100022",
+   "name": "落落莓",
+   "rank": 1
+  },
+  "100023": {
+   "category": "蒙德区域特产",
+   "icon": "UI_ItemIcon_100023",
+   "name": "塞西莉亚花",
+   "rank": 1
+  },
+  "100024": {
+   "category": "蒙德区域特产",
+   "icon": "UI_ItemIcon_100024",
+   "name": "风车菊",
+   "rank": 1
+  },
+  "100025": {
+   "category": "蒙德区域特产",
+   "icon": "UI_ItemIcon_100025",
+   "name": "慕风蘑菇",
+   "rank": 1
+  },
+  "100027": {
+   "category": "璃月区域特产",
+   "icon": "UI_ItemIcon_100027",
+   "name": "绝云椒椒",
+   "rank": 1
+  },
+  "100028": {
+   "category": "璃月区域特产",
+   "icon": "UI_ItemIcon_100028",
+   "name": "夜泊石",
+   "rank": 1
+  },
+  "100029": {
+   "category": "璃月区域特产",
+   "icon": "UI_ItemIcon_100029",
+   "name": "霓裳花",
+   "rank": 1
+  },
+  "100030": {
+   "category": "璃月区域特产",
+   "icon": "UI_ItemIcon_100030",
+   "name": "琉璃百合",
+   "rank": 1
+  },
+  "100031": {
+   "category": "璃月区域特产",
+   "icon": "UI_ItemIcon_100031",
+   "name": "清心",
+   "rank": 1
+  },
+  "100033": {
+   "category": "璃月区域特产",
+   "icon": "UI_ItemIcon_100033",
+   "name": "星螺",
+   "rank": 1
+  },
+  "100034": {
+   "category": "璃月区域特产",
+   "icon": "UI_ItemIcon_100034",
+   "name": "琉璃袋",
+   "rank": 1
+  },
+  "100055": {
+   "category": "蒙德区域特产",
+   "icon": "UI_ItemIcon_100055",
+   "name": "小灯草",
+   "rank": 1
+  },
+  "100056": {
+   "category": "蒙德区域特产",
+   "icon": "UI_ItemIcon_100056",
+   "name": "嘟嘟莲",
+   "rank": 1
+  },
+  "100057": {
+   "category": "蒙德区域特产",
+   "icon": "UI_ItemIcon_100057",
+   "name": "蒲公英籽",
+   "rank": 1
+  },
+  "100058": {
+   "category": "璃月区域特产",
+   "icon": "UI_ItemIcon_100058",
+   "name": "石珀",
+   "rank": 1
+  },
+  "101201": {
+   "category": "稻妻区域特产",
+   "icon": "UI_ItemIcon_101201",
+   "name": "鬼兜虫",
+   "rank": 1
+  },
+  "101202": {
+   "category": "稻妻区域特产",
+   "icon": "UI_ItemIcon_101202",
+   "name": "绯樱绣球",
+   "rank": 1
+  },
+  "101203": {
+   "category": "稻妻区域特产",
+   "icon": "UI_ItemIcon_101203",
+   "name": "晶化骨髓",
+   "rank": 1
+  },
+  "101204": {
+   "category": "稻妻区域特产",
+   "icon": "UI_ItemIcon_101204",
+   "name": "血斛",
+   "rank": 1
+  },
+  "101205": {
+   "category": "稻妻区域特产",
+   "icon": "UI_ItemIcon_101205",
+   "name": "鸣草",
+   "rank": 1
+  },
+  "101206": {
+   "category": "稻妻区域特产",
+   "icon": "UI_ItemIcon_101206",
+   "name": "海灵芝",
+   "rank": 1
+  },
+  "101207": {
+   "category": "稻妻区域特产",
+   "icon": "UI_ItemIcon_101207",
+   "name": "珊瑚真珠",
+   "rank": 1
+  },
+  "101208": {
+   "category": "稻妻区域特产",
+   "icon": "UI_ItemIcon_101208",
+   "name": "天云草实",
+   "rank": 1
+  },
+  "101209": {
+   "category": "稻妻区域特产",
+   "icon": "UI_ItemIcon_101209",
+   "name": "幽灯蕈",
+   "rank": 1
+  },
+  "101213": {
+   "category": "须弥区域特产",
+   "icon": "UI_ItemIcon_101213",
+   "name": "树王圣体菇",
+   "rank": 1
+  },
+  "101214": {
+   "category": "须弥区域特产",
+   "icon": "UI_ItemIcon_101214",
+   "name": "帕蒂沙兰",
+   "rank": 1
+  },
+  "101215": {
+   "category": "须弥区域特产",
+   "icon": "UI_ItemIcon_101215",
+   "name": "月莲",
+   "rank": 1
+  },
+  "101217": {
+   "category": "须弥区域特产",
+   "icon": "UI_ItemIcon_101217",
+   "name": "劫波莲",
+   "rank": 1
+  },
+  "101220": {
+   "category": "须弥区域特产",
+   "icon": "UI_ItemIcon_101220",
+   "name": "赤念果",
+   "rank": 1
+  },
+  "101222": {
+   "category": "须弥区域特产",
+   "icon": "UI_ItemIcon_101222",
+   "name": "沙脂蛹",
+   "rank": 1
+  },
+  "101223": {
+   "category": "须弥区域特产",
+   "icon": "UI_ItemIcon_101223",
+   "name": "悼灵花",
+   "rank": 1
+  },
+  "101224": {
+   "category": "须弥区域特产",
+   "icon": "UI_ItemIcon_101224",
+   "name": "万相石",
+   "rank": 1
+  },
+  "101225": {
+   "category": "须弥区域特产",
+   "icon": "UI_ItemIcon_101225",
+   "name": "圣金虫",
+   "rank": 1
+  },
+  "101232": {
+   "category": "枫丹区域特产",
+   "icon": "UI_ItemIcon_101232",
+   "name": "苍晶螺",
+   "rank": 1
+  },
+  "101233": {
+   "category": "枫丹区域特产",
+   "icon": "UI_ItemIcon_101233",
+   "name": "海露花",
+   "rank": 1
+  },
+  "101235": {
+   "category": "枫丹区域特产",
+   "icon": "UI_ItemIcon_101235",
+   "name": "柔灯铃",
+   "rank": 1
+  },
+  "101236": {
+   "category": "枫丹区域特产",
+   "icon": "UI_ItemIcon_101236",
+   "name": "虹彩蔷薇",
+   "rank": 1
+  },
+  "101237": {
+   "category": "枫丹区域特产",
+   "icon": "UI_ItemIcon_101237",
+   "name": "幽光星星",
+   "rank": 1
+  },
+  "101238": {
+   "category": "枫丹区域特产",
+   "icon": "UI_ItemIcon_101238",
+   "name": "湖光铃兰",
+   "rank": 1
+  },
+  "101239": {
+   "category": "枫丹区域特产",
+   "icon": "UI_ItemIcon_101239",
+   "name": "子探测单元",
+   "rank": 1
+  },
+  "101240": {
+   "category": "枫丹区域特产",
+   "icon": "UI_ItemIcon_101240",
+   "name": "初露之源",
+   "rank": 1
+  },
+  "101241": {
+   "category": "璃月区域特产",
+   "icon": "UI_ItemIcon_101241",
+   "name": "清水玉",
+   "rank": 1
+  },
+  "101247": {
+   "category": "纳塔区域特产",
+   "icon": "UI_ItemIcon_101247",
+   "name": "浪沫羽鳃",
+   "rank": 1
+  },
+  "101248": {
+   "category": "纳塔区域特产",
+   "icon": "UI_ItemIcon_101248",
+   "name": "灼灼彩菊",
+   "rank": 1
+  },
+  "101249": {
+   "category": "纳塔区域特产",
+   "icon": "UI_ItemIcon_101249",
+   "name": "青蜜莓",
+   "rank": 1
+  },
+  "101250": {
+   "category": "纳塔区域特产",
+   "icon": "UI_ItemIcon_101250",
+   "name": "肉龙掌",
+   "rank": 1
+  },
+  "101252": {
+   "category": "纳塔区域特产",
+   "icon": "UI_ItemIcon_101252",
+   "name": "微光角菌",
+   "rank": 1
+  },
+  "101253": {
+   "category": "纳塔区域特产",
+   "icon": "UI_ItemIcon_101253",
+   "name": "枯叶紫英",
+   "rank": 1
+  },
+  "101254": {
+   "category": "纳塔区域特产",
+   "icon": "UI_ItemIcon_101254",
+   "name": "云岩裂叶",
+   "rank": 1
+  },
+  "101255": {
+   "category": "纳塔区域特产",
+   "icon": "UI_ItemIcon_101255",
+   "name": "琉鳞石",
+   "rank": 1
+  },
+  "101257": {
+   "category": "挪德卡莱区域特产",
+   "icon": "UI_ItemIcon_101257",
+   "name": "便携轴承",
+   "rank": 1
+  },
+  "101261": {
+   "category": "挪德卡莱区域特产",
+   "icon": "UI_ItemIcon_101261",
+   "name": "霜盏花",
+   "rank": 1
+  },
+  "101263": {
+   "category": "挪德卡莱区域特产",
+   "icon": "UI_ItemIcon_101263",
+   "name": "月落银",
+   "rank": 1
+  },
+  "101268": {
+   "category": "挪德卡莱区域特产",
+   "icon": "UI_ItemIcon_101266",
+   "name": "冬凌草",
+   "rank": 1
+  },
+  "101269": {
+   "category": "挪德卡莱区域特产",
+   "icon": "UI_ItemIcon_101269",
+   "name": "松珀香",
+   "rank": 1
+  },
+  "101270": {
+   "category": "挪德卡莱区域特产",
+   "icon": "UI_ItemIcon_101270",
+   "name": "凝月泪滴",
+   "rank": 1
+  },
+  "101272": {
+   "category": "蒙德区域特产",
+   "icon": "UI_ItemIcon_101272",
+   "name": "空羽蛾",
+   "rank": 1
+  },
+  "104001": {
+   "category": "角色经验素材",
+   "icon": "UI_ItemIcon_104001",
+   "name": "流浪者的经验",
+   "rank": 2
+  },
+  "104002": {
+   "category": "角色经验素材",
+   "icon": "UI_ItemIcon_104002",
+   "name": "冒险家的经验",
+   "rank": 3
+  },
+  "104003": {
+   "category": "角色经验素材",
+   "icon": "UI_ItemIcon_104003",
+   "name": "大英雄的经验",
+   "rank": 4
+  },
+  "104011": {
+   "category": "武器强化素材",
+   "icon": "UI_ItemIcon_104011",
+   "name": "精锻用杂矿",
+   "rank": 1
+  },
+  "104012": {
+   "category": "武器强化素材",
+   "icon": "UI_ItemIcon_104012",
+   "name": "精锻用良矿",
+   "rank": 2
+  },
+  "104013": {
+   "category": "武器强化素材",
+   "icon": "UI_ItemIcon_104013",
+   "name": "精锻用魔矿",
+   "rank": 3
+  },
+  "104101": {
+   "category": "角色突破素材",
+   "icon": "UI_ItemIcon_104101",
+   "name": "璀璨原钻碎屑",
+   "rank": 2
+  },
+  "104102": {
+   "category": "角色突破素材",
+   "icon": "UI_ItemIcon_104102",
+   "name": "璀璨原钻断片",
+   "rank": 3
+  },
+  "104103": {
+   "category": "角色突破素材",
+   "icon": "UI_ItemIcon_104103",
+   "name": "璀璨原钻块",
+   "rank": 4
+  },
+  "104104": {
+   "category": "角色突破素材",
+   "icon": "UI_ItemIcon_104104",
+   "name": "璀璨原钻",
+   "rank": 5
+  },
+  "104111": {
+   "category": "角色突破素材",
+   "icon": "UI_ItemIcon_104111",
+   "name": "燃愿玛瑙碎屑",
+   "rank": 2
+  },
+  "104112": {
+   "category": "角色突破素材",
+   "icon": "UI_ItemIcon_104112",
+   "name": "燃愿玛瑙断片",
+   "rank": 3
+  },
+  "104113": {
+   "category": "角色突破素材",
+   "icon": "UI_ItemIcon_104113",
+   "name": "燃愿玛瑙块",
+   "rank": 4
+  },
+  "104114": {
+   "category": "角色突破素材",
+   "icon": "UI_ItemIcon_104114",
+   "name": "燃愿玛瑙",
+   "rank": 5
+  },
+  "104121": {
+   "category": "角色突破素材",
+   "icon": "UI_ItemIcon_104121",
+   "name": "涤净青金碎屑",
+   "rank": 2
+  },
+  "104122": {
+   "category": "角色突破素材",
+   "icon": "UI_ItemIcon_104122",
+   "name": "涤净青金断片",
+   "rank": 3
+  },
+  "104123": {
+   "category": "角色突破素材",
+   "icon": "UI_ItemIcon_104123",
+   "name": "涤净青金块",
+   "rank": 4
+  },
+  "104124": {
+   "category": "角色突破素材",
+   "icon": "UI_ItemIcon_104124",
+   "name": "涤净青金",
+   "rank": 5
+  },
+  "104131": {
+   "category": "角色突破素材",
+   "icon": "UI_ItemIcon_104131",
+   "name": "生长碧翡碎屑",
+   "rank": 2
+  },
+  "104132": {
+   "category": "角色突破素材",
+   "icon": "UI_ItemIcon_104132",
+   "name": "生长碧翡断片",
+   "rank": 3
+  },
+  "104133": {
+   "category": "角色突破素材",
+   "icon": "UI_ItemIcon_104133",
+   "name": "生长碧翡块",
+   "rank": 4
+  },
+  "104134": {
+   "category": "角色突破素材",
+   "icon": "UI_ItemIcon_104134",
+   "name": "生长碧翡",
+   "rank": 5
+  },
+  "104141": {
+   "category": "角色突破素材",
+   "icon": "UI_ItemIcon_104141",
+   "name": "最胜紫晶碎屑",
+   "rank": 2
+  },
+  "104142": {
+   "category": "角色突破素材",
+   "icon": "UI_ItemIcon_104142",
+   "name": "最胜紫晶断片",
+   "rank": 3
+  },
+  "104143": {
+   "category": "角色突破素材",
+   "icon": "UI_ItemIcon_104143",
+   "name": "最胜紫晶块",
+   "rank": 4
+  },
+  "104144": {
+   "category": "角色突破素材",
+   "icon": "UI_ItemIcon_104144",
+   "name": "最胜紫晶",
+   "rank": 5
+  },
+  "104151": {
+   "category": "角色突破素材",
+   "icon": "UI_ItemIcon_104151",
+   "name": "自在松石碎屑",
+   "rank": 2
+  },
+  "104152": {
+   "category": "角色突破素材",
+   "icon": "UI_ItemIcon_104152",
+   "name": "自在松石断片",
+   "rank": 3
+  },
+  "104153": {
+   "category": "角色突破素材",
+   "icon": "UI_ItemIcon_104153",
+   "name": "自在松石块",
+   "rank": 4
+  },
+  "104154": {
+   "category": "角色突破素材",
+   "icon": "UI_ItemIcon_104154",
+   "name": "自在松石",
+   "rank": 5
+  },
+  "104161": {
+   "category": "角色突破素材",
+   "icon": "UI_ItemIcon_104161",
+   "name": "哀叙冰玉碎屑",
+   "rank": 2
+  },
+  "104162": {
+   "category": "角色突破素材",
+   "icon": "UI_ItemIcon_104162",
+   "name": "哀叙冰玉断片",
+   "rank": 3
+  },
+  "104163": {
+   "category": "角色突破素材",
+   "icon": "UI_ItemIcon_104163",
+   "name": "哀叙冰玉块",
+   "rank": 4
+  },
+  "104164": {
+   "category": "角色突破素材",
+   "icon": "UI_ItemIcon_104164",
+   "name": "哀叙冰玉",
+   "rank": 5
+  },
+  "104171": {
+   "category": "角色突破素材",
+   "icon": "UI_ItemIcon_104171",
+   "name": "坚牢黄玉碎屑",
+   "rank": 2
+  },
+  "104172": {
+   "category": "角色突破素材",
+   "icon": "UI_ItemIcon_104172",
+   "name": "坚牢黄玉断片",
+   "rank": 3
+  },
+  "104173": {
+   "category": "角色突破素材",
+   "icon": "UI_ItemIcon_104173",
+   "name": "坚牢黄玉块",
+   "rank": 4
+  },
+  "104174": {
+   "category": "角色突破素材",
+   "icon": "UI_ItemIcon_104174",
+   "name": "坚牢黄玉",
+   "rank": 5
+  },
+  "104301": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104301",
+   "name": "「自由」的教导",
+   "rank": 2
+  },
+  "104302": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104302",
+   "name": "「自由」的指引",
+   "rank": 3
+  },
+  "104303": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104303",
+   "name": "「自由」的哲学",
+   "rank": 4
+  },
+  "104304": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104304",
+   "name": "「抗争」的教导",
+   "rank": 2
+  },
+  "104305": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104305",
+   "name": "「抗争」的指引",
+   "rank": 3
+  },
+  "104306": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104306",
+   "name": "「抗争」的哲学",
+   "rank": 4
+  },
+  "104307": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104307",
+   "name": "「诗文」的教导",
+   "rank": 2
+  },
+  "104308": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104308",
+   "name": "「诗文」的指引",
+   "rank": 3
+  },
+  "104309": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104309",
+   "name": "「诗文」的哲学",
+   "rank": 4
+  },
+  "104310": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104310",
+   "name": "「繁荣」的教导",
+   "rank": 2
+  },
+  "104311": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104311",
+   "name": "「繁荣」的指引",
+   "rank": 3
+  },
+  "104312": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104312",
+   "name": "「繁荣」的哲学",
+   "rank": 4
+  },
+  "104313": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104313",
+   "name": "「勤劳」的教导",
+   "rank": 2
+  },
+  "104314": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104314",
+   "name": "「勤劳」的指引",
+   "rank": 3
+  },
+  "104315": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104315",
+   "name": "「勤劳」的哲学",
+   "rank": 4
+  },
+  "104316": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104316",
+   "name": "「黄金」的教导",
+   "rank": 2
+  },
+  "104317": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104317",
+   "name": "「黄金」的指引",
+   "rank": 3
+  },
+  "104318": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104318",
+   "name": "「黄金」的哲学",
+   "rank": 4
+  },
+  "104319": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104319",
+   "name": "智识之冕",
+   "rank": 5
+  },
+  "104320": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104320",
+   "name": "「浮世」的教导",
+   "rank": 2
+  },
+  "104321": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104321",
+   "name": "「浮世」的指引",
+   "rank": 3
+  },
+  "104322": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104322",
+   "name": "「浮世」的哲学",
+   "rank": 4
+  },
+  "104323": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104323",
+   "name": "「风雅」的教导",
+   "rank": 2
+  },
+  "104324": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104324",
+   "name": "「风雅」的指引",
+   "rank": 3
+  },
+  "104325": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104325",
+   "name": "「风雅」的哲学",
+   "rank": 4
+  },
+  "104326": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104326",
+   "name": "「天光」的教导",
+   "rank": 2
+  },
+  "104327": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104327",
+   "name": "「天光」的指引",
+   "rank": 3
+  },
+  "104328": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104328",
+   "name": "「天光」的哲学",
+   "rank": 4
+  },
+  "104329": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104329",
+   "name": "「诤言」的教导",
+   "rank": 2
+  },
+  "104330": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104330",
+   "name": "「诤言」的指引",
+   "rank": 3
+  },
+  "104331": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104331",
+   "name": "「诤言」的哲学",
+   "rank": 4
+  },
+  "104332": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104332",
+   "name": "「巧思」的教导",
+   "rank": 2
+  },
+  "104333": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104333",
+   "name": "「巧思」的指引",
+   "rank": 3
+  },
+  "104334": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104334",
+   "name": "「巧思」的哲学",
+   "rank": 4
+  },
+  "104335": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104335",
+   "name": "「笃行」的教导",
+   "rank": 2
+  },
+  "104336": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104336",
+   "name": "「笃行」的指引",
+   "rank": 3
+  },
+  "104337": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104337",
+   "name": "「笃行」的哲学",
+   "rank": 4
+  },
+  "104338": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104338",
+   "name": "「公平」的教导",
+   "rank": 2
+  },
+  "104339": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104339",
+   "name": "「公平」的指引",
+   "rank": 3
+  },
+  "104340": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104340",
+   "name": "「公平」的哲学",
+   "rank": 4
+  },
+  "104341": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104341",
+   "name": "「正义」的教导",
+   "rank": 2
+  },
+  "104342": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104342",
+   "name": "「正义」的指引",
+   "rank": 3
+  },
+  "104343": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104343",
+   "name": "「正义」的哲学",
+   "rank": 4
+  },
+  "104344": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104344",
+   "name": "「秩序」的教导",
+   "rank": 2
+  },
+  "104345": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104345",
+   "name": "「秩序」的指引",
+   "rank": 3
+  },
+  "104346": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104346",
+   "name": "「秩序」的哲学",
+   "rank": 4
+  },
+  "104347": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104347",
+   "name": "「角逐」的教导",
+   "rank": 2
+  },
+  "104348": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104348",
+   "name": "「角逐」的指引",
+   "rank": 3
+  },
+  "104349": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104349",
+   "name": "「角逐」的哲学",
+   "rank": 4
+  },
+  "104350": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104350",
+   "name": "「焚燔」的教导",
+   "rank": 2
+  },
+  "104351": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104351",
+   "name": "「焚燔」的指引",
+   "rank": 3
+  },
+  "104352": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104352",
+   "name": "「焚燔」的哲学",
+   "rank": 4
+  },
+  "104353": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104353",
+   "name": "「纷争」的教导",
+   "rank": 2
+  },
+  "104354": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104354",
+   "name": "「纷争」的指引",
+   "rank": 3
+  },
+  "104355": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104355",
+   "name": "「纷争」的哲学",
+   "rank": 4
+  },
+  "104356": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104356",
+   "name": "「月光」的教导",
+   "rank": 2
+  },
+  "104357": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104357",
+   "name": "「月光」的指引",
+   "rank": 3
+  },
+  "104358": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104358",
+   "name": "「月光」的哲学",
+   "rank": 4
+  },
+  "104359": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104359",
+   "name": "「乐园」的教导",
+   "rank": 2
+  },
+  "104360": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104360",
+   "name": "「乐园」的指引",
+   "rank": 3
+  },
+  "104361": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104361",
+   "name": "「乐园」的哲学",
+   "rank": 4
+  },
+  "104362": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104362",
+   "name": "「浪迹」的教导",
+   "rank": 2
+  },
+  "104363": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104363",
+   "name": "「浪迹」的指引",
+   "rank": 3
+  },
+  "104364": {
+   "category": "角色天赋素材",
+   "icon": "UI_ItemIcon_104364",
+   "name": "「浪迹」的哲学",
+   "rank": 4
+  },
+  "112002": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112002",
+   "name": "史莱姆凝液",
+   "rank": 1
+  },
+  "112003": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112003",
+   "name": "史莱姆清",
+   "rank": 2
+  },
+  "112004": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112004",
+   "name": "史莱姆原浆",
+   "rank": 3
+  },
+  "112005": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112005",
+   "name": "破损的面具",
+   "rank": 1
+  },
+  "112006": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112006",
+   "name": "污秽的面具",
+   "rank": 2
+  },
+  "112007": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112007",
+   "name": "不祥的面具",
+   "rank": 3
+  },
+  "112008": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112008",
+   "name": "导能绘卷",
+   "rank": 1
+  },
+  "112009": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112009",
+   "name": "封魔绘卷",
+   "rank": 2
+  },
+  "112010": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112010",
+   "name": "禁咒绘卷",
+   "rank": 3
+  },
+  "112011": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112011",
+   "name": "牢固的箭簇",
+   "rank": 1
+  },
+  "112012": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112012",
+   "name": "锐利的箭簇",
+   "rank": 2
+  },
+  "112013": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112013",
+   "name": "历战的箭簇",
+   "rank": 3
+  },
+  "112014": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112014",
+   "name": "沉重号角",
+   "rank": 2
+  },
+  "112015": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112015",
+   "name": "黑铜号角",
+   "rank": 3
+  },
+  "112016": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112016",
+   "name": "黑晶号角",
+   "rank": 4
+  },
+  "112017": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112017",
+   "name": "晦暗刻像",
+   "rank": 2
+  },
+  "112018": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112018",
+   "name": "夤夜刻像",
+   "rank": 3
+  },
+  "112019": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112019",
+   "name": "幽邃刻像",
+   "rank": 4
+  },
+  "112020": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112020",
+   "name": "地脉的旧枝",
+   "rank": 2
+  },
+  "112021": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112021",
+   "name": "地脉的枯叶",
+   "rank": 3
+  },
+  "112022": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112022",
+   "name": "地脉的新芽",
+   "rank": 4
+  },
+  "112023": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112023",
+   "name": "混沌装置",
+   "rank": 2
+  },
+  "112024": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112024",
+   "name": "混沌回路",
+   "rank": 3
+  },
+  "112025": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112025",
+   "name": "混沌炉心",
+   "rank": 4
+  },
+  "112026": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112026",
+   "name": "雾虚花粉",
+   "rank": 2
+  },
+  "112027": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112027",
+   "name": "雾虚草囊",
+   "rank": 3
+  },
+  "112028": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112028",
+   "name": "雾虚灯芯",
+   "rank": 4
+  },
+  "112029": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112029",
+   "name": "猎兵祭刀",
+   "rank": 2
+  },
+  "112030": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112030",
+   "name": "特工祭刀",
+   "rank": 3
+  },
+  "112031": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112031",
+   "name": "督察长祭刀",
+   "rank": 4
+  },
+  "112032": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112032",
+   "name": "新兵的徽记",
+   "rank": 1
+  },
+  "112033": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112033",
+   "name": "士官的徽记",
+   "rank": 2
+  },
+  "112034": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112034",
+   "name": "尉官的徽记",
+   "rank": 3
+  },
+  "112035": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112035",
+   "name": "寻宝鸦印",
+   "rank": 1
+  },
+  "112036": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112036",
+   "name": "藏银鸦印",
+   "rank": 2
+  },
+  "112037": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112037",
+   "name": "攫金鸦印",
+   "rank": 3
+  },
+  "112038": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112038",
+   "name": "骗骗花蜜",
+   "rank": 1
+  },
+  "112039": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112039",
+   "name": "微光花蜜",
+   "rank": 2
+  },
+  "112040": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112040",
+   "name": "原素花蜜",
+   "rank": 3
+  },
+  "112041": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112041",
+   "name": "脆弱的骨片",
+   "rank": 2
+  },
+  "112042": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112042",
+   "name": "结实的骨片",
+   "rank": 3
+  },
+  "112043": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112043",
+   "name": "石化的骨片",
+   "rank": 4
+  },
+  "112044": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112044",
+   "name": "破旧的刀镡",
+   "rank": 1
+  },
+  "112045": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112045",
+   "name": "影打刀镡",
+   "rank": 2
+  },
+  "112046": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112046",
+   "name": "名刀镡",
+   "rank": 3
+  },
+  "112047": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112047",
+   "name": "混沌机关",
+   "rank": 2
+  },
+  "112048": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112048",
+   "name": "混沌枢纽",
+   "rank": 3
+  },
+  "112049": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112049",
+   "name": "混沌真眼",
+   "rank": 4
+  },
+  "112050": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112050",
+   "name": "黯淡棱镜",
+   "rank": 2
+  },
+  "112051": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112051",
+   "name": "水晶棱镜",
+   "rank": 3
+  },
+  "112052": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112052",
+   "name": "偏光棱镜",
+   "rank": 4
+  },
+  "112053": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112053",
+   "name": "浮游干核",
+   "rank": 1
+  },
+  "112054": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112054",
+   "name": "浮游幽核",
+   "rank": 2
+  },
+  "112055": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112055",
+   "name": "浮游晶化核",
+   "rank": 3
+  },
+  "112056": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112056",
+   "name": "隐兽指爪",
+   "rank": 2
+  },
+  "112057": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112057",
+   "name": "隐兽利爪",
+   "rank": 3
+  },
+  "112058": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112058",
+   "name": "隐兽鬼爪",
+   "rank": 4
+  },
+  "112059": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112059",
+   "name": "蕈兽孢子",
+   "rank": 1
+  },
+  "112060": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112060",
+   "name": "荧光孢粉",
+   "rank": 2
+  },
+  "112061": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112061",
+   "name": "孢囊晶尘",
+   "rank": 3
+  },
+  "112062": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112062",
+   "name": "失活菌核",
+   "rank": 2
+  },
+  "112063": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112063",
+   "name": "休眠菌核",
+   "rank": 3
+  },
+  "112064": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112064",
+   "name": "茁壮菌核",
+   "rank": 4
+  },
+  "112065": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112065",
+   "name": "褪色红绸",
+   "rank": 1
+  },
+  "112066": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112066",
+   "name": "镶边红绸",
+   "rank": 2
+  },
+  "112067": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112067",
+   "name": "织金红绸",
+   "rank": 3
+  },
+  "112068": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112068",
+   "name": "混沌容器",
+   "rank": 2
+  },
+  "112069": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112069",
+   "name": "混沌模块",
+   "rank": 3
+  },
+  "112070": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112070",
+   "name": "混沌锚栓",
+   "rank": 4
+  },
+  "112071": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112071",
+   "name": "破缺棱晶",
+   "rank": 2
+  },
+  "112072": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112072",
+   "name": "混浊棱晶",
+   "rank": 3
+  },
+  "112073": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112073",
+   "name": "辉光棱晶",
+   "rank": 4
+  },
+  "112074": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112074",
+   "name": "残毁的横脊",
+   "rank": 2
+  },
+  "112075": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112075",
+   "name": "密固的横脊",
+   "rank": 3
+  },
+  "112076": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112076",
+   "name": "锲纹的横脊",
+   "rank": 4
+  },
+  "112077": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112077",
+   "name": "来自何处的待放之花",
+   "rank": 2
+  },
+  "112078": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112078",
+   "name": "何人所珍藏之花",
+   "rank": 3
+  },
+  "112079": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112079",
+   "name": "漫游者的盛放之花",
+   "rank": 4
+  },
+  "112080": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112080",
+   "name": "异海凝珠",
+   "rank": 1
+  },
+  "112081": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112081",
+   "name": "异海之块",
+   "rank": 2
+  },
+  "112082": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112082",
+   "name": "异色结晶石",
+   "rank": 3
+  },
+  "112083": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112083",
+   "name": "啮合齿轮",
+   "rank": 1
+  },
+  "112084": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112084",
+   "name": "机关正齿轮",
+   "rank": 2
+  },
+  "112085": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112085",
+   "name": "奇械机芯齿轮",
+   "rank": 3
+  },
+  "112086": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112086",
+   "name": "浊水的一滴",
+   "rank": 2
+  },
+  "112087": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112087",
+   "name": "浊水的一掬",
+   "rank": 3
+  },
+  "112088": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112088",
+   "name": "初生的浊水幻灵",
+   "rank": 4
+  },
+  "112089": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112089",
+   "name": "隙间之核",
+   "rank": 2
+  },
+  "112090": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112090",
+   "name": "外世突触",
+   "rank": 3
+  },
+  "112091": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112091",
+   "name": "异界生命核",
+   "rank": 4
+  },
+  "112092": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112092",
+   "name": "老旧的役人怀表",
+   "rank": 2
+  },
+  "112093": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112093",
+   "name": "役人的制式怀表",
+   "rank": 3
+  },
+  "112094": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112094",
+   "name": "役人的时时刻刻",
+   "rank": 4
+  },
+  "112095": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112095",
+   "name": "羽状鳍翅",
+   "rank": 2
+  },
+  "112096": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112096",
+   "name": "月色鳍翅",
+   "rank": 3
+  },
+  "112097": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112097",
+   "name": "渊光鳍翅",
+   "rank": 4
+  },
+  "112098": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112098",
+   "name": "残毁的剑柄",
+   "rank": 2
+  },
+  "112099": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112099",
+   "name": "裂断的剑柄",
+   "rank": 3
+  },
+  "112100": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112100",
+   "name": "未熄的剑柄",
+   "rank": 4
+  },
+  "112101": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112101",
+   "name": "稚嫩的尖齿",
+   "rank": 1
+  },
+  "112102": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112102",
+   "name": "老练的坚齿",
+   "rank": 2
+  },
+  "112103": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112103",
+   "name": "横行霸者的利齿",
+   "rank": 3
+  },
+  "112104": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112104",
+   "name": "卫从的木哨",
+   "rank": 1
+  },
+  "112105": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112105",
+   "name": "战士的铁哨",
+   "rank": 2
+  },
+  "112106": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112106",
+   "name": "龙冠武士的金哨",
+   "rank": 3
+  },
+  "112107": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112107",
+   "name": "意志破碎的残片",
+   "rank": 2
+  },
+  "112108": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112108",
+   "name": "意志明晰的寄偶",
+   "rank": 3
+  },
+  "112109": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112109",
+   "name": "意志巡游的符像",
+   "rank": 4
+  },
+  "112110": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112110",
+   "name": "聚燃的石块",
+   "rank": 2
+  },
+  "112111": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112111",
+   "name": "聚燃的命种",
+   "rank": 3
+  },
+  "112112": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112112",
+   "name": "聚燃的游像眼",
+   "rank": 4
+  },
+  "112113": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112113",
+   "name": "秘源轴",
+   "rank": 2
+  },
+  "112114": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112114",
+   "name": "秘源机鞘",
+   "rank": 3
+  },
+  "112115": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112115",
+   "name": "秘源真芯",
+   "rank": 4
+  },
+  "112116": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112116",
+   "name": "折光的胚芽",
+   "rank": 2
+  },
+  "112117": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112117",
+   "name": "惑光的阔叶",
+   "rank": 3
+  },
+  "112118": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112118",
+   "name": "迷光的蜷叶之心",
+   "rank": 4
+  },
+  "112119": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112119",
+   "name": "冷裂壳块",
+   "rank": 2
+  },
+  "112120": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112120",
+   "name": "蕴热的背壳",
+   "rank": 3
+  },
+  "112121": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112121",
+   "name": "明燃的棱状壳",
+   "rank": 4
+  },
+  "112122": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112122",
+   "name": "毁损机轴",
+   "rank": 1
+  },
+  "112123": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112123",
+   "name": "加固机轴",
+   "rank": 2
+  },
+  "112124": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112124",
+   "name": "精制机轴",
+   "rank": 3
+  },
+  "112125": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112125",
+   "name": "磨损的执凭",
+   "rank": 1
+  },
+  "112126": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112126",
+   "name": "精致的执凭",
+   "rank": 2
+  },
+  "112127": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112127",
+   "name": "霜镌的执凭",
+   "rank": 3
+  },
+  "112128": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112128",
+   "name": "霜夜的残照",
+   "rank": 2
+  },
+  "112129": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112129",
+   "name": "霜夜的柔辉",
+   "rank": 3
+  },
+  "112130": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112130",
+   "name": "霜夜的煌荣",
+   "rank": 4
+  },
+  "112131": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112131",
+   "name": "失光块骨",
+   "rank": 2
+  },
+  "112132": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112132",
+   "name": "稀光遗骼",
+   "rank": 3
+  },
+  "112133": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112133",
+   "name": "繁光躯外骸",
+   "rank": 4
+  },
+  "112134": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112134",
+   "name": "幽雾化形",
+   "rank": 2
+  },
+  "112135": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112135",
+   "name": "幽雾片甲",
+   "rank": 3
+  },
+  "112136": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112136",
+   "name": "幽雾兜盔",
+   "rank": 4
+  },
+  "112137": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112137",
+   "name": "深黯的裂眼",
+   "rank": 2
+  },
+  "112138": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112138",
+   "name": "深黯的怪核",
+   "rank": 3
+  },
+  "112139": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112139",
+   "name": "深黯的钩喙",
+   "rank": 4
+  },
+  "112140": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112140",
+   "name": "失色的焰剑",
+   "rank": 2
+  },
+  "112141": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112141",
+   "name": "残失的焰剑",
+   "rank": 3
+  },
+  "112142": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112142",
+   "name": "宝饰的焰剑",
+   "rank": 4
+  },
+  "112143": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112143",
+   "name": "残损的月铁",
+   "rank": 2
+  },
+  "112144": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112144",
+   "name": "空竭的月铁",
+   "rank": 3
+  },
+  "112145": {
+   "category": "角色与武器培养素材",
+   "icon": "UI_ItemIcon_112145",
+   "name": "无秽的月铁",
+   "rank": 4
+  },
+  "113001": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113001",
+   "name": "飓风之种",
+   "rank": 4
+  },
+  "113002": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113002",
+   "name": "雷光棱镜",
+   "rank": 4
+  },
+  "113003": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113003",
+   "name": "东风之翎",
+   "rank": 5
+  },
+  "113004": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113004",
+   "name": "东风之爪",
+   "rank": 5
+  },
+  "113005": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113005",
+   "name": "东风的吐息",
+   "rank": 5
+  },
+  "113006": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113006",
+   "name": "北风之尾",
+   "rank": 5
+  },
+  "113007": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113007",
+   "name": "北风之环",
+   "rank": 5
+  },
+  "113008": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113008",
+   "name": "北风的魂匣",
+   "rank": 5
+  },
+  "113009": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113009",
+   "name": "玄岩之塔",
+   "rank": 4
+  },
+  "113010": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113010",
+   "name": "极寒之核",
+   "rank": 4
+  },
+  "113011": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113011",
+   "name": "常燃火种",
+   "rank": 4
+  },
+  "113012": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113012",
+   "name": "净水之心",
+   "rank": 4
+  },
+  "113013": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113013",
+   "name": "吞天之鲸·只角",
+   "rank": 5
+  },
+  "113014": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113014",
+   "name": "魔王之刃·残片",
+   "rank": 5
+  },
+  "113015": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113015",
+   "name": "武炼之魂·孤影",
+   "rank": 5
+  },
+  "113016": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113016",
+   "name": "未熟之玉",
+   "rank": 4
+  },
+  "113017": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113017",
+   "name": "龙王之冕",
+   "rank": 5
+  },
+  "113018": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113018",
+   "name": "血玉之枝",
+   "rank": 5
+  },
+  "113019": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113019",
+   "name": "鎏金之鳞",
+   "rank": 5
+  },
+  "113020": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113020",
+   "name": "晶凝之华",
+   "rank": 4
+  },
+  "113022": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113022",
+   "name": "魔偶机心",
+   "rank": 4
+  },
+  "113023": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113023",
+   "name": "恒常机关之心",
+   "rank": 4
+  },
+  "113024": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113024",
+   "name": "阴燃之珠",
+   "rank": 4
+  },
+  "113025": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113025",
+   "name": "熔毁之刻",
+   "rank": 5
+  },
+  "113026": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113026",
+   "name": "狱火之蝶",
+   "rank": 5
+  },
+  "113027": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113027",
+   "name": "灰烬之心",
+   "rank": 5
+  },
+  "113028": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113028",
+   "name": "排异之露",
+   "rank": 4
+  },
+  "113029": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113029",
+   "name": "雷霆数珠",
+   "rank": 4
+  },
+  "113030": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113030",
+   "name": "兽境王器",
+   "rank": 4
+  },
+  "113031": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113031",
+   "name": "龙嗣伪鳍",
+   "rank": 4
+  },
+  "113032": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113032",
+   "name": "凶将之手眼",
+   "rank": 5
+  },
+  "113033": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113033",
+   "name": "祸神之禊泪",
+   "rank": 5
+  },
+  "113034": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113034",
+   "name": "万劫之真意",
+   "rank": 5
+  },
+  "113035": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113035",
+   "name": "符纹之齿",
+   "rank": 4
+  },
+  "113036": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113036",
+   "name": "蕈王钩喙",
+   "rank": 4
+  },
+  "113037": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113037",
+   "name": "藏雷野实",
+   "rank": 4
+  },
+  "113038": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113038",
+   "name": "永续机芯",
+   "rank": 4
+  },
+  "113039": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113039",
+   "name": "导光四面体",
+   "rank": 4
+  },
+  "113040": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113040",
+   "name": "灭诤草蔓",
+   "rank": 4
+  },
+  "113041": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113041",
+   "name": "傀儡的悬丝",
+   "rank": 5
+  },
+  "113042": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113042",
+   "name": "无心的渊镜",
+   "rank": 5
+  },
+  "113043": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113043",
+   "name": "空行的虚铃",
+   "rank": 5
+  },
+  "113044": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113044",
+   "name": "苍砾蕊羽",
+   "rank": 4
+  },
+  "113045": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113045",
+   "name": "常暗圆环",
+   "rank": 4
+  },
+  "113046": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113046",
+   "name": "生长天地之蕨草",
+   "rank": 5
+  },
+  "113047": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113047",
+   "name": "原初绿洲之初绽",
+   "rank": 5
+  },
+  "113048": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113048",
+   "name": "亘古树海之一瞬",
+   "rank": 5
+  },
+  "113049": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113049",
+   "name": "奇械发条备件·歌裴莉娅",
+   "rank": 4
+  },
+  "113050": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113050",
+   "name": "奇械发条备件·科培琉司",
+   "rank": 4
+  },
+  "113051": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113051",
+   "name": "帝皇的决断",
+   "rank": 4
+  },
+  "113052": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113052",
+   "name": "「图比昂装置」",
+   "rank": 4
+  },
+  "113053": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113053",
+   "name": "原海麟角",
+   "rank": 4
+  },
+  "113054": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113054",
+   "name": "无光丝线",
+   "rank": 5
+  },
+  "113055": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113055",
+   "name": "无光涡眼",
+   "rank": 5
+  },
+  "113056": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113056",
+   "name": "无光质块",
+   "rank": 5
+  },
+  "113057": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113057",
+   "name": "未能达成超越之水",
+   "rank": 4
+  },
+  "113058": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113058",
+   "name": "凝云鳞甲",
+   "rank": 4
+  },
+  "113059": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113059",
+   "name": "金色旋律的断章",
+   "rank": 4
+  },
+  "113060": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113060",
+   "name": "残火灯烛",
+   "rank": 5
+  },
+  "113061": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113061",
+   "name": "丝织之羽",
+   "rank": 5
+  },
+  "113062": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113062",
+   "name": "否定裁断",
+   "rank": 5
+  },
+  "113063": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113063",
+   "name": "星与火的基石",
+   "rank": 5
+  },
+  "113064": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113064",
+   "name": "受祝所缚之印",
+   "rank": 4
+  },
+  "113065": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113065",
+   "name": "过熟的火榴果",
+   "rank": 4
+  },
+  "113066": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113066",
+   "name": "秘刻金纹的源核",
+   "rank": 4
+  },
+  "113067": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113067",
+   "name": "深邃纠缠的凝视",
+   "rank": 4
+  },
+  "113068": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113068",
+   "name": "蚀灭的灵犀",
+   "rank": 5
+  },
+  "113069": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113069",
+   "name": "蚀灭的阳焰",
+   "rank": 5
+  },
+  "113070": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113070",
+   "name": "蚀灭的鳞羽",
+   "rank": 5
+  },
+  "113071": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113071",
+   "name": "谜土的护符",
+   "rank": 4
+  },
+  "113072": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113072",
+   "name": "龙像的无智核",
+   "rank": 4
+  },
+  "113073": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113073",
+   "name": "升扬样本·骑士",
+   "rank": 5
+  },
+  "113074": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113074",
+   "name": "升扬样本·战车",
+   "rank": 5
+  },
+  "113075": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113075",
+   "name": "升扬样本·王族",
+   "rank": 5
+  },
+  "113076": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113076",
+   "name": "秘源积气喉",
+   "rank": 4
+  },
+  "113077": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113077",
+   "name": "精密型月矩力冲鸭模具",
+   "rank": 4
+  },
+  "113078": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113078",
+   "name": "承光的鳞羽",
+   "rank": 4
+  },
+  "113079": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113079",
+   "name": "漫光的辉角",
+   "rank": 4
+  },
+  "113080": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113080",
+   "name": "循环式军用月矩核心",
+   "rank": 4
+  },
+  "113081": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113081",
+   "name": "贤医的假面",
+   "rank": 5
+  },
+  "113082": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113082",
+   "name": "狂人的约束",
+   "rank": 5
+  },
+  "113083": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113083",
+   "name": "异端的瓶剂",
+   "rank": 5
+  },
+  "113084": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113084",
+   "name": "魇翼枯骸",
+   "rank": 4
+  },
+  "113085": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113085",
+   "name": "棱光的断尾",
+   "rank": 4
+  },
+  "113086": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113086",
+   "name": "堕天的落羽",
+   "rank": 4
+  },
+  "113087": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113087",
+   "name": "赝作的树脂",
+   "rank": 5
+  },
+  "113088": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113088",
+   "name": "扭曲的枯枝",
+   "rank": 5
+  },
+  "113089": {
+   "category": "角色培养素材",
+   "icon": "UI_ItemIcon_113089",
+   "name": "亵渎的新芽",
+   "rank": 5
+  },
+  "114001": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114001",
+   "name": "高塔孤王的破瓦",
+   "rank": 2
+  },
+  "114002": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114002",
+   "name": "高塔孤王的残垣",
+   "rank": 3
+  },
+  "114003": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114003",
+   "name": "高塔孤王的断片",
+   "rank": 4
+  },
+  "114004": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114004",
+   "name": "高塔孤王的碎梦",
+   "rank": 5
+  },
+  "114005": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114005",
+   "name": "凛风奔狼的始龀",
+   "rank": 2
+  },
+  "114006": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114006",
+   "name": "凛风奔狼的裂齿",
+   "rank": 3
+  },
+  "114007": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114007",
+   "name": "凛风奔狼的断牙",
+   "rank": 4
+  },
+  "114008": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114008",
+   "name": "凛风奔狼的怀乡",
+   "rank": 5
+  },
+  "114009": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114009",
+   "name": "狮牙斗士的枷锁",
+   "rank": 2
+  },
+  "114010": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114010",
+   "name": "狮牙斗士的铁链",
+   "rank": 3
+  },
+  "114011": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114011",
+   "name": "狮牙斗士的镣铐",
+   "rank": 4
+  },
+  "114012": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114012",
+   "name": "狮牙斗士的理想",
+   "rank": 5
+  },
+  "114013": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114013",
+   "name": "孤云寒林的光砂",
+   "rank": 2
+  },
+  "114014": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114014",
+   "name": "孤云寒林的辉岩",
+   "rank": 3
+  },
+  "114015": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114015",
+   "name": "孤云寒林的圣骸",
+   "rank": 4
+  },
+  "114016": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114016",
+   "name": "孤云寒林的神体",
+   "rank": 5
+  },
+  "114017": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114017",
+   "name": "雾海云间的铅丹",
+   "rank": 2
+  },
+  "114018": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114018",
+   "name": "雾海云间的汞丹",
+   "rank": 3
+  },
+  "114019": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114019",
+   "name": "雾海云间的金丹",
+   "rank": 4
+  },
+  "114020": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114020",
+   "name": "雾海云间的转还",
+   "rank": 5
+  },
+  "114021": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114021",
+   "name": "漆黑陨铁的一粒",
+   "rank": 2
+  },
+  "114022": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114022",
+   "name": "漆黑陨铁的一片",
+   "rank": 3
+  },
+  "114023": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114023",
+   "name": "漆黑陨铁的一角",
+   "rank": 4
+  },
+  "114024": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114024",
+   "name": "漆黑陨铁的一块",
+   "rank": 5
+  },
+  "114025": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114025",
+   "name": "远海夷地的瑚枝",
+   "rank": 2
+  },
+  "114026": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114026",
+   "name": "远海夷地的玉枝",
+   "rank": 3
+  },
+  "114027": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114027",
+   "name": "远海夷地的琼枝",
+   "rank": 4
+  },
+  "114028": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114028",
+   "name": "远海夷地的金枝",
+   "rank": 5
+  },
+  "114029": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114029",
+   "name": "鸣神御灵的明惠",
+   "rank": 2
+  },
+  "114030": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114030",
+   "name": "鸣神御灵的欢喜",
+   "rank": 3
+  },
+  "114031": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114031",
+   "name": "鸣神御灵的亲爱",
+   "rank": 4
+  },
+  "114032": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114032",
+   "name": "鸣神御灵的勇武",
+   "rank": 5
+  },
+  "114033": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114033",
+   "name": "今昔剧画之恶尉",
+   "rank": 2
+  },
+  "114034": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114034",
+   "name": "今昔剧画之虎啮",
+   "rank": 3
+  },
+  "114035": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114035",
+   "name": "今昔剧画之一角",
+   "rank": 4
+  },
+  "114036": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114036",
+   "name": "今昔剧画之鬼人",
+   "rank": 5
+  },
+  "114037": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114037",
+   "name": "谧林涓露的铜符",
+   "rank": 2
+  },
+  "114038": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114038",
+   "name": "谧林涓露的铁符",
+   "rank": 3
+  },
+  "114039": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114039",
+   "name": "谧林涓露的银符",
+   "rank": 4
+  },
+  "114040": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114040",
+   "name": "谧林涓露的金符",
+   "rank": 5
+  },
+  "114041": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114041",
+   "name": "绿洲花园的追忆",
+   "rank": 2
+  },
+  "114042": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114042",
+   "name": "绿洲花园的恩惠",
+   "rank": 3
+  },
+  "114043": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114043",
+   "name": "绿洲花园的哀思",
+   "rank": 4
+  },
+  "114044": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114044",
+   "name": "绿洲花园的真谛",
+   "rank": 5
+  },
+  "114045": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114045",
+   "name": "烈日威权的残响",
+   "rank": 2
+  },
+  "114046": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114046",
+   "name": "烈日威权的余光",
+   "rank": 3
+  },
+  "114047": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114047",
+   "name": "烈日威权的梦想",
+   "rank": 4
+  },
+  "114048": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114048",
+   "name": "烈日威权的旧日",
+   "rank": 5
+  },
+  "114049": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114049",
+   "name": "悠古弦音的残章",
+   "rank": 2
+  },
+  "114050": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114050",
+   "name": "悠古弦音的断章",
+   "rank": 3
+  },
+  "114051": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114051",
+   "name": "悠古弦音的乐章",
+   "rank": 4
+  },
+  "114052": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114052",
+   "name": "悠古弦音的回响",
+   "rank": 5
+  },
+  "114053": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114053",
+   "name": "纯圣露滴的滤渣",
+   "rank": 2
+  },
+  "114054": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114054",
+   "name": "纯圣露滴的凝华",
+   "rank": 3
+  },
+  "114055": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114055",
+   "name": "纯圣露滴的醴泉",
+   "rank": 4
+  },
+  "114056": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114056",
+   "name": "纯圣露滴的真粹",
+   "rank": 5
+  },
+  "114057": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114057",
+   "name": "无垢之海的苦盏",
+   "rank": 2
+  },
+  "114058": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114058",
+   "name": "无垢之海的酒盏",
+   "rank": 3
+  },
+  "114059": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114059",
+   "name": "无垢之海的银杯",
+   "rank": 4
+  },
+  "114060": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114060",
+   "name": "无垢之海的金杯",
+   "rank": 5
+  },
+  "114061": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114061",
+   "name": "贡祭炽心的惶恐",
+   "rank": 2
+  },
+  "114062": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114062",
+   "name": "贡祭炽心的踌躇",
+   "rank": 3
+  },
+  "114063": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114063",
+   "name": "贡祭炽心的决绝",
+   "rank": 4
+  },
+  "114064": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114064",
+   "name": "贡祭炽心的荣膺",
+   "rank": 5
+  },
+  "114065": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114065",
+   "name": "谵妄圣主的朽败",
+   "rank": 2
+  },
+  "114066": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114066",
+   "name": "谵妄圣主的余哀",
+   "rank": 3
+  },
+  "114067": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114067",
+   "name": "谵妄圣主的容光",
+   "rank": 4
+  },
+  "114068": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114068",
+   "name": "谵妄圣主的神面",
+   "rank": 5
+  },
+  "114069": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114069",
+   "name": "神合秘烟的思绪",
+   "rank": 2
+  },
+  "114070": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114070",
+   "name": "神合秘烟的预感",
+   "rank": 3
+  },
+  "114071": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114071",
+   "name": "神合秘烟的征兆",
+   "rank": 4
+  },
+  "114072": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114072",
+   "name": "神合秘烟的启示",
+   "rank": 5
+  },
+  "114073": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114073",
+   "name": "奇巧秘器的残件",
+   "rank": 2
+  },
+  "114074": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114074",
+   "name": "奇巧秘器的模本",
+   "rank": 3
+  },
+  "114075": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114075",
+   "name": "奇巧秘器的继业",
+   "rank": 4
+  },
+  "114076": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114076",
+   "name": "奇巧秘器的真愿",
+   "rank": 5
+  },
+  "114077": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114077",
+   "name": "长夜燧火的余烬",
+   "rank": 2
+  },
+  "114078": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114078",
+   "name": "长夜燧火的残照",
+   "rank": 3
+  },
+  "114079": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114079",
+   "name": "长夜燧火的明焰",
+   "rank": 4
+  },
+  "114080": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114080",
+   "name": "长夜燧火的烈辉",
+   "rank": 5
+  },
+  "114081": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114081",
+   "name": "终北遗嗣的哀荣",
+   "rank": 2
+  },
+  "114082": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114082",
+   "name": "终北遗嗣的迷顽",
+   "rank": 3
+  },
+  "114083": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114083",
+   "name": "终北遗嗣的祷献",
+   "rank": 4
+  },
+  "114084": {
+   "category": "武器突破素材",
+   "icon": "UI_ItemIcon_114084",
+   "name": "终北遗嗣的煌熠",
+   "rank": 5
+  },
+  "202": {
+   "category": "通用货币",
+   "icon": "UI_ItemIcon_202",
+   "name": "摩拉",
+   "rank": 3
+  }
+ },
+ "version": "73F0",
+ "weapons": {
+  "万世流涌大典": {
+   "icon": "UI_EquipIcon_Catalyst_Iudex",
+   "id": 14514,
+   "items": [
+    "纯圣露滴的真粹",
+    "异界生命核",
+    "奇械机芯齿轮"
+   ],
+   "name": "万世流涌大典",
+   "star": 5,
+   "type": 10
+  },
+  "万国诸海图谱": {
+   "icon": "UI_EquipIcon_Catalyst_Exotic",
+   "id": 14407,
+   "items": [
+    "漆黑陨铁的一块",
+    "石化的骨片",
+    "史莱姆原浆"
+   ],
+   "name": "万国诸海图谱",
+   "star": 4,
+   "type": 10
+  },
+  "万能钥匙": {
+   "icon": "UI_EquipIcon_Claymore_Ilmarinen",
+   "id": 12433,
+   "items": [
+    "终北遗嗣的煌熠",
+    "繁光躯外骸",
+    "精制机轴"
+   ],
+   "name": "万能钥匙",
+   "star": 4,
+   "type": 11
+  },
+  "不灭月华": {
+   "icon": "UI_EquipIcon_Catalyst_Kaleido",
+   "id": 14506,
+   "items": [
+    "远海夷地的金枝",
+    "偏光棱镜",
+    "浮游晶化核"
+   ],
+   "name": "不灭月华",
+   "star": 5,
+   "type": 10
+  },
+  "且住亭御咄": {
+   "icon": "UI_EquipIcon_Pole_Aoandon",
+   "id": 13432,
+   "items": [
+    "今昔剧画之鬼人",
+    "迷光的蜷叶之心",
+    "名刀镡"
+   ],
+   "name": "且住亭御咄",
+   "star": 4,
+   "type": 13
+  },
+  "东花坊时雨": {
+   "icon": "UI_EquipIcon_Sword_Kasabouzu",
+   "id": 11422,
+   "items": [
+    "鸣神御灵的勇武",
+    "辉光棱晶",
+    "名刀镡"
+   ],
+   "name": "东花坊时雨",
+   "star": 4,
+   "type": 1
+  },
+  "乌髓孑灯": {
+   "icon": "UI_EquipIcon_Catalyst_Ilmarinen",
+   "id": 14433,
+   "items": [
+    "奇巧秘器的真愿",
+    "霜夜的煌荣",
+    "霜镌的执凭"
+   ],
+   "name": "乌髓孑灯",
+   "star": 4,
+   "type": 10
+  },
+  "乘浪的回旋": {
+   "icon": "UI_EquipIcon_Catalyst_Umpakati",
+   "id": 14430,
+   "items": [
+    "贡祭炽心的荣膺",
+    "意志巡游的符像",
+    "横行霸者的利齿"
+   ],
+   "name": "乘浪的回旋",
+   "star": 4,
+   "type": 10
+  },
+  "以理服人": {
+   "icon": "UI_EquipIcon_Claymore_Reasoning",
+   "id": 12305,
+   "items": [
+    "雾海云间的转还",
+    "雾虚灯芯",
+    "不祥的面具"
+   ],
+   "name": "以理服人",
+   "star": 3,
+   "type": 11
+  },
+  "便携动力锯": {
+   "icon": "UI_EquipIcon_Claymore_Mechanic",
+   "id": 12427,
+   "items": [
+    "无垢之海的金杯",
+    "异界生命核",
+    "奇械机芯齿轮"
+   ],
+   "name": "便携动力锯",
+   "star": 4,
+   "type": 11
+  },
+  "信使": {
+   "icon": "UI_EquipIcon_Bow_Msg",
+   "id": 15305,
+   "items": [
+    "雾海云间的转还",
+    "雾虚灯芯",
+    "攫金鸦印"
+   ],
+   "name": "信使",
+   "star": 3,
+   "type": 12
+  },
+  "公义的酬报": {
+   "icon": "UI_EquipIcon_Pole_Vorpal",
+   "id": 13425,
+   "items": [
+    "无垢之海的金杯",
+    "异界生命核",
+    "奇械机芯齿轮"
+   ],
+   "name": "公义的酬报",
+   "star": 4,
+   "type": 13
+  },
+  "冬极白星": {
+   "icon": "UI_EquipIcon_Bow_Worldbane",
+   "id": 15507,
+   "items": [
+    "今昔剧画之鬼人",
+    "隐兽鬼爪",
+    "浮游晶化核"
+   ],
+   "name": "冬极白星",
+   "star": 5,
+   "type": 12
+  },
+  "冲浪时光": {
+   "icon": "UI_EquipIcon_Catalyst_MechaPufferfish",
+   "id": 14516,
+   "items": [
+    "贡祭炽心的荣膺",
+    "意志巡游的符像",
+    "横行霸者的利齿"
+   ],
+   "name": "冲浪时光",
+   "star": 5,
+   "type": 10
+  },
+  "决斗之枪": {
+   "icon": "UI_EquipIcon_Pole_Gladiator",
+   "id": 13405,
+   "items": [
+    "凛风奔狼的怀乡",
+    "地脉的新芽",
+    "原素花蜜"
+   ],
+   "name": "决斗之枪",
+   "star": 4,
+   "type": 13
+  },
+  "冷刃": {
+   "icon": "UI_EquipIcon_Sword_Steel",
+   "id": 11301,
+   "items": [
+    "高塔孤王的碎梦",
+    "黑晶号角",
+    "历战的箭簇"
+   ],
+   "name": "冷刃",
+   "star": 3,
+   "type": 1
+  },
+  "冷寂迸音": {
+   "icon": "UI_EquipIcon_Bow_Stinger",
+   "id": 15432,
+   "items": [
+    "悠古弦音的回响",
+    "明燃的棱状壳",
+    "奇械机芯齿轮"
+   ],
+   "name": "冷寂迸音",
+   "star": 4,
+   "type": 12
+  },
+  "勘探钻机": {
+   "icon": "UI_EquipIcon_Pole_Mechanic",
+   "id": 13427,
+   "items": [
+    "悠古弦音的回响",
+    "役人的时时刻刻",
+    "奇械机芯齿轮"
+   ],
+   "name": "勘探钻机",
+   "star": 4,
+   "type": 13
+  },
+  "匣里日月": {
+   "icon": "UI_EquipIcon_Catalyst_Resurrection",
+   "id": 14405,
+   "items": [
+    "孤云寒林的神体",
+    "督察长祭刀",
+    "原素花蜜"
+   ],
+   "name": "匣里日月",
+   "star": 4,
+   "type": 10
+  },
+  "匣里灭辰": {
+   "icon": "UI_EquipIcon_Pole_Stardust",
+   "id": 13401,
+   "items": [
+    "雾海云间的转还",
+    "雾虚灯芯",
+    "禁咒绘卷"
+   ],
+   "name": "匣里灭辰",
+   "star": 4,
+   "type": 13
+  },
+  "匣里龙吟": {
+   "icon": "UI_EquipIcon_Sword_Rockkiller",
+   "id": 11405,
+   "items": [
+    "孤云寒林的神体",
+    "督察长祭刀",
+    "攫金鸦印"
+   ],
+   "name": "匣里龙吟",
+   "star": 4,
+   "type": 1
+  },
+  "千夜浮梦": {
+   "icon": "UI_EquipIcon_Catalyst_Ayus",
+   "id": 14511,
+   "items": [
+    "绿洲花园的真谛",
+    "辉光棱晶",
+    "孢囊晶尘"
+   ],
+   "name": "千夜浮梦",
+   "star": 5,
+   "type": 10
+  },
+  "千岩古剑": {
+   "icon": "UI_EquipIcon_Claymore_Lapis",
+   "id": 12410,
+   "items": [
+    "孤云寒林的神体",
+    "督察长祭刀",
+    "历战的箭簇"
+   ],
+   "name": "千岩古剑",
+   "star": 4,
+   "type": 11
+  },
+  "千岩长枪": {
+   "icon": "UI_EquipIcon_Pole_Lapis",
+   "id": 13406,
+   "items": [
+    "漆黑陨铁的一块",
+    "石化的骨片",
+    "历战的箭簇"
+   ],
+   "name": "千岩长枪",
+   "star": 4,
+   "type": 13
+  },
+  "厄水之祸": {
+   "icon": "UI_EquipIcon_Sword_SacrificialNgombe",
+   "id": 11432,
+   "items": [
+    "谵妄圣主的神面",
+    "迷光的蜷叶之心",
+    "龙冠武士的金哨"
+   ],
+   "name": "厄水之祸",
+   "star": 4,
+   "type": 1
+  },
+  "原木刀": {
+   "icon": "UI_EquipIcon_Sword_Arakalari",
+   "id": 11417,
+   "items": [
+    "谧林涓露的金符",
+    "混沌锚栓",
+    "织金红绸"
+   ],
+   "name": "原木刀",
+   "star": 4,
+   "type": 1
+  },
+  "反曲弓": {
+   "icon": "UI_EquipIcon_Bow_Curve",
+   "id": 15303,
+   "items": [
+    "狮牙斗士的理想",
+    "混沌炉心",
+    "禁咒绘卷"
+   ],
+   "name": "反曲弓",
+   "star": 3,
+   "type": 12
+  },
+  "吃虎鱼刀": {
+   "icon": "UI_EquipIcon_Sword_Sashimi",
+   "id": 11305,
+   "items": [
+    "雾海云间的转还",
+    "雾虚灯芯",
+    "攫金鸦印"
+   ],
+   "name": "吃虎鱼刀",
+   "star": 3,
+   "type": 1
+  },
+  "和璞鸢": {
+   "icon": "UI_EquipIcon_Pole_Morax",
+   "id": 13505,
+   "items": [
+    "孤云寒林的神体",
+    "督察长祭刀",
+    "尉官的徽记"
+   ],
+   "name": "和璞鸢",
+   "star": 5,
+   "type": 13
+  },
+  "喜多院十文字": {
+   "icon": "UI_EquipIcon_Pole_Bakufu",
+   "id": 13414,
+   "items": [
+    "今昔剧画之鬼人",
+    "混沌真眼",
+    "攫金鸦印"
+   ],
+   "name": "喜多院十文字",
+   "star": 4,
+   "type": 13
+  },
+  "嘟嘟可故事集": {
+   "icon": "UI_EquipIcon_Catalyst_Ludiharpastum",
+   "id": 14413,
+   "items": [
+    "凛风奔狼的怀乡",
+    "地脉的新芽",
+    "不祥的面具"
+   ],
+   "name": "嘟嘟可故事集",
+   "star": 4,
+   "type": 10
+  },
+  "四风原典": {
+   "icon": "UI_EquipIcon_Catalyst_Fourwinds",
+   "id": 14502,
+   "items": [
+    "狮牙斗士的理想",
+    "混沌炉心",
+    "史莱姆原浆"
+   ],
+   "name": "四风原典",
+   "star": 5,
+   "type": 10
+  },
+  "图莱杜拉的回忆": {
+   "icon": "UI_EquipIcon_Catalyst_Alaya",
+   "id": 14512,
+   "items": [
+    "烈日威权的旧日",
+    "茁壮菌核",
+    "孢囊晶尘"
+   ],
+   "name": "图莱杜拉的回忆",
+   "star": 5,
+   "type": 10
+  },
+  "圣显之钥": {
+   "icon": "UI_EquipIcon_Sword_Deshret",
+   "id": 11511,
+   "items": [
+    "谧林涓露的金符",
+    "辉光棱晶",
+    "织金红绸"
+   ],
+   "name": "圣显之钥",
+   "star": 5,
+   "type": 1
+  },
+  "圣祭者的辉杖": {
+   "icon": "UI_EquipIcon_Pole_Krivule",
+   "id": 13434,
+   "items": [
+    "长夜燧火的烈辉",
+    "幽雾兜盔",
+    "精制机轴"
+   ],
+   "name": "圣祭者的辉杖",
+   "star": 4,
+   "type": 13
+  },
+  "天光的纺琴": {
+   "icon": "UI_EquipIcon_Catalyst_SeeliesLute",
+   "id": 14432,
+   "items": [
+    "终北遗嗣的煌熠",
+    "繁光躯外骸",
+    "霜镌的执凭"
+   ],
+   "name": "天光的纺琴",
+   "star": 4,
+   "type": 10
+  },
+  "天目影打刀": {
+   "icon": "UI_EquipIcon_Sword_Bakufu",
+   "id": 11414,
+   "items": [
+    "远海夷地的金枝",
+    "混沌真眼",
+    "名刀镡"
+   ],
+   "name": "天目影打刀",
+   "star": 4,
+   "type": 1
+  },
+  "天空之傲": {
+   "icon": "UI_EquipIcon_Claymore_Dvalin",
+   "id": 12501,
+   "items": [
+    "凛风奔狼的怀乡",
+    "地脉的新芽",
+    "史莱姆原浆"
+   ],
+   "name": "天空之傲",
+   "star": 5,
+   "type": 11
+  },
+  "天空之刃": {
+   "icon": "UI_EquipIcon_Sword_Dvalin",
+   "id": 11502,
+   "items": [
+    "凛风奔狼的怀乡",
+    "地脉的新芽",
+    "史莱姆原浆"
+   ],
+   "name": "天空之刃",
+   "star": 5,
+   "type": 1
+  },
+  "天空之卷": {
+   "icon": "UI_EquipIcon_Catalyst_Dvalin",
+   "id": 14501,
+   "items": [
+    "凛风奔狼的怀乡",
+    "地脉的新芽",
+    "历战的箭簇"
+   ],
+   "name": "天空之卷",
+   "star": 5,
+   "type": 10
+  },
+  "天空之翼": {
+   "icon": "UI_EquipIcon_Bow_Dvalin",
+   "id": 15501,
+   "items": [
+    "凛风奔狼的怀乡",
+    "地脉的新芽",
+    "历战的箭簇"
+   ],
+   "name": "天空之翼",
+   "star": 5,
+   "type": 12
+  },
+  "天空之脊": {
+   "icon": "UI_EquipIcon_Pole_Dvalin",
+   "id": 13502,
+   "items": [
+    "狮牙斗士的理想",
+    "混沌炉心",
+    "禁咒绘卷"
+   ],
+   "name": "天空之脊",
+   "star": 5,
+   "type": 13
+  },
+  "宗室大剑": {
+   "icon": "UI_EquipIcon_Claymore_Theocrat",
+   "id": 12404,
+   "items": [
+    "狮牙斗士的理想",
+    "混沌炉心",
+    "史莱姆原浆"
+   ],
+   "name": "宗室大剑",
+   "star": 4,
+   "type": 11
+  },
+  "宗室猎枪": {
+   "icon": "UI_EquipIcon_Pole_Theocrat",
+   "id": 13408,
+   "items": [
+    "雾海云间的转还",
+    "雾虚灯芯",
+    "尉官的徽记"
+   ],
+   "name": "宗室猎枪",
+   "star": 4,
+   "type": 13
+  },
+  "宗室秘法录": {
+   "icon": "UI_EquipIcon_Catalyst_Theocrat",
+   "id": 14404,
+   "items": [
+    "高塔孤王的碎梦",
+    "黑晶号角",
+    "尉官的徽记"
+   ],
+   "name": "宗室秘法录",
+   "star": 4,
+   "type": 10
+  },
+  "宗室长剑": {
+   "icon": "UI_EquipIcon_Sword_Theocrat",
+   "id": 11404,
+   "items": [
+    "高塔孤王的碎梦",
+    "黑晶号角",
+    "不祥的面具"
+   ],
+   "name": "宗室长剑",
+   "star": 4,
+   "type": 1
+  },
+  "宗室长弓": {
+   "icon": "UI_EquipIcon_Bow_Theocrat",
+   "id": 15404,
+   "items": [
+    "狮牙斗士的理想",
+    "混沌炉心",
+    "禁咒绘卷"
+   ],
+   "name": "宗室长弓",
+   "star": 4,
+   "type": 12
+  },
+  "寝正月初晴": {
+   "icon": "UI_EquipIcon_Catalyst_SakuraFan",
+   "id": 14518,
+   "items": [
+    "鸣神御灵的勇武",
+    "聚燃的游像眼",
+    "浮游晶化核"
+   ],
+   "name": "寝正月初晴",
+   "star": 5,
+   "type": 10
+  },
+  "尘世之锁": {
+   "icon": "UI_EquipIcon_Catalyst_Kunwu",
+   "id": 14504,
+   "items": [
+    "漆黑陨铁的一块",
+    "石化的骨片",
+    "不祥的面具"
+   ],
+   "name": "尘世之锁",
+   "star": 5,
+   "type": 10
+  },
+  "尘光七谕": {
+   "icon": "UI_EquipIcon_Catalyst_FairyGarden",
+   "id": 14523,
+   "items": [
+    "奇巧秘器的真愿",
+    "宝饰的焰剑",
+    "精制机轴"
+   ],
+   "name": "尘光七谕",
+   "star": 5,
+   "type": 10
+  },
+  "山王长牙": {
+   "icon": "UI_EquipIcon_Claymore_EmeraldSword",
+   "id": 12513,
+   "items": [
+    "谵妄圣主的神面",
+    "聚燃的游像眼",
+    "龙冠武士的金哨"
+   ],
+   "name": "山王长牙",
+   "star": 5,
+   "type": 11
+  },
+  "岩峰巡歌": {
+   "icon": "UI_EquipIcon_Sword_XochitlsTube",
+   "id": 11516,
+   "items": [
+    "神合秘烟的启示",
+    "秘源真芯",
+    "横行霸者的利齿"
+   ],
+   "name": "岩峰巡歌",
+   "star": 5,
+   "type": 1
+  },
+  "峡湾长歌": {
+   "icon": "UI_EquipIcon_Pole_Shanty",
+   "id": 13424,
+   "items": [
+    "无垢之海的金杯",
+    "漫游者的盛放之花",
+    "原素花蜜"
+   ],
+   "name": "峡湾长歌",
+   "star": 4,
+   "type": 13
+  },
+  "帷间夜曲": {
+   "icon": "UI_EquipIcon_Catalyst_Brisingamen",
+   "id": 14522,
+   "items": [
+    "终北遗嗣的煌熠",
+    "深黯的钩喙",
+    "霜镌的执凭"
+   ],
+   "name": "帷间夜曲",
+   "star": 5,
+   "type": 10
+  },
+  "幽夜华尔兹": {
+   "icon": "UI_EquipIcon_Bow_Nachtblind",
+   "id": 15412,
+   "items": [
+    "高塔孤王的碎梦",
+    "黑晶号角",
+    "攫金鸦印"
+   ],
+   "name": "幽夜华尔兹",
+   "star": 4,
+   "type": 12
+  },
+  "异世界行记": {
+   "icon": "UI_EquipIcon_Catalyst_Lightnov",
+   "id": 14303,
+   "items": [
+    "狮牙斗士的理想",
+    "混沌炉心",
+    "不祥的面具"
+   ],
+   "name": "异世界行记",
+   "star": 3,
+   "type": 10
+  },
+  "弓藏": {
+   "icon": "UI_EquipIcon_Bow_Recluse",
+   "id": 15405,
+   "items": [
+    "孤云寒林的神体",
+    "督察长祭刀",
+    "不祥的面具"
+   ],
+   "name": "弓藏",
+   "star": 4,
+   "type": 12
+  },
+  "弥坚骨": {
+   "icon": "UI_EquipIcon_Sword_Umpakati",
+   "id": 11430,
+   "items": [
+    "贡祭炽心的荣膺",
+    "意志巡游的符像",
+    "龙冠武士的金哨"
+   ],
+   "name": "弥坚骨",
+   "star": 4,
+   "type": 1
+  },
+  "弹弓": {
+   "icon": "UI_EquipIcon_Bow_Sling",
+   "id": 15304,
+   "items": [
+    "孤云寒林的神体",
+    "督察长祭刀",
+    "不祥的面具"
+   ],
+   "name": "弹弓",
+   "star": 3,
+   "type": 12
+  },
+  "忍冬之果": {
+   "icon": "UI_EquipIcon_Catalyst_Everfrost",
+   "id": 14412,
+   "items": [
+    "狮牙斗士的理想",
+    "混沌炉心",
+    "原素花蜜"
+   ],
+   "name": "忍冬之果",
+   "star": 4,
+   "type": 10
+  },
+  "息灾": {
+   "icon": "UI_EquipIcon_Pole_Santika",
+   "id": 13507,
+   "items": [
+    "雾海云间的转还",
+    "雾虚灯芯",
+    "原素花蜜"
+   ],
+   "name": "息灾",
+   "star": 5,
+   "type": 13
+  },
+  "息燧之笛": {
+   "icon": "UI_EquipIcon_Sword_Isikhulu",
+   "id": 11431,
+   "items": [
+    "贡祭炽心的荣膺",
+    "未熄的剑柄",
+    "横行霸者的利齿"
+   ],
+   "name": "息燧之笛",
+   "star": 4,
+   "type": 1
+  },
+  "恶王丸": {
+   "icon": "UI_EquipIcon_Claymore_Maria",
+   "id": 12416,
+   "items": [
+    "远海夷地的金枝",
+    "隐兽鬼爪",
+    "名刀镡"
+   ],
+   "name": "恶王丸",
+   "star": 4,
+   "type": 11
+  },
+  "护摩之杖": {
+   "icon": "UI_EquipIcon_Pole_Homa",
+   "id": 13501,
+   "items": [
+    "漆黑陨铁的一块",
+    "地脉的新芽",
+    "史莱姆原浆"
+   ],
+   "name": "护摩之杖",
+   "star": 5,
+   "type": 13
+  },
+  "拾慧铸熔": {
+   "icon": "UI_EquipIcon_Claymore_Polilith",
+   "id": 12432,
+   "items": [
+    "谵妄圣主的神面",
+    "明燃的棱状壳",
+    "异色结晶石"
+   ],
+   "name": "拾慧铸熔",
+   "star": 4,
+   "type": 11
+  },
+  "掘金之锹": {
+   "icon": "UI_EquipIcon_Pole_Ilmarinen",
+   "id": 13433,
+   "items": [
+    "长夜燧火的烈辉",
+    "幽雾兜盔",
+    "精制机轴"
+   ],
+   "name": "掘金之锹",
+   "star": 4,
+   "type": 13
+  },
+  "掠食者": {
+   "icon": "UI_EquipIcon_Bow_Predator",
+   "id": 15415,
+   "items": [
+    "鸣神御灵的勇武",
+    "偏光棱镜",
+    "历战的箭簇"
+   ],
+   "name": "掠食者",
+   "star": 4,
+   "type": 12
+  },
+  "撼地者": {
+   "icon": "UI_EquipIcon_Claymore_Isikhulu",
+   "id": 12431,
+   "items": [
+    "贡祭炽心的荣膺",
+    "聚燃的游像眼",
+    "龙冠武士的金哨"
+   ],
+   "name": "撼地者",
+   "star": 4,
+   "type": 11
+  },
+  "支离轮光": {
+   "icon": "UI_EquipIcon_Pole_Perdix",
+   "id": 13515,
+   "items": [
+    "贡祭炽心的荣膺",
+    "明燃的棱状壳",
+    "横行霸者的利齿"
+   ],
+   "name": "支离轮光",
+   "star": 5,
+   "type": 13
+  },
+  "斫峰之刃": {
+   "icon": "UI_EquipIcon_Sword_Kunwu",
+   "id": 11504,
+   "items": [
+    "孤云寒林的神体",
+    "督察长祭刀",
+    "不祥的面具"
+   ],
+   "name": "斫峰之刃",
+   "star": 5,
+   "type": 1
+  },
+  "断浪长鳍": {
+   "icon": "UI_EquipIcon_Pole_Maria",
+   "id": 13416,
+   "items": [
+    "今昔剧画之鬼人",
+    "隐兽鬼爪",
+    "名刀镡"
+   ],
+   "name": "断浪长鳍",
+   "star": 4,
+   "type": 13
+  },
+  "旅行剑": {
+   "icon": "UI_EquipIcon_Sword_Traveler",
+   "id": 11303,
+   "items": [
+    "狮牙斗士的理想",
+    "混沌炉心",
+    "禁咒绘卷"
+   ],
+   "name": "旅行剑",
+   "star": 3,
+   "type": 1
+  },
+  "无垠蔚蓝之歌": {
+   "icon": "UI_EquipIcon_Catalyst_DandelionPoem",
+   "id": 14426,
+   "items": [
+    "凛风奔狼的怀乡",
+    "石化的骨片",
+    "攫金鸦印"
+   ],
+   "name": "无垠蔚蓝之歌",
+   "star": 4,
+   "type": 10
+  },
+  "无工之剑": {
+   "icon": "UI_EquipIcon_Claymore_Kunwu",
+   "id": 12504,
+   "items": [
+    "雾海云间的转还",
+    "雾虚灯芯",
+    "攫金鸦印"
+   ],
+   "name": "无工之剑",
+   "star": 5,
+   "type": 11
+  },
+  "星鹫赤羽": {
+   "icon": "UI_EquipIcon_Bow_Qoyllorsnova",
+   "id": 15514,
+   "items": [
+    "神合秘烟的启示",
+    "迷光的蜷叶之心",
+    "龙冠武士的金哨"
+   ],
+   "name": "星鹫赤羽",
+   "star": 5,
+   "type": 12
+  },
+  "昭心": {
+   "icon": "UI_EquipIcon_Catalyst_Truelens",
+   "id": 14409,
+   "items": [
+    "雾海云间的转还",
+    "雾虚灯芯",
+    "不祥的面具"
+   ],
+   "name": "昭心",
+   "star": 4,
+   "type": 10
+  },
+  "暗巷猎手": {
+   "icon": "UI_EquipIcon_Bow_Outlaw",
+   "id": 15410,
+   "items": [
+    "狮牙斗士的理想",
+    "混沌炉心",
+    "史莱姆原浆"
+   ],
+   "name": "暗巷猎手",
+   "star": 4,
+   "type": 12
+  },
+  "暗巷的酒与诗": {
+   "icon": "UI_EquipIcon_Catalyst_Outlaw",
+   "id": 14410,
+   "items": [
+    "凛风奔狼的怀乡",
+    "地脉的新芽",
+    "攫金鸦印"
+   ],
+   "name": "暗巷的酒与诗",
+   "star": 4,
+   "type": 10
+  },
+  "暗巷闪光": {
+   "icon": "UI_EquipIcon_Sword_Outlaw",
+   "id": 11410,
+   "items": [
+    "高塔孤王的碎梦",
+    "黑晶号角",
+    "禁咒绘卷"
+   ],
+   "name": "暗巷闪光",
+   "star": 4,
+   "type": 1
+  },
+  "暗铁剑": {
+   "icon": "UI_EquipIcon_Sword_Darker",
+   "id": 11304,
+   "items": [
+    "孤云寒林的神体",
+    "督察长祭刀",
+    "不祥的面具"
+   ],
+   "name": "暗铁剑",
+   "star": 3,
+   "type": 1
+  },
+  "曚云之月": {
+   "icon": "UI_EquipIcon_Bow_Maria",
+   "id": 15416,
+   "items": [
+    "鸣神御灵的勇武",
+    "偏光棱镜",
+    "浮游晶化核"
+   ],
+   "name": "曚云之月",
+   "star": 4,
+   "type": 12
+  },
+  "最初的大魔术": {
+   "icon": "UI_EquipIcon_Bow_Pledge",
+   "id": 15512,
+   "items": [
+    "悠古弦音的回响",
+    "初生的浊水幻灵",
+    "异色结晶石"
+   ],
+   "name": "最初的大魔术",
+   "star": 5,
+   "type": 12
+  },
+  "有乐御簾切": {
+   "icon": "UI_EquipIcon_Sword_Needle",
+   "id": 11514,
+   "items": [
+    "远海夷地的金枝",
+    "混沌真眼",
+    "名刀镡"
+   ],
+   "name": "有乐御簾切",
+   "star": 5,
+   "type": 1
+  },
+  "朏魄含光": {
+   "icon": "UI_EquipIcon_Sword_SilverwareSaw",
+   "id": 11519,
+   "items": [
+    "漆黑陨铁的一块",
+    "幽雾兜盔",
+    "精制机轴"
+   ],
+   "name": "朏魄含光",
+   "star": 5,
+   "type": 1
+  },
+  "木棉之环": {
+   "icon": "UI_EquipIcon_Catalyst_Isikhulu",
+   "id": 14431,
+   "items": [
+    "谵妄圣主的神面",
+    "意志巡游的符像",
+    "不祥的面具"
+   ],
+   "name": "木棉之环",
+   "star": 4,
+   "type": 10
+  },
+  "松籁响起之时": {
+   "icon": "UI_EquipIcon_Claymore_Widsith",
+   "id": 12503,
+   "items": [
+    "高塔孤王的碎梦",
+    "黑晶号角",
+    "不祥的面具"
+   ],
+   "name": "松籁响起之时",
+   "star": 5,
+   "type": 11
+  },
+  "柔灯挽歌": {
+   "icon": "UI_EquipIcon_Pole_Muguet",
+   "id": 13513,
+   "items": [
+    "无垢之海的金杯",
+    "未熄的剑柄",
+    "原素花蜜"
+   ],
+   "name": "柔灯挽歌",
+   "star": 5,
+   "type": 13
+  },
+  "桂木斩长正": {
+   "icon": "UI_EquipIcon_Claymore_Bakufu",
+   "id": 12414,
+   "items": [
+    "鸣神御灵的勇武",
+    "混沌真眼",
+    "名刀镡"
+   ],
+   "name": "桂木斩长正",
+   "star": 4,
+   "type": 11
+  },
+  "森林王器": {
+   "icon": "UI_EquipIcon_Claymore_Arakalari",
+   "id": 12417,
+   "items": [
+    "谧林涓露的金符",
+    "混沌锚栓",
+    "织金红绸"
+   ],
+   "name": "森林王器",
+   "star": 4,
+   "type": 11
+  },
+  "水仙十字之剑": {
+   "icon": "UI_EquipIcon_Sword_Purewill",
+   "id": 11428,
+   "items": [
+    "悠古弦音的回响",
+    "役人的时时刻刻",
+    "异色结晶石"
+   ],
+   "name": "水仙十字之剑",
+   "star": 4,
+   "type": 1
+  },
+  "沐浴龙血的剑": {
+   "icon": "UI_EquipIcon_Claymore_Siegfry",
+   "id": 12302,
+   "items": [
+    "凛风奔狼的怀乡",
+    "地脉的新芽",
+    "历战的箭簇"
+   ],
+   "name": "沐浴龙血的剑",
+   "star": 3,
+   "type": 11
+  },
+  "沙中伟贤的对答": {
+   "icon": "UI_EquipIcon_Pole_Caduceus",
+   "id": 13426,
+   "items": [
+    "谧林涓露的金符",
+    "渊光鳍翅",
+    "浮游晶化核"
+   ],
+   "name": "沙中伟贤的对答",
+   "star": 4,
+   "type": 13
+  },
+  "波乱月白经津": {
+   "icon": "UI_EquipIcon_Sword_Amenoma",
+   "id": 11510,
+   "items": [
+    "鸣神御灵的勇武",
+    "幽邃刻像",
+    "名刀镡"
+   ],
+   "name": "波乱月白经津",
+   "star": 5,
+   "type": 1
+  },
+  "流月针": {
+   "icon": "UI_EquipIcon_Pole_Exotic",
+   "id": 13403,
+   "items": [
+    "孤云寒林的神体",
+    "督察长祭刀",
+    "攫金鸦印"
+   ],
+   "name": "流月针",
+   "star": 4,
+   "type": 13
+  },
+  "流浪乐章": {
+   "icon": "UI_EquipIcon_Catalyst_Troupe",
+   "id": 14402,
+   "items": [
+    "凛风奔狼的怀乡",
+    "地脉的新芽",
+    "不祥的面具"
+   ],
+   "name": "流浪乐章",
+   "star": 4,
+   "type": 10
+  },
+  "流浪的晚星": {
+   "icon": "UI_EquipIcon_Catalyst_Pleroma",
+   "id": 14416,
+   "items": [
+    "绿洲花园的真谛",
+    "茁壮菌核",
+    "孢囊晶尘"
+   ],
+   "name": "流浪的晚星",
+   "star": 4,
+   "type": 10
+  },
+  "测距规": {
+   "icon": "UI_EquipIcon_Bow_Mechanic",
+   "id": 15427,
+   "items": [
+    "悠古弦音的回响",
+    "初生的浊水幻灵",
+    "异色结晶石"
+   ],
+   "name": "测距规",
+   "star": 4,
+   "type": 12
+  },
+  "浪影阔剑": {
+   "icon": "UI_EquipIcon_Claymore_Vorpal",
+   "id": 12425,
+   "items": [
+    "无垢之海的金杯",
+    "异界生命核",
+    "奇械机芯齿轮"
+   ],
+   "name": "浪影阔剑",
+   "star": 4,
+   "type": 11
+  },
+  "海渊终曲": {
+   "icon": "UI_EquipIcon_Sword_Vorpal",
+   "id": 11425,
+   "items": [
+    "纯圣露滴的真粹",
+    "初生的浊水幻灵",
+    "名刀镡"
+   ],
+   "name": "海渊终曲",
+   "star": 4,
+   "type": 1
+  },
+  "渔获": {
+   "icon": "UI_EquipIcon_Pole_Mori",
+   "id": 13415,
+   "items": [
+    "今昔剧画之鬼人",
+    "混沌真眼",
+    "浮游晶化核"
+   ],
+   "name": "「渔获」",
+   "star": 4,
+   "type": 13
+  },
+  "溢彩心念": {
+   "icon": "UI_EquipIcon_Catalyst_VaresaTransformer",
+   "id": 14519,
+   "items": [
+    "谵妄圣主的神面",
+    "明燃的棱状壳",
+    "横行霸者的利齿"
+   ],
+   "name": "溢彩心念",
+   "star": 5,
+   "type": 10
+  },
+  "灰河渡手": {
+   "icon": "UI_EquipIcon_Sword_Machination",
+   "id": 11426,
+   "items": [
+    "悠古弦音的回响",
+    "初生的浊水幻灵",
+    "异色结晶石"
+   ],
+   "name": "灰河渡手",
+   "star": 4,
+   "type": 1
+  },
+  "灾悔": {
+   "icon": "UI_EquipIcon_Pole_Carbine",
+   "id": 13517,
+   "items": [
+    "高塔孤王的碎梦",
+    "繁光躯外骸",
+    "原素花蜜"
+   ],
+   "name": "灾悔",
+   "star": 5,
+   "type": 13
+  },
+  "烈阳之嗣": {
+   "icon": "UI_EquipIcon_Bow_Gurabad",
+   "id": 15424,
+   "items": [
+    "烈日威权的旧日",
+    "漫游者的盛放之花",
+    "孢囊晶尘"
+   ],
+   "name": "烈阳之嗣",
+   "star": 4,
+   "type": 12
+  },
+  "焚曜千阳": {
+   "icon": "UI_EquipIcon_Claymore_RadianceSword",
+   "id": 12514,
+   "items": [
+    "贡祭炽心的荣膺",
+    "秘源真芯",
+    "横行霸者的利齿"
+   ],
+   "name": "焚曜千阳",
+   "star": 5,
+   "type": 11
+  },
+  "狼牙": {
+   "icon": "UI_EquipIcon_Sword_Boreas",
+   "id": 11424,
+   "items": [
+    "高塔孤王的碎梦",
+    "混沌炉心",
+    "不祥的面具"
+   ],
+   "name": "狼牙",
+   "star": 4,
+   "type": 1
+  },
+  "狼的末路": {
+   "icon": "UI_EquipIcon_Claymore_Wolfmound",
+   "id": 12502,
+   "items": [
+    "狮牙斗士的理想",
+    "混沌炉心",
+    "禁咒绘卷"
+   ],
+   "name": "狼的末路",
+   "star": 5,
+   "type": 11
+  },
+  "狼的武功歌": {
+   "icon": "UI_EquipIcon_Claymore_EnsisAquilonis",
+   "id": 12515,
+   "items": [
+    "凛风奔狼的怀乡",
+    "深黯的钩喙",
+    "尉官的徽记"
+   ],
+   "name": "狼的武功歌",
+   "star": 5,
+   "type": 11
+  },
+  "猎人之径": {
+   "icon": "UI_EquipIcon_Bow_Ayus",
+   "id": 15511,
+   "items": [
+    "烈日威权的旧日",
+    "茁壮菌核",
+    "织金红绸"
+   ],
+   "name": "猎人之径",
+   "star": 5,
+   "type": 12
+  },
+  "王下近侍": {
+   "icon": "UI_EquipIcon_Bow_Arakalari",
+   "id": 15417,
+   "items": [
+    "烈日威权的旧日",
+    "茁壮菌核",
+    "历战的箭簇"
+   ],
+   "name": "王下近侍",
+   "star": 4,
+   "type": 12
+  },
+  "玛海菈的水色": {
+   "icon": "UI_EquipIcon_Claymore_Pleroma",
+   "id": 12415,
+   "items": [
+    "烈日威权的旧日",
+    "混沌锚栓",
+    "攫金鸦印"
+   ],
+   "name": "玛海菈的水色",
+   "star": 4,
+   "type": 11
+  },
+  "甲级宝珏": {
+   "icon": "UI_EquipIcon_Catalyst_Phoney",
+   "id": 14305,
+   "items": [
+    "雾海云间的转还",
+    "雾虚灯芯",
+    "尉官的徽记"
+   ],
+   "name": "甲级宝珏",
+   "star": 3,
+   "type": 10
+  },
+  "白影剑": {
+   "icon": "UI_EquipIcon_Claymore_Exotic",
+   "id": 12407,
+   "items": [
+    "孤云寒林的神体",
+    "督察长祭刀",
+    "攫金鸦印"
+   ],
+   "name": "白影剑",
+   "star": 4,
+   "type": 11
+  },
+  "白缨枪": {
+   "icon": "UI_EquipIcon_Pole_Ruby",
+   "id": 13301,
+   "items": [
+    "孤云寒林的神体",
+    "督察长祭刀",
+    "尉官的徽记"
+   ],
+   "name": "白缨枪",
+   "star": 3,
+   "type": 13
+  },
+  "白辰之环": {
+   "icon": "UI_EquipIcon_Catalyst_Bakufu",
+   "id": 14414,
+   "items": [
+    "远海夷地的金枝",
+    "偏光棱镜",
+    "禁咒绘卷"
+   ],
+   "name": "白辰之环",
+   "star": 4,
+   "type": 10
+  },
+  "白铁大剑": {
+   "icon": "UI_EquipIcon_Claymore_Tin",
+   "id": 12303,
+   "items": [
+    "狮牙斗士的理想",
+    "混沌炉心",
+    "史莱姆原浆"
+   ],
+   "name": "白铁大剑",
+   "star": 3,
+   "type": 11
+  },
+  "白雨心弦": {
+   "icon": "UI_EquipIcon_Bow_Arcdange",
+   "id": 15513,
+   "items": [
+    "纯圣露滴的真粹",
+    "渊光鳍翅",
+    "异色结晶石"
+   ],
+   "name": "白雨心弦",
+   "star": 5,
+   "type": 12
+  },
+  "盈满之实": {
+   "icon": "UI_EquipIcon_Catalyst_Arakalari",
+   "id": 14417,
+   "items": [
+    "绿洲花园的真谛",
+    "幽邃刻像",
+    "孢囊晶尘"
+   ],
+   "name": "盈满之实",
+   "star": 4,
+   "type": 10
+  },
+  "真语秘匣": {
+   "icon": "UI_EquipIcon_Catalyst_Sistrum",
+   "id": 14521,
+   "items": [
+    "绿洲花园的真谛",
+    "繁光躯外骸",
+    "孢囊晶尘"
+   ],
+   "name": "真语秘匣",
+   "star": 5,
+   "type": 10
+  },
+  "破魔之弓": {
+   "icon": "UI_EquipIcon_Bow_Bakufu",
+   "id": 15414,
+   "items": [
+    "鸣神御灵的勇武",
+    "偏光棱镜",
+    "历战的箭簇"
+   ],
+   "name": "破魔之弓",
+   "star": 4,
+   "type": 12
+  },
+  "硕果钩": {
+   "icon": "UI_EquipIcon_Claymore_Umpakati",
+   "id": 12430,
+   "items": [
+    "神合秘烟的启示",
+    "秘源真芯",
+    "横行霸者的利齿"
+   ],
+   "name": "硕果钩",
+   "star": 4,
+   "type": 11
+  },
+  "碎链": {
+   "icon": "UI_EquipIcon_Bow_Isikhulu",
+   "id": 15431,
+   "items": [
+    "神合秘烟的启示",
+    "渊光鳍翅",
+    "横行霸者的利齿"
+   ],
+   "name": "碎链",
+   "star": 4,
+   "type": 12
+  },
+  "碧落之珑": {
+   "icon": "UI_EquipIcon_Catalyst_Morax",
+   "id": 14505,
+   "items": [
+    "孤云寒林的神体",
+    "漫游者的盛放之花",
+    "孢囊晶尘"
+   ],
+   "name": "碧落之珑",
+   "star": 5,
+   "type": 10
+  },
+  "磐岩结绿": {
+   "icon": "UI_EquipIcon_Sword_Morax",
+   "id": 11505,
+   "items": [
+    "雾海云间的转还",
+    "雾虚灯芯",
+    "攫金鸦印"
+   ],
+   "name": "磐岩结绿",
+   "star": 5,
+   "type": 1
+  },
+  "神乐之真意": {
+   "icon": "UI_EquipIcon_Catalyst_Narukami",
+   "id": 14509,
+   "items": [
+    "今昔剧画之鬼人",
+    "隐兽鬼爪",
+    "浮游晶化核"
+   ],
+   "name": "神乐之真意",
+   "star": 5,
+   "type": 10
+  },
+  "神射手之誓": {
+   "icon": "UI_EquipIcon_Bow_Arjuna",
+   "id": 15302,
+   "items": [
+    "凛风奔狼的怀乡",
+    "地脉的新芽",
+    "史莱姆原浆"
+   ],
+   "name": "神射手之誓",
+   "star": 3,
+   "type": 12
+  },
+  "祭星者之望": {
+   "icon": "UI_EquipIcon_Catalyst_Figurines",
+   "id": 14517,
+   "items": [
+    "谵妄圣主的神面",
+    "意志巡游的符像",
+    "龙冠武士的金哨"
+   ],
+   "name": "祭星者之望",
+   "star": 5,
+   "type": 10
+  },
+  "祭礼剑": {
+   "icon": "UI_EquipIcon_Sword_Fossil",
+   "id": 11403,
+   "items": [
+    "狮牙斗士的理想",
+    "混沌炉心",
+    "禁咒绘卷"
+   ],
+   "name": "祭礼剑",
+   "star": 4,
+   "type": 1
+  },
+  "祭礼大剑": {
+   "icon": "UI_EquipIcon_Claymore_Fossil",
+   "id": 12403,
+   "items": [
+    "凛风奔狼的怀乡",
+    "地脉的新芽",
+    "历战的箭簇"
+   ],
+   "name": "祭礼大剑",
+   "star": 4,
+   "type": 11
+  },
+  "祭礼弓": {
+   "icon": "UI_EquipIcon_Bow_Fossil",
+   "id": 15403,
+   "items": [
+    "凛风奔狼的怀乡",
+    "地脉的新芽",
+    "史莱姆原浆"
+   ],
+   "name": "祭礼弓",
+   "star": 4,
+   "type": 12
+  },
+  "祭礼残章": {
+   "icon": "UI_EquipIcon_Catalyst_Fossil",
+   "id": 14403,
+   "items": [
+    "狮牙斗士的理想",
+    "混沌炉心",
+    "攫金鸦印"
+   ],
+   "name": "祭礼残章",
+   "star": 4,
+   "type": 10
+  },
+  "究极霸王超级魔剑": {
+   "icon": "UI_EquipIcon_Claymore_Champion",
+   "id": 12426,
+   "items": [
+    "无垢之海的金杯",
+    "役人的时时刻刻",
+    "奇械机芯齿轮"
+   ],
+   "name": "「究极霸王超级魔剑」",
+   "star": 4,
+   "type": 11
+  },
+  "竭泽": {
+   "icon": "UI_EquipIcon_Bow_Fin",
+   "id": 15418,
+   "items": [
+    "烈日威权的旧日",
+    "茁壮菌核",
+    "孢囊晶尘"
+   ],
+   "name": "竭泽",
+   "star": 4,
+   "type": 12
+  },
+  "笛剑": {
+   "icon": "UI_EquipIcon_Sword_Troupe",
+   "id": 11402,
+   "items": [
+    "凛风奔狼的怀乡",
+    "地脉的新芽",
+    "史莱姆原浆"
+   ],
+   "name": "笛剑",
+   "star": 4,
+   "type": 1
+  },
+  "笼钓瓶一心": {
+   "icon": "UI_EquipIcon_Sword_Youtou",
+   "id": 11416,
+   "items": [
+    "今昔剧画之鬼人",
+    "幽邃刻像",
+    "浮游晶化核"
+   ],
+   "name": "笼钓瓶一心",
+   "star": 4,
+   "type": 1
+  },
+  "筑云": {
+   "icon": "UI_EquipIcon_Bow_Ultimatum",
+   "id": 15426,
+   "items": [
+    "漆黑陨铁的一块",
+    "未熄的剑柄",
+    "尉官的徽记"
+   ],
+   "name": "筑云",
+   "star": 4,
+   "type": 12
+  },
+  "纯水流华": {
+   "icon": "UI_EquipIcon_Catalyst_Vorpal",
+   "id": 14425,
+   "items": [
+    "纯圣露滴的真粹",
+    "异界生命核",
+    "异色结晶石"
+   ],
+   "name": "纯水流华",
+   "star": 4,
+   "type": 10
+  },
+  "纺夜天镜": {
+   "icon": "UI_EquipIcon_Catalyst_MenulisRing",
+   "id": 14520,
+   "items": [
+    "奇巧秘器的真愿",
+    "霜夜的煌荣",
+    "精制机轴"
+   ],
+   "name": "纺夜天镜",
+   "star": 5,
+   "type": 10
+  },
+  "织月者的曙色": {
+   "icon": "UI_EquipIcon_Sword_Miekka",
+   "id": 11434,
+   "items": [
+    "终北遗嗣的煌熠",
+    "繁光躯外骸",
+    "精制机轴"
+   ],
+   "name": "织月者的曙色",
+   "star": 4,
+   "type": 1
+  },
+  "终末嗟叹之诗": {
+   "icon": "UI_EquipIcon_Bow_Widsith",
+   "id": 15503,
+   "items": [
+    "凛风奔狼的怀乡",
+    "黑晶号角",
+    "尉官的徽记"
+   ],
+   "name": "终末嗟叹之诗",
+   "star": 5,
+   "type": 12
+  },
+  "绝弦": {
+   "icon": "UI_EquipIcon_Bow_Troupe",
+   "id": 15402,
+   "items": [
+    "高塔孤王的碎梦",
+    "黑晶号角",
+    "历战的箭簇"
+   ],
+   "name": "绝弦",
+   "star": 4,
+   "type": 12
+  },
+  "缀花之翎": {
+   "icon": "UI_EquipIcon_Bow_Umpakati",
+   "id": 15430,
+   "items": [
+    "神合秘烟的启示",
+    "聚燃的游像眼",
+    "龙冠武士的金哨"
+   ],
+   "name": "缀花之翎",
+   "star": 4,
+   "type": 12
+  },
+  "罗网勾针": {
+   "icon": "UI_EquipIcon_Bow_Ilmarinen",
+   "id": 15433,
+   "items": [
+    "长夜燧火的烈辉",
+    "幽雾兜盔",
+    "历战的箭簇"
+   ],
+   "name": "罗网勾针",
+   "star": 4,
+   "type": 12
+  },
+  "翡玉法球": {
+   "icon": "UI_EquipIcon_Catalyst_Jade",
+   "id": 14304,
+   "items": [
+    "孤云寒林的神体",
+    "督察长祭刀",
+    "攫金鸦印"
+   ],
+   "name": "翡玉法球",
+   "star": 3,
+   "type": 10
+  },
+  "聊聊棒": {
+   "icon": "UI_EquipIcon_Claymore_BeastTamer",
+   "id": 12424,
+   "items": [
+    "绿洲花园的真谛",
+    "锲纹的横脊",
+    "史莱姆原浆"
+   ],
+   "name": "聊聊棒",
+   "star": 4,
+   "type": 11
+  },
+  "腐殖之剑": {
+   "icon": "UI_EquipIcon_Sword_Magnum",
+   "id": 11413,
+   "items": [
+    "狮牙斗士的理想",
+    "黑晶号角",
+    "尉官的徽记"
+   ],
+   "name": "腐殖之剑",
+   "star": 4,
+   "type": 1
+  },
+  "船坞长剑": {
+   "icon": "UI_EquipIcon_Sword_Mechanic",
+   "id": 11427,
+   "items": [
+    "纯圣露滴的真粹",
+    "役人的时时刻刻",
+    "异色结晶石"
+   ],
+   "name": "船坞长剑",
+   "star": 4,
+   "type": 1
+  },
+  "苇海信标": {
+   "icon": "UI_EquipIcon_Claymore_Deshret",
+   "id": 12511,
+   "items": [
+    "烈日威权的旧日",
+    "锲纹的横脊",
+    "织金红绸"
+   ],
+   "name": "苇海信标",
+   "star": 5,
+   "type": 11
+  },
+  "苍古自由之誓": {
+   "icon": "UI_EquipIcon_Sword_Widsith",
+   "id": 11503,
+   "items": [
+    "狮牙斗士的理想",
+    "混沌炉心",
+    "禁咒绘卷"
+   ],
+   "name": "苍古自由之誓",
+   "star": 5,
+   "type": 1
+  },
+  "苍纹角杯": {
+   "icon": "UI_EquipIcon_Catalyst_ConchSprayer",
+   "id": 14427,
+   "items": [
+    "神合秘烟的启示",
+    "秘源真芯",
+    "横行霸者的利齿"
+   ],
+   "name": "苍纹角杯",
+   "star": 4,
+   "type": 10
+  },
+  "苍翠猎弓": {
+   "icon": "UI_EquipIcon_Bow_Viridescent",
+   "id": 15409,
+   "items": [
+    "高塔孤王的碎梦",
+    "黑晶号角",
+    "历战的箭簇"
+   ],
+   "name": "苍翠猎弓",
+   "star": 4,
+   "type": 12
+  },
+  "苍耀": {
+   "icon": "UI_EquipIcon_Sword_OuterSword",
+   "id": 11517,
+   "items": [
+    "神合秘烟的启示",
+    "迷光的蜷叶之心",
+    "龙冠武士的金哨"
+   ],
+   "name": "苍耀",
+   "star": 5,
+   "type": 1
+  },
+  "若水": {
+   "icon": "UI_EquipIcon_Bow_Kirin",
+   "id": 15508,
+   "items": [
+    "孤云寒林的神体",
+    "幽邃刻像",
+    "浮游晶化核"
+   ],
+   "name": "若水",
+   "star": 5,
+   "type": 12
+  },
+  "落霞": {
+   "icon": "UI_EquipIcon_Bow_Fallensun",
+   "id": 15411,
+   "items": [
+    "漆黑陨铁的一块",
+    "督察长祭刀",
+    "禁咒绘卷"
+   ],
+   "name": "落霞",
+   "star": 4,
+   "type": 12
+  },
+  "薙草之稻光": {
+   "icon": "UI_EquipIcon_Pole_Narukami",
+   "id": 13509,
+   "items": [
+    "今昔剧画之鬼人",
+    "混沌真眼",
+    "名刀镡"
+   ],
+   "name": "薙草之稻光",
+   "star": 5,
+   "type": 13
+  },
+  "虹的行迹": {
+   "icon": "UI_EquipIcon_Pole_Isikhulu",
+   "id": 13431,
+   "items": [
+    "谵妄圣主的神面",
+    "秘源真芯",
+    "龙冠武士的金哨"
+   ],
+   "name": "虹的行迹",
+   "star": 4,
+   "type": 13
+  },
+  "虹蛇的雨弦": {
+   "icon": "UI_EquipIcon_Bow_ElegguaBow",
+   "id": 15434,
+   "items": [
+    "神合秘烟的启示",
+    "迷光的蜷叶之心",
+    "霜镌的执凭"
+   ],
+   "name": "虹蛇的雨弦",
+   "star": 4,
+   "type": 12
+  },
+  "螭骨剑": {
+   "icon": "UI_EquipIcon_Claymore_Kione",
+   "id": 12409,
+   "items": [
+    "漆黑陨铁的一块",
+    "石化的骨片",
+    "原素花蜜"
+   ],
+   "name": "螭骨剑",
+   "star": 4,
+   "type": 11
+  },
+  "血染荒城": {
+   "icon": "UI_EquipIcon_Pole_TummaLyhty",
+   "id": 13516,
+   "items": [
+    "长夜燧火的烈辉",
+    "幽雾兜盔",
+    "霜镌的执凭"
+   ],
+   "name": "血染荒城",
+   "star": 5,
+   "type": 13
+  },
+  "衔珠海皇": {
+   "icon": "UI_EquipIcon_Claymore_MillenniaTuna",
+   "id": 12412,
+   "items": [
+    "漆黑陨铁的一块",
+    "石化的骨片",
+    "史莱姆原浆"
+   ],
+   "name": "衔珠海皇",
+   "star": 4,
+   "type": 11
+  },
+  "裁叶萃光": {
+   "icon": "UI_EquipIcon_Sword_Ayus",
+   "id": 11512,
+   "items": [
+    "谧林涓露的金符",
+    "锲纹的横脊",
+    "织金红绸"
+   ],
+   "name": "裁叶萃光",
+   "star": 5,
+   "type": 1
+  },
+  "裁断": {
+   "icon": "UI_EquipIcon_Claymore_GoldenVerdict",
+   "id": 12512,
+   "items": [
+    "悠古弦音的回响",
+    "异界生命核",
+    "奇械机芯齿轮"
+   ],
+   "name": "裁断",
+   "star": 5,
+   "type": 11
+  },
+  "西福斯的月光": {
+   "icon": "UI_EquipIcon_Sword_Pleroma",
+   "id": 11418,
+   "items": [
+    "谧林涓露的金符",
+    "辉光棱晶",
+    "织金红绸"
+   ],
+   "name": "西福斯的月光",
+   "star": 4,
+   "type": 1
+  },
+  "西风剑": {
+   "icon": "UI_EquipIcon_Sword_Zephyrus",
+   "id": 11401,
+   "items": [
+    "高塔孤王的碎梦",
+    "黑晶号角",
+    "历战的箭簇"
+   ],
+   "name": "西风剑",
+   "star": 4,
+   "type": 1
+  },
+  "西风大剑": {
+   "icon": "UI_EquipIcon_Claymore_Zephyrus",
+   "id": 12401,
+   "items": [
+    "狮牙斗士的理想",
+    "混沌炉心",
+    "尉官的徽记"
+   ],
+   "name": "西风大剑",
+   "star": 4,
+   "type": 11
+  },
+  "西风猎弓": {
+   "icon": "UI_EquipIcon_Bow_Zephyrus",
+   "id": 15401,
+   "items": [
+    "狮牙斗士的理想",
+    "混沌炉心",
+    "原素花蜜"
+   ],
+   "name": "西风猎弓",
+   "star": 4,
+   "type": 12
+  },
+  "西风秘典": {
+   "icon": "UI_EquipIcon_Catalyst_Zephyrus",
+   "id": 14401,
+   "items": [
+    "高塔孤王的碎梦",
+    "黑晶号角",
+    "禁咒绘卷"
+   ],
+   "name": "西风秘典",
+   "star": 4,
+   "type": 10
+  },
+  "西风长枪": {
+   "icon": "UI_EquipIcon_Pole_Zephyrus",
+   "id": 13407,
+   "items": [
+    "狮牙斗士的理想",
+    "混沌炉心",
+    "史莱姆原浆"
+   ],
+   "name": "西风长枪",
+   "star": 4,
+   "type": 13
+  },
+  "讨龙英杰谭": {
+   "icon": "UI_EquipIcon_Catalyst_Pulpfic",
+   "id": 14302,
+   "items": [
+    "凛风奔狼的怀乡",
+    "地脉的新芽",
+    "禁咒绘卷"
+   ],
+   "name": "讨龙英杰谭",
+   "star": 3,
+   "type": 10
+  },
+  "证誓之明瞳": {
+   "icon": "UI_EquipIcon_Catalyst_Jyanome",
+   "id": 14415,
+   "items": [
+    "远海夷地的金枝",
+    "隐兽鬼爪",
+    "浮游晶化核"
+   ],
+   "name": "证誓之明瞳",
+   "star": 4,
+   "type": 10
+  },
+  "试作古华": {
+   "icon": "UI_EquipIcon_Claymore_Proto",
+   "id": 12406,
+   "items": [
+    "漆黑陨铁的一块",
+    "石化的骨片",
+    "不祥的面具"
+   ],
+   "name": "试作古华",
+   "star": 4,
+   "type": 11
+  },
+  "试作斩岩": {
+   "icon": "UI_EquipIcon_Sword_Proto",
+   "id": 11406,
+   "items": [
+    "雾海云间的转还",
+    "雾虚灯芯",
+    "尉官的徽记"
+   ],
+   "name": "试作斩岩",
+   "star": 4,
+   "type": 1
+  },
+  "试作星镰": {
+   "icon": "UI_EquipIcon_Pole_Proto",
+   "id": 13402,
+   "items": [
+    "漆黑陨铁的一块",
+    "石化的骨片",
+    "不祥的面具"
+   ],
+   "name": "试作星镰",
+   "star": 4,
+   "type": 13
+  },
+  "试作澹月": {
+   "icon": "UI_EquipIcon_Bow_Proto",
+   "id": 15406,
+   "items": [
+    "雾海云间的转还",
+    "雾虚灯芯",
+    "攫金鸦印"
+   ],
+   "name": "试作澹月",
+   "star": 4,
+   "type": 12
+  },
+  "试作金珀": {
+   "icon": "UI_EquipIcon_Catalyst_Proto",
+   "id": 14406,
+   "items": [
+    "雾海云间的转还",
+    "雾虚灯芯",
+    "历战的箭簇"
+   ],
+   "name": "试作金珀",
+   "star": 4,
+   "type": 10
+  },
+  "谧音吹哨": {
+   "icon": "UI_EquipIcon_Sword_Ilmarinen",
+   "id": 11433,
+   "items": [
+    "奇巧秘器的真愿",
+    "霜夜的煌荣",
+    "霜镌的执凭"
+   ],
+   "name": "谧音吹哨",
+   "star": 4,
+   "type": 1
+  },
+  "贯月矢": {
+   "icon": "UI_EquipIcon_Pole_Arakalari",
+   "id": 13417,
+   "items": [
+    "绿洲花园的真谛",
+    "混沌锚栓",
+    "尉官的徽记"
+   ],
+   "name": "贯月矢",
+   "star": 4,
+   "type": 13
+  },
+  "贯虹之槊": {
+   "icon": "UI_EquipIcon_Pole_Kunwu",
+   "id": 13504,
+   "items": [
+    "漆黑陨铁的一块",
+    "石化的骨片",
+    "攫金鸦印"
+   ],
+   "name": "贯虹之槊",
+   "star": 5,
+   "type": 13
+  },
+  "赤月之形": {
+   "icon": "UI_EquipIcon_Pole_BloodMoon",
+   "id": 13512,
+   "items": [
+    "无垢之海的金杯",
+    "未熄的剑柄",
+    "奇械机芯齿轮"
+   ],
+   "name": "赤月之形",
+   "star": 5,
+   "type": 13
+  },
+  "赤沙之杖": {
+   "icon": "UI_EquipIcon_Pole_Deshret",
+   "id": 13511,
+   "items": [
+    "绿洲花园的真谛",
+    "混沌锚栓",
+    "孢囊晶尘"
+   ],
+   "name": "赤沙之杖",
+   "star": 5,
+   "type": 13
+  },
+  "赤角石溃杵": {
+   "icon": "UI_EquipIcon_Claymore_Itadorimaru",
+   "id": 12510,
+   "items": [
+    "鸣神御灵的勇武",
+    "隐兽鬼爪",
+    "名刀镡"
+   ],
+   "name": "赤角石溃杵",
+   "star": 5,
+   "type": 11
+  },
+  "赦罪": {
+   "icon": "UI_EquipIcon_Sword_Estoc",
+   "id": 11515,
+   "items": [
+    "悠古弦音的回响",
+    "役人的时时刻刻",
+    "奇械机芯齿轮"
+   ],
+   "name": "赦罪",
+   "star": 5,
+   "type": 1
+  },
+  "超越之匙": {
+   "icon": "UI_EquipIcon_Claymore_CrystallineSword",
+   "id": 12516,
+   "items": [
+    "终北遗嗣的煌熠",
+    "无秽的月铁",
+    "霜镌的执凭"
+   ],
+   "name": "超越之匙",
+   "star": 5,
+   "type": 11
+  },
+  "辰砂之纺锤": {
+   "icon": "UI_EquipIcon_Sword_Opus",
+   "id": 11415,
+   "items": [
+    "高塔孤王的碎梦",
+    "混沌炉心",
+    "不祥的面具"
+   ],
+   "name": "辰砂之纺锤",
+   "star": 4,
+   "type": 1
+  },
+  "遗祀玉珑": {
+   "icon": "UI_EquipIcon_Catalyst_Yue",
+   "id": 14424,
+   "items": [
+    "孤云寒林的神体",
+    "雾虚灯芯",
+    "禁咒绘卷"
+   ],
+   "name": "遗祀玉珑",
+   "star": 4,
+   "type": 10
+  },
+  "金流监督": {
+   "icon": "UI_EquipIcon_Catalyst_Wheatley",
+   "id": 14513,
+   "items": [
+    "无垢之海的金杯",
+    "役人的时时刻刻",
+    "异色结晶石"
+   ],
+   "name": "金流监督",
+   "star": 5,
+   "type": 10
+  },
+  "钟剑": {
+   "icon": "UI_EquipIcon_Claymore_Troupe",
+   "id": 12402,
+   "items": [
+    "高塔孤王的碎梦",
+    "黑晶号角",
+    "原素花蜜"
+   ],
+   "name": "钟剑",
+   "star": 4,
+   "type": 11
+  },
+  "钢轮弓": {
+   "icon": "UI_EquipIcon_Bow_Exotic",
+   "id": 15407,
+   "items": [
+    "漆黑陨铁的一块",
+    "石化的骨片",
+    "尉官的徽记"
+   ],
+   "name": "钢轮弓",
+   "star": 4,
+   "type": 12
+  },
+  "钺矛": {
+   "icon": "UI_EquipIcon_Pole_Halberd",
+   "id": 13302,
+   "items": [
+    "雾海云间的转还",
+    "雾虚灯芯",
+    "原素花蜜"
+   ],
+   "name": "钺矛",
+   "star": 3,
+   "type": 13
+  },
+  "铁影阔剑": {
+   "icon": "UI_EquipIcon_Claymore_Glaive",
+   "id": 12301,
+   "items": [
+    "高塔孤王的碎梦",
+    "黑晶号角",
+    "原素花蜜"
+   ],
+   "name": "铁影阔剑",
+   "star": 3,
+   "type": 11
+  },
+  "铁蜂刺": {
+   "icon": "UI_EquipIcon_Sword_Exotic",
+   "id": 11407,
+   "items": [
+    "漆黑陨铁的一块",
+    "石化的骨片",
+    "原素花蜜"
+   ],
+   "name": "铁蜂刺",
+   "star": 4,
+   "type": 1
+  },
+  "镇山之钉": {
+   "icon": "UI_EquipIcon_Pole_Umpakati",
+   "id": 13430,
+   "items": [
+    "谵妄圣主的神面",
+    "聚燃的游像眼",
+    "原素花蜜"
+   ],
+   "name": "镇山之钉",
+   "star": 4,
+   "type": 13
+  },
+  "阿莫斯之弓": {
+   "icon": "UI_EquipIcon_Bow_Amos",
+   "id": 15502,
+   "items": [
+    "狮牙斗士的理想",
+    "混沌炉心",
+    "史莱姆原浆"
+   ],
+   "name": "阿莫斯之弓",
+   "star": 5,
+   "type": 12
+  },
+  "降临之剑": {
+   "icon": "UI_EquipIcon_Sword_Psalmus",
+   "id": 11412,
+   "items": [
+    "凛风奔狼的怀乡",
+    "地脉的新芽",
+    "攫金鸦印"
+   ],
+   "name": "降临之剑",
+   "star": 4,
+   "type": 1
+  },
+  "雨裁": {
+   "icon": "UI_EquipIcon_Claymore_Perdue",
+   "id": 12405,
+   "items": [
+    "雾海云间的转还",
+    "雾虚灯芯",
+    "禁咒绘卷"
+   ],
+   "name": "雨裁",
+   "star": 4,
+   "type": 11
+  },
+  "雪葬的星银": {
+   "icon": "UI_EquipIcon_Claymore_Dragonfell",
+   "id": 12411,
+   "items": [
+    "高塔孤王的碎梦",
+    "黑晶号角",
+    "史莱姆原浆"
+   ],
+   "name": "雪葬的星银",
+   "star": 4,
+   "type": 11
+  },
+  "雾切之回光": {
+   "icon": "UI_EquipIcon_Sword_Narukami",
+   "id": 11509,
+   "items": [
+    "远海夷地的金枝",
+    "混沌真眼",
+    "名刀镡"
+   ],
+   "name": "雾切之回光",
+   "star": 5,
+   "type": 1
+  },
+  "霜结的誓金枝": {
+   "icon": "UI_EquipIcon_Bow_Alkonost",
+   "id": 15516,
+   "items": [
+    "长夜燧火的烈辉",
+    "宝饰的焰剑",
+    "霜镌的执凭"
+   ],
+   "name": "霜结的誓金枝",
+   "star": 5,
+   "type": 12
+  },
+  "霜辰": {
+   "icon": "UI_EquipIcon_Catalyst_Ziedas",
+   "id": 14434,
+   "items": [
+    "奇巧秘器的真愿",
+    "霜夜的煌荣",
+    "霜镌的执凭"
+   ],
+   "name": "霜辰",
+   "star": 4,
+   "type": 10
+  },
+  "静水流涌之辉": {
+   "icon": "UI_EquipIcon_Sword_Regalis",
+   "id": 11513,
+   "items": [
+    "纯圣露滴的真粹",
+    "初生的浊水幻灵",
+    "异色结晶石"
+   ],
+   "name": "静水流涌之辉",
+   "star": 5,
+   "type": 1
+  },
+  "静谧之曲": {
+   "icon": "UI_EquipIcon_Bow_Vorpal",
+   "id": 15425,
+   "items": [
+    "悠古弦音的回响",
+    "初生的浊水幻灵",
+    "历战的箭簇"
+   ],
+   "name": "静谧之曲",
+   "star": 4,
+   "type": 12
+  },
+  "风信之锋": {
+   "icon": "UI_EquipIcon_Pole_Windvane",
+   "id": 13419,
+   "items": [
+    "凛风奔狼的怀乡",
+    "幽邃刻像",
+    "史莱姆原浆"
+   ],
+   "name": "风信之锋",
+   "star": 4,
+   "type": 13
+  },
+  "风花之颂": {
+   "icon": "UI_EquipIcon_Bow_Fleurfair",
+   "id": 15413,
+   "items": [
+    "狮牙斗士的理想",
+    "地脉的新芽",
+    "原素花蜜"
+   ],
+   "name": "风花之颂",
+   "star": 4,
+   "type": 12
+  },
+  "风鹰剑": {
+   "icon": "UI_EquipIcon_Sword_Falcon",
+   "id": 11501,
+   "items": [
+    "高塔孤王的碎梦",
+    "黑晶号角",
+    "历战的箭簇"
+   ],
+   "name": "风鹰剑",
+   "star": 5,
+   "type": 1
+  },
+  "飞天大御剑": {
+   "icon": "UI_EquipIcon_Claymore_Mitsurugi",
+   "id": 12306,
+   "items": [
+    "漆黑陨铁的一块",
+    "石化的骨片",
+    "攫金鸦印"
+   ],
+   "name": "飞天大御剑",
+   "star": 3,
+   "type": 11
+  },
+  "飞天御剑": {
+   "icon": "UI_EquipIcon_Sword_Mitsurugi",
+   "id": 11306,
+   "items": [
+    "漆黑陨铁的一块",
+    "石化的骨片",
+    "尉官的徽记"
+   ],
+   "name": "飞天御剑",
+   "star": 3,
+   "type": 1
+  },
+  "飞雷之弦振": {
+   "icon": "UI_EquipIcon_Bow_Narukami",
+   "id": 15509,
+   "items": [
+    "鸣神御灵的勇武",
+    "偏光棱镜",
+    "历战的箭簇"
+   ],
+   "name": "飞雷之弦振",
+   "star": 5,
+   "type": 12
+  },
+  "饰铁之花": {
+   "icon": "UI_EquipIcon_Claymore_Fleurfair",
+   "id": 12418,
+   "items": [
+    "狮牙斗士的理想",
+    "锲纹的横脊",
+    "浮游晶化核"
+   ],
+   "name": "饰铁之花",
+   "star": 4,
+   "type": 11
+  },
+  "香韵奏者": {
+   "icon": "UI_EquipIcon_Pole_Trident",
+   "id": 13514,
+   "items": [
+    "纯圣露滴的真粹",
+    "初生的浊水幻灵",
+    "异色结晶石"
+   ],
+   "name": "香韵奏者",
+   "star": 5,
+   "type": 13
+  },
+  "魔导绪论": {
+   "icon": "UI_EquipIcon_Catalyst_Intro",
+   "id": 14301,
+   "items": [
+    "高塔孤王的碎梦",
+    "黑晶号角",
+    "史莱姆原浆"
+   ],
+   "name": "魔导绪论",
+   "star": 3,
+   "type": 10
+  },
+  "鸦羽弓": {
+   "icon": "UI_EquipIcon_Bow_Crowfeather",
+   "id": 15301,
+   "items": [
+    "高塔孤王的碎梦",
+    "黑晶号角",
+    "历战的箭簇"
+   ],
+   "name": "鸦羽弓",
+   "star": 3,
+   "type": 12
+  },
+  "鹤鸣余音": {
+   "icon": "UI_EquipIcon_Catalyst_MountainGale",
+   "id": 14515,
+   "items": [
+    "雾海云间的转还",
+    "渊光鳍翅",
+    "禁咒绘卷"
+   ],
+   "name": "鹤鸣余音",
+   "star": 5,
+   "type": 10
+  },
+  "鹮穿之喙": {
+   "icon": "UI_EquipIcon_Bow_Ibis",
+   "id": 15419,
+   "items": [
+    "谧林涓露的金符",
+    "漫游者的盛放之花",
+    "织金红绸"
+   ],
+   "name": "鹮穿之喙",
+   "star": 4,
+   "type": 12
+  },
+  "黎明破晓之史": {
+   "icon": "UI_EquipIcon_Bow_Arianna",
+   "id": 15515,
+   "items": [
+    "狮牙斗士的理想",
+    "黑晶号角",
+    "攫金鸦印"
+   ],
+   "name": "黎明破晓之史",
+   "star": 5,
+   "type": 12
+  },
+  "黎明神剑": {
+   "icon": "UI_EquipIcon_Sword_Dawn",
+   "id": 11302,
+   "items": [
+    "凛风奔狼的怀乡",
+    "地脉的新芽",
+    "史莱姆原浆"
+   ],
+   "name": "黎明神剑",
+   "star": 3,
+   "type": 1
+  },
+  "黑剑": {
+   "icon": "UI_EquipIcon_Sword_Bloodstained",
+   "id": 11409,
+   "items": [
+    "凛风奔狼的怀乡",
+    "地脉的新芽",
+    "史莱姆原浆"
+   ],
+   "name": "黑剑",
+   "star": 4,
+   "type": 1
+  },
+  "黑岩刺枪": {
+   "icon": "UI_EquipIcon_Pole_Blackrock",
+   "id": 13404,
+   "items": [
+    "雾海云间的转还",
+    "雾虚灯芯",
+    "尉官的徽记"
+   ],
+   "name": "黑岩刺枪",
+   "star": 4,
+   "type": 13
+  },
+  "黑岩战弓": {
+   "icon": "UI_EquipIcon_Bow_Blackrock",
+   "id": 15408,
+   "items": [
+    "孤云寒林的神体",
+    "督察长祭刀",
+    "原素花蜜"
+   ],
+   "name": "黑岩战弓",
+   "star": 4,
+   "type": 12
+  },
+  "黑岩斩刀": {
+   "icon": "UI_EquipIcon_Claymore_Blackrock",
+   "id": 12408,
+   "items": [
+    "雾海云间的转还",
+    "雾虚灯芯",
+    "尉官的徽记"
+   ],
+   "name": "黑岩斩刀",
+   "star": 4,
+   "type": 11
+  },
+  "黑岩绯玉": {
+   "icon": "UI_EquipIcon_Catalyst_Blackrock",
+   "id": 14408,
+   "items": [
+    "孤云寒林的神体",
+    "督察长祭刀",
+    "禁咒绘卷"
+   ],
+   "name": "黑岩绯玉",
+   "star": 4,
+   "type": 10
+  },
+  "黑岩长剑": {
+   "icon": "UI_EquipIcon_Sword_Blackrock",
+   "id": 11408,
+   "items": [
+    "孤云寒林的神体",
+    "督察长祭刀",
+    "历战的箭簇"
+   ],
+   "name": "黑岩长剑",
+   "star": 4,
+   "type": 1
+  },
+  "黑缨枪": {
+   "icon": "UI_EquipIcon_Pole_Noire",
+   "id": 13303,
+   "items": [
+    "漆黑陨铁的一块",
+    "石化的骨片",
+    "历战的箭簇"
+   ],
+   "name": "黑缨枪",
+   "star": 3,
+   "type": 13
+  },
+  "黑蚀": {
+   "icon": "UI_EquipIcon_Sword_Motsognir",
+   "id": 11518,
+   "items": [
+    "高塔孤王的碎梦",
+    "霜夜的煌荣",
+    "精制机轴"
+   ],
+   "name": "黑蚀",
+   "star": 5,
+   "type": 1
+  },
+  "龙脊长枪": {
+   "icon": "UI_EquipIcon_Pole_Everfrost",
+   "id": 13409,
+   "items": [
+    "凛风奔狼的怀乡",
+    "雾虚灯芯",
+    "尉官的徽记"
+   ],
+   "name": "龙脊长枪",
+   "star": 4,
+   "type": 13
+  }
+ }
+}

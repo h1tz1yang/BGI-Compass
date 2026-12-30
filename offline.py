@@ -13,7 +13,7 @@ from copy import deepcopy
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from build import ROOT, load
+from resources import ROOT, load
 from game_data import catalog
 
 LABELS = {'theater':'剧诗', 'hard':'幽境赛季', 'windows':'幽境爆发期'}
@@ -187,7 +187,7 @@ class Workspace:
 
 
 def group_template():
-    project = dict(index=1, name=load(ROOT/'Pro/manifest.json')['name'], folderName='GIManager_Restricted',
+    project = dict(index=1, name='BGI Compass', folderName='GIManager_Restricted',
                    type='Javascript', status='Disabled', schedule='Daily', runNum=1,
                    jsScriptSettingsObject=load(ROOT/'defaults.json'),
                    allowJsNotification=False, allowJsHTTPHash='')

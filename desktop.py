@@ -13,7 +13,6 @@ import tempfile
 import threading
 import time
 import webbrowser
-from urllib.parse import quote
 
 import ai_planner
 import fight_config
@@ -27,7 +26,7 @@ import onboarding
 import offline
 import fetch_icons
 import service
-from build import ROOT, load
+from resources import ROOT, load
 
 RELEASE_URL = 'https://github.com/Ibenlau/BetterGI-MCP/releases/latest'
 AI_PRESETS = {
@@ -47,7 +46,6 @@ EXAMPLE = '雷神从70级升到90级，天赋166到199，武器渔获90级'
 
 
 # Compare canonical URL strings. Never join a request path to disk.
-REGIONS = ('蒙德', '璃月', '稻妻', '须弥', '枫丹', '纳塔', '挪德卡莱')
 BOSSES = {
     '奇械发条备件·歌裴莉娅': '「冰风组曲」歌裴莉娅',
     '奇械发条备件·科培琉司': '「冰风组曲」科培琉司',
@@ -93,13 +91,8 @@ BOSSES = {
     '金色旋律的断章': '魔像督军',
     '兽境王器': '黄金王兽',
 }
-ICONS = {
-    'resin_inventory/original_resin.png', 'resin_inventory/condensed_resin.png',
-    'bookDomain.png', 'weaponDomain.png', 'boss/wolf.png',
-    *(region + kind + '.png' for region in REGIONS for kind in ('天赋', '武器')),
-    *('boss/' + boss + '.png' for boss in BOSSES.values()),
-}
-ASSETS = {'/asset/' + quote(name): service.PRO/'assets'/name for name in ICONS}
+ASSETS = {'/asset/'+key+'_resin.svg': ROOT/'ui'/(key+'_resin.svg')
+          for key in ('original','condensed')}
 
 
 def icon_paths():
@@ -110,7 +103,8 @@ def icon_paths():
         for item in group.values():
             name = item['file']
             path = ROOT/'ui/icons'/name
-            if fetch_icons.NAME.fullmatch(name) and path.is_file():
+            if (fetch_icons.NAME.fullmatch(name) and path.is_file() and path.resolve()==path
+                    and path.stat().st_nlink==1 and path.stat().st_size<=2_000_000):
                 paths['/icon/'+name] = path
             else:
                 item['file'] = ''
@@ -1124,6 +1118,8 @@ class Handler(BaseHTTPRequestHandler):
                 data = icon.read_bytes()
             except (OSError, RuntimeError):
                 return self.send_data(404, {})
+            if path in ASSETS:
+                return self.send_data(200, data, 'image/svg+xml')
             if not data.startswith(b'\x89PNG\r\n\x1a\n'):
                 return self.send_data(404, {})
             return self.send_data(200, data, 'image/png')

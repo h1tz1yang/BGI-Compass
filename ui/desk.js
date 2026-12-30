@@ -20,7 +20,7 @@ const symbol = i => $('symbols').content.children[i].cloneNode(true);
 const number = n => n.toLocaleString('zh-CN');
 const asset = path => '/asset/' + path;
 const icon = data => data?.file ? '/icon/' + data.file : '';
-const resinIcon = key => asset('resin_inventory/' + key + '_resin.png');
+const resinIcon = key => asset(key + '_resin.svg');
 const domains = ['忘却之峡','塞西莉亚苗圃','太山府','震雷连山密宫','堇色之庭','砂流之庭','昏识塔','有顶塔','苍白的遗荣','深潮的余响','蕴火的幽墟','深古瞭望所','无光的深都','失落的月庭','荒坠的圣迹','妄念的创痕'];
 const countries = ['蒙德','璃月','稻妻','须弥','枫丹','纳塔','挪德卡莱','至冬'];
 const categories = {'talent-book':'天赋书',boss:'首领','local-specialty':'特产',enemy:'魔物','weekly-boss':'周本首领','talent-crown':'天赋素材','weapon-material':'武器突破','character-exp':'角色经验',gem:'突破宝石','weapon-exp':'武器经验',mora:'通用货币'};
@@ -147,7 +147,9 @@ function art(src, label, rank, cls = '') {
   const box = span('art ' + cls);
   if (rank) box.dataset.rank = rank;
   box.title = label;
-  const fallback = span('fallback', Array.from(label)[0] || '✦');
+  const fallback = span('fallback');
+  fallback.dataset.initial = Array.from(label.replace(/^[「『]/,''))[0] || '✦';
+  fallback.setAttribute('aria-hidden','true');
   box.append(fallback);
   if (src) {
     const img = new Image();
@@ -212,7 +214,7 @@ function materialTitle(group,category,rank) {
     n.startsWith(group) && icons.materials[n].category==='武器突破素材' && icons.materials[n].rank===rank);
 }
 function bossArt() {
-  return art(asset('boss/wolf.png'),'幽境困难',5);
+  return art('','幽境困难',5);
 }
 function domainLabel(t) {
   const i = domains.indexOf(t.domain);
@@ -229,7 +231,7 @@ function material(row) {
   const rank = ['','','绿色','蓝色','紫色','金色'].indexOf(name.split('·').at(-1));
   const title = materialTitle(group,category,rank) || name;
   const item = icons.materials[title], boss = info.bosses[name];
-  const src = icon(item) || (boss ? asset('boss/'+boss+'.png') : '');
+  const src = icon(item);
   const img = art(src, title, item?.rank || (rank > 0 ? rank : 3));
   const desc = categories[category] || '养成素材';
   const label = span('',title,small(boss ? desc+' · '+boss : desc));
@@ -954,7 +956,7 @@ function showBagProgress(state,progress) {
   $('scanSteps').replaceChildren(...tabs.map((tab,i)=>span(i===index?'active':i<index?'complete':'',names[tab])));
   const item = icons.materials[progress.name];
   const title = progress.name || (progress.tab==='mora'?'正在读取底栏…':'正在定位网格…');
-  $('scanPerson').replaceChildren(...(item?.file?[art(icon(item),title,item.rank,'bagIcon')]:[]),
+  $('scanPerson').replaceChildren(...(item?[art(icon(item),title,item.rank,'bagIcon')]:[]),
     strong(title),span('bagMode',state.missingOnly?'提速 · 仅扫缺口':'扫描全部材料'));
   $('scanStatus').textContent = '正在扫描「'+names[progress.tab]+'」'+(progress.page?' · 第 '+progress.page+' 屏':'');
   $('scanCount').textContent = '已扫描 '+state.rows.size+' 项材料'+(progress.checked?' · 已检查 '+progress.checked+' 格':'');

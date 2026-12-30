@@ -360,8 +360,10 @@ class Isolated(unittest.TestCase):
         self.assertEqual(set(good_import.KEYS['weapons'].values()), set(ws.weapons))
         for name in '哥伦比娅 兹白 玛薇卡 丝柯克 芙宁娜 雷电将军'.split():
             ident = ws.chars[name]['id']
-            self.assertEqual(desktop.load(service.PRO/f'data/hutao_cache/CHS/Avatar/{ident}.json')['Name'],name)
-            self.assertTrue((desktop.ROOT/'ui/icons'/desktop.fetch_icons.index()['avatars'][name]['file']).is_file())
+            self.assertEqual(ws.chars[name]['name'],name)
+            self.assertTrue(ident>10000000)
+            icon=desktop.fetch_icons.index()['avatars'][name]['file']
+            self.assertTrue(desktop.fetch_icons.NAME.fullmatch(icon))
         for key,bad in [('level',True),('level',0),('level',91),('level','1'),('ascension',7),
                         ('talent',None),('talent',dict(auto=1,skill=11,burst=3)),('key',[])]:
             data=sample()

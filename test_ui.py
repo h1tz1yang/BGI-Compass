@@ -25,9 +25,9 @@ def fixture():
     plan = service.engine(text='；'.join(n+'90级天赋188' for n in names))['report']['plan']
     pair = [names[t['roles'][0]] for t in plan['tasks'][:2]]
     assert len(pair) == 2, 'Need two open domains for browser tests'
-    db = desktop.load(service.PRO/'catalog.json')
+    db = desktop.offline.catalog()
     now = datetime.now(timezone.utc).replace(microsecond=0)
-    row = dict(db['theater'][-1], Begin=(now-timedelta(hours=1)).isoformat(),
+    row = dict(desktop.load(desktop.ROOT/'test_schedule.json'), Begin=(now-timedelta(hours=1)).isoformat(),
                End=(now+timedelta(hours=1)).isoformat())
     guest = next(n for n,c in db['chars'].items() if c['id'] in row['SpecialAvatars'] and n not in pair)
     return dict(pair=pair, schedule=[row], guest=guest)
@@ -86,7 +86,7 @@ def run():
         # Exercise the single-claim Stygian review without touching real schedules.
         schedules=Path(tmp)/'schedules'
         schedules.mkdir(exist_ok=True)
-        db=desktop.load(service.PRO/'catalog.json')
+        db=desktop.offline.catalog()
         for kind in ('hard','windows'):
             row=dict(db[kind][-1], **{k:data['schedule'][0][k] for k in ('Begin','End')})
             (schedules/(kind+'.json')).write_text(json.dumps([row]),encoding='utf8')

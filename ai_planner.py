@@ -838,7 +838,7 @@ def validate_patch(patch, ws, text, current, questions, choosing):
                 if answer:
                     g['from'] = int(answer[1])
                     _levels(g)
-            # Never let a model guess a roster entry, including Pro's implicit level 1.
+            # Never let a model guess a roster entry, including an implicit level 1.
             if level is not None:
                 check(g.get('from', level)==level, '当前等级与剧诗角色池不一致。')
                 if canonical not in ws.data['roster']:

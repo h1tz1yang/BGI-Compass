@@ -178,6 +178,9 @@ def match_title(lines, names, *, material=False):
         return None, False
     name = matches.pop()
     if material and corrected:
+        # One substituted character can change the entire two-character book family.
+        if name.startswith('「') and name.endswith(('的教导','的指引','的哲学')):
+            return None, False
         key = title_key(name)
         for t in lines:
             if t in material_keys() or (near_title(t,key) and any(
