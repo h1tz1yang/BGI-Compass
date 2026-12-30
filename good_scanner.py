@@ -2,6 +2,7 @@
 import base64
 import hashlib
 from functools import lru_cache
+from contextlib import contextmanager
 import json
 import os
 import math
@@ -62,10 +63,8 @@ function Read-Text($bitmap) {
 }
 """
 
-_OCR = _OCR_INIT + r"""
-$bytes = [Convert]::FromBase64String([Console]::In.ReadToEnd())
-$src = [Drawing.Image]::FromStream([IO.MemoryStream]::new($bytes))
-if ($src.Width*9 -ne $src.Height*16) { exit 4 }
+_CHARACTER = r"""
+function Read-Character {
 # Crop in source pixels before scaling. Keep y in 1080p units and leave a gutter
 # so WinRT cannot concatenate the character header with the details panel.
 $scale = $src.Height / 1080.0
@@ -78,7 +77,6 @@ $g.DrawImage($src,[Drawing.RectangleF]::new(0,0,580,520),
 $g.DrawImage($src,[Drawing.RectangleF]::new(645,0,755,1020),
   [Drawing.RectangleF]::new((1165*$scale),0,(755*$scale),(1020*$scale)),[Drawing.GraphicsUnit]::Pixel)
 $g.Dispose()
-$src.Dispose()
 # Preserve only the icon strip at half scale in memory. No frame leaves this process tree.
 $strip = [Drawing.Bitmap]::new(280,425,[Drawing.Imaging.PixelFormat]::Format32bppArgb)
 $canvas = [Drawing.Graphics]::FromImage($strip)
@@ -99,36 +97,128 @@ $rows = foreach ($line in $result.Lines) {
     }
   }
 }
-ConvertTo-Json -Depth 4 -Compress -InputObject @{rows=@($rows);strip=[Convert]::ToBase64String($raw)}
+[Console]::WriteLine((ConvertTo-Json -Depth 4 -Compress -InputObject @{rows=@($rows);strip=[Convert]::ToBase64String($raw)}))
+}
 """
 
 
+_session = threading.local()
+
+
+class OCRWorker:
+    """Single caller under scan_lock. A watchdog covers both pipe reads and writes."""
+    def __init__(self, stop=None, timeout=14):
+        self.stop = stop or threading.Event()
+        self.timeout = timeout
+        self.proc = None
+        self.lock = threading.Lock()
+
+    @contextmanager
+    def bind(self):
+        _session.worker = self
+        try:
+            yield
+        finally:
+            del _session.worker
+
+    def close(self):
+        with self.lock:
+            self._discard()
+
+    def _discard(self):
+        proc, self.proc = self.proc, None
+        if proc is not None:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait(timeout=2)
+            proc.stdin.close()
+            proc.stdout.close()
+
+    def _watch(self, proc, done):
+        deadline = time.monotonic() + self.timeout
+        while not done.wait(.05):
+            if self.stop.is_set() or time.monotonic() >= deadline:
+                proc.kill()
+                return
+
+    def _exchange(self, packet, mode):
+        if self.proc is None:
+            exe = Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
+            encoded = base64.b64encode(_OCR.encode('utf-16-le')).decode('ascii')
+            self.proc = subprocess.Popen([exe, '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
+                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                         creationflags=subprocess.CREATE_NO_WINDOW)
+        proc = self.proc
+        done = threading.Event()
+        watchdog = threading.Thread(target=self._watch, args=(proc, done), daemon=True)
+        watchdog.start()
+        try:
+            try:
+                proc.stdin.write(packet)
+                proc.stdin.flush()
+                line = proc.stdout.readline(2*1024*1024)
+            except OSError:
+                line = b''
+            if not line.endswith(b'\n'):
+                code = proc.wait(timeout=1)
+                if code == 3:
+                    raise RuntimeError('未安装 Windows 简体中文 OCR，请在语言选项中添加中文光学字符识别。')
+                if code == 4:
+                    raise RuntimeError('请将游戏客户区设为 16∶9。')
+                raise OSError('OCR worker stopped')
+            if mode == 'grid':
+                return base64.b64decode(line.strip(), validate=True)
+            data = json.loads(line)
+            rows = data['rows'] if mode == 'frame' else data
+            if not isinstance(rows, list) or any(not isinstance(r, dict) or
+                    not {'side','text','y'} <= r.keys() for r in rows):
+                raise ValueError('OCR protocol')
+            return data
+        finally:
+            done.set()
+            watchdog.join()
+
+    def request(self, image, mode='frame', point=(0,0)):
+        packet = f'{mode}|{point[0]}|{point[1]}|{image}\n'.encode('ascii')
+        with self.lock:
+            for attempt in range(2):
+                if self.stop.is_set():
+                    self._discard()
+                    raise ValueError('已停止扫描。')
+                try:
+                    data = self._exchange(packet, mode)
+                    if self.stop.is_set():
+                        raise OSError('cancelled')
+                    return data
+                except RuntimeError as exc:
+                    self._discard()
+                    raise ValueError(str(exc)) from None
+                except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+                    self._discard()
+                    if self.stop.is_set():
+                        raise ValueError('已停止扫描。') from None
+                    if attempt:
+                        raise ValueError('文字识别中断或超时，已重试。请检查 Windows OCR 和 PowerShell。') from None
+
+
 def recognize(image):
-    exe = Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
-    encoded = base64.b64encode(_OCR.encode('utf-16-le')).decode('ascii')
-    try:
-        result = subprocess.run([exe, '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
-                                input=image.encode('ascii'), capture_output=True, timeout=14,
-                                creationflags=subprocess.CREATE_NO_WINDOW)
-        if result.returncode == 3:
-            raise ValueError('未安装 Windows 简体中文 OCR，请在语言选项中添加中文光学字符识别。')
-        if result.returncode == 4:
-            raise ValueError('截图不是 16∶9，请检查游戏窗口。')
-        if not result.returncode:
-            data = json.loads(result.stdout)
-            rows = data['rows']
-            if any('命之座' in clean(r['text']) for r in rows if r['side']=='left') and not any(
-                    re.search(r'等级|普通攻击|精炼|[Ll][Vv]|生命值|圣遗物|[0-9]级', r['text'])
-                    for r in rows if r['side']=='right'):
-                nodes = detect_nodes(base64.b64decode(data['strip']))
-                if sum(v is not None for v in nodes) >= 4:
-                    rows.append(dict(side='nodes', y=0, text='', states=nodes))
-            return rows
-    except subprocess.TimeoutExpired:
-        raise ValueError('Windows 文字识别超时，请重试。') from None
-    except (OSError, UnicodeError, json.JSONDecodeError):
-        pass
-    raise ValueError('无法启动 Windows 文字识别，请检查系统 OCR 和 PowerShell 是否可用。')
+    worker = getattr(_session, 'worker', None)
+    if worker is None:
+        worker = OCRWorker()
+        try:
+            data = worker.request(image)
+        finally:
+            worker.close()
+    else:
+        data = worker.request(image)
+    rows = data['rows']
+    if any('命之座' in clean(r['text']) for r in rows if r['side']=='left') and not any(
+            re.search(r'等级|普通攻击|精炼|[Ll][Vv]|生命值|圣遗物|[0-9]级', r['text'])
+            for r in rows if r['side']=='right'):
+        nodes = detect_nodes(base64.b64decode(data['strip']))
+        if sum(v is not None for v in nodes) >= 4:
+            rows.append(dict(side='nodes', y=0, text='', states=nodes))
+    return rows
 
 
 CONFUSIONS = ('雄难', '娜那', '芙夫', '剑剣', '风凤', '绫凌')
@@ -410,12 +500,16 @@ TABS = ('level','weapon','constellation','talent')
 AUTO_LIMIT = 150
 
 
-def auto_frame(hwnd):
+class MenuMissing(ValueError):
+    pass
+
+
+def auto_frame(hwnd, *, force=False):
     rows = recognize(service.read_frame(scan=True, expected=hwnd)['image'])
     menu = {clean(r['text']).strip('·•|/<>›') for r in rows
             if r['side']=='left' and 120 <= r['y'] < 520}
-    if len(menu.intersection({'属性','武器','圣遗物','命之座','天赋'})) < 2:
-        raise ValueError('未确认角色页，请在游戏中按 C 打开角色属性。')
+    if not force and len(menu.intersection({'属性','武器','圣遗物','命之座','天赋'})) < 2:
+        raise MenuMissing('未确认角色页，请在游戏中按 C 打开角色属性。')
     item = extract(rows)
     if item and item['kind']=='material':
         raise ValueError('请先按 C 打开角色页。')
@@ -426,7 +520,8 @@ class AutoScan:
     """One foreground session. Cancellation and status never wait for OCR or IPC."""
     guide = '按 C 打开角色页'
 
-    def __init__(self):
+    def __init__(self, *, force=False):
+        self.force = force
         self.stop = threading.Event()
         self.lock = threading.Lock()
         self.items = []
@@ -472,17 +567,37 @@ class AutoScan:
         service.scan_click(self.hwnd, tab, self.stop)
         return not self.stop.wait(.65)
 
+    def preflight(self, read):
+        hint = '未确认到角色/背包菜单，请确认已停留在对应页面'
+        for attempt in range(3):
+            if self.stop.is_set():
+                raise ValueError('已停止扫描。')
+            try:
+                result = read()
+            except MenuMissing as exc:
+                if attempt == 2:
+                    raise ValueError(f'{hint}。{exc} 确认后可勾选强制翻页。') from None
+                with self.lock:
+                    if not self.stop.is_set():
+                        self.message = f'{hint}（重试 {attempt+1}/2）'
+                self.stop.wait(.45)
+            else:
+                self.focus_progress(0)
+                return result
+
+    def frame(self):
+        return auto_frame(self.hwnd, force=True) if self.force else auto_frame(self.hwnd)
+
     def collect(self):
         seen = set()
-        # Require a recognizable game page before the first click.
-        item = auto_frame(self.hwnd)
+        item = self.preflight(self.frame)
         for _ in range(AUTO_LIMIT):
             if self.stop.is_set():
                 return
             if not item or item['kind']!='level':
                 if not self.move('level'):
                     return
-                item = auto_frame(self.hwnd)
+                item = self.frame()
             if self.stop.is_set():
                 return
             if not item or item['kind']!='level' or 'name' in item.get('review',[]):
@@ -497,7 +612,7 @@ class AutoScan:
             for tab in TABS[1:]:
                 if not self.move(tab):
                     return
-                item = auto_frame(self.hwnd)
+                item = self.frame()
                 if self.stop.is_set():
                     return
                 if item and (item['name']!=self.name or item['kind']!=tab):
@@ -517,7 +632,7 @@ class AutoScan:
                 return
             if not self.move('next') or not self.move('level'):
                 return
-            item = auto_frame(self.hwnd)
+            item = self.frame()
             if not item or item['kind']!='level':
                 raise ValueError('未识别到下一名角色的属性。')
 
@@ -535,7 +650,12 @@ class AutoScan:
             self.focus_progress(0)
             self.hwnd = hwnd
             if not self.stop.is_set():
-                self.collect()
+                worker = OCRWorker(self.stop)
+                try:
+                    with worker.bind():
+                        self.collect()
+                finally:
+                    worker.close()
         except service.ScanPermissionError as exc:
             offer = not service.is_admin()
             hint = ' 可尝试以管理员重启，或改用手动翻页。' if offer else ' 可改用手动翻页。'
@@ -550,7 +670,7 @@ class AutoScan:
 
 # Reuse a single local WinRT engine for an entire bag scan. Grid-only requests
 # return a thumbnail without invoking OCR. The pipe never carries user scripts.
-_BAG_OCR = _OCR_INIT + r"""
+_OCR = _OCR_INIT + _CHARACTER + r"""
 function Draw-Crop($x,$y,$w,$h,$dx,$dy,$zoom) {
   $g.DrawImage($src,[Drawing.RectangleF]::new($dx,$dy,($w*$zoom),($h*$zoom)),
     [Drawing.RectangleF]::new(($x*$scale),($y*$scale),($w*$scale),($h*$scale)),[Drawing.GraphicsUnit]::Pixel)
@@ -561,7 +681,9 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
   $src = [Drawing.Image]::FromStream($buffer)
   if ($src.Width*9 -ne $src.Height*16) { exit 4 }
   $scale = $src.Height / 1080.0
-  if ($mode -eq 'grid') {
+  if ($mode -eq 'frame') {
+    Read-Character
+  } elseif ($mode -eq 'grid') {
     $thumb = [Drawing.Bitmap]::new(480,270,[Drawing.Imaging.PixelFormat]::Format32bppArgb)
     $g = [Drawing.Graphics]::FromImage($thumb)
     $g.DrawImage($src,0,0,480,270)
@@ -609,18 +731,11 @@ class BagReader:
         self.hwnd, self.stop = hwnd, stop
 
     def __enter__(self):
-        exe = Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
-        encoded = base64.b64encode(_BAG_OCR.encode('utf-16-le')).decode('ascii')
-        self.proc = subprocess.Popen([exe, '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
-                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                     creationflags=subprocess.CREATE_NO_WINDOW)
+        self.worker = getattr(_session, 'worker', None) or OCRWorker(self.stop)
         return self
 
     def __exit__(self, *args):
-        self.proc.kill()
-        self.proc.wait()
-        self.proc.stdin.close()
-        self.proc.stdout.close()
+        self.worker.close()
 
     def read(self, mode, point=(0,0)):
         if self.stop.is_set():
@@ -628,25 +743,7 @@ class BagReader:
         image = service.read_frame(scan=True, expected=self.hwnd)['image']
         if self.stop.is_set() or not service.scan_foreground(self.hwnd):
             raise ValueError('已取消或切出游戏窗口。')
-        timer = threading.Timer(14, self.proc.kill)
-        timer.start()
-        try:
-            try:
-                self.proc.stdin.write(f'{mode}|{point[0]}|{point[1]}|{image}\n'.encode('ascii'))
-                self.proc.stdin.flush()
-                line = self.proc.stdout.readline()
-            except BrokenPipeError:
-                line = b''
-            if not line:
-                code = self.proc.wait(timeout=1)
-                if code == 3:
-                    raise ValueError('请先安装 Windows 简体中文 OCR。')
-                if code == 4:
-                    raise ValueError('请将游戏客户区设为 16∶9。')
-                raise ValueError('背包识别中断或超时，请检查系统 OCR。')
-            return base64.b64decode(line) if mode=='grid' else json.loads(line)
-        finally:
-            timer.cancel()
+        return self.worker.request(image, mode, point)
 
 
 def bag_quantity(text):
@@ -688,7 +785,7 @@ def bag_header(rows, tab=None):
     header = ''.join(clean(r['text']) for r in sorted(rows, key=lambda r:r['y'])
                      if r['side']=='left' and 0 <= r['y'] < 150)
     if not any(re.fullmatch(r'背包[/|·:丨-]*' + label, header) for label in BAG_TABS.values()):
-        raise ValueError('未确认背包，请按 B 打开背包并选择「养成道具」或「材料」。')
+        raise MenuMissing('未确认背包，请按 B 打开背包并选择「养成道具」或「材料」。')
     if tab and BAG_TABS[tab] not in header:
         raise ValueError('未确认「'+BAG_TABS[tab]+'」标签，请检查游戏界面和输入权限。')
     return header
@@ -761,8 +858,8 @@ def bag_targets(gaps):
 class BagScan(AutoScan):
     guide = '按 B 打开背包'
 
-    def __init__(self, targets=None):
-        super().__init__()
+    def __init__(self, targets=None, *, force=False):
+        super().__init__(force=force)
         self.tab = 'mora'
         self.targets = targets
         self.page = 0
@@ -827,7 +924,7 @@ class BagScan(AutoScan):
             self.page = page
             if self.stop.is_set():
                 return
-            bag_header(reader.read('header'), self.tab)
+            self.header(reader.read('header'), self.tab)
             # Skip only an overlapping suffix/prefix, never equal-looking items
             # within a page (e.g. two rarities of the same material).
             overlap = 0
@@ -844,7 +941,7 @@ class BagScan(AutoScan):
                 if self.stop.wait(.22):
                     return
                 rows = reader.read('detail', point)
-                bag_header(rows, self.tab)
+                self.header(rows, self.tab)
                 item = bag_detail(rows)
                 self.checked += 1
                 if item and item['name']==last:
@@ -865,10 +962,21 @@ class BagScan(AutoScan):
                 return
         raise ValueError('已达到背包翻页上限，请核对结果。')
 
+    def header(self, rows, tab=None):
+        try:
+            return bag_header(rows, tab)
+        except MenuMissing:
+            if not self.force:
+                raise
+            # An explicitly recognized wrong tab still raises, even in forced mode.
+            return ''
+
     def collect(self):
         with BagReader(self.hwnd, self.stop) as reader:
-            rows = reader.read('header')
-            header = bag_header(rows)
+            def first():
+                rows = reader.read('header')
+                return rows, self.header(rows)
+            rows, header = self.preflight(first)
             if self.targets is None or self.targets['mora']:
                 count, review = bag_count(rows, 'mora')
                 self.remember(dict(kind='material',name='摩拉',quantity=count,
@@ -882,7 +990,7 @@ class BagScan(AutoScan):
                 if label not in header:
                     if not self.move(tab):
                         return
-                    header = bag_header(reader.read('header'),tab)
+                    header = self.header(reader.read('header'),tab)
                 matched = self.checked - self.unread
                 self.scan_tab(reader)
                 if self.stop.is_set():

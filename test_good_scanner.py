@@ -2,8 +2,9 @@
 import json
 from pathlib import Path
 import tempfile
+import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import good
 import good_import
@@ -180,10 +181,94 @@ class Scanner(unittest.TestCase):
                  patch.object(scan,'recognize') as ocr, self.assertRaisesRegex(ValueError,message):
                 scan.capture()
             ocr.assert_not_called()
-        with patch.object(scan.subprocess,'run') as run:
-            run.return_value.returncode = 3
+        proc = Mock()
+        proc.stdout.readline.return_value = b''
+        proc.wait.return_value = 3
+        with patch.object(scan.subprocess,'Popen',return_value=proc) as launch:
             with self.assertRaisesRegex(ValueError,'简体中文 OCR'):
                 scan.recognize('synthetic')
+            launch.assert_called_once()
+
+    def test_worker_reuses_engine_and_restarts_after_failure(self):
+        first, second = Mock(), Mock()
+        line = b'{"rows":[]}\n'
+        first.stdout.readline.side_effect = [line,line,b'broken\n']
+        second.stdout.readline.return_value = line
+        first.poll.return_value = second.poll.return_value = None
+        worker = scan.OCRWorker()
+        with patch.object(scan.subprocess,'Popen',side_effect=[first,second]) as launch, worker.bind():
+            self.assertEqual(scan.recognize('one'),[])
+            self.assertEqual(scan.recognize('two'),[])
+            self.assertEqual(launch.call_count,1)
+            self.assertEqual(scan.recognize('three'),[])
+            self.assertEqual(launch.call_count,2)
+            self.assertEqual(second.stdin.write.call_args.args[0],b'frame|0|0|three\n')
+            worker.close()
+        for proc in (first,second):
+            proc.kill.assert_called_once()
+            proc.stdin.close.assert_called_once()
+            proc.stdout.close.assert_called_once()
+
+    def test_worker_cancel_and_timeout_during_read(self):
+        for cancel in (True,False):
+            worker = scan.OCRWorker(timeout=.05)
+            blocked, replacement = Mock(), Mock()
+            killed = threading.Event()
+            def stall(limit):
+                if cancel:
+                    worker.stop.set()
+                self.assertTrue(killed.wait(2))
+                return b''
+            blocked.stdout.readline.side_effect = stall
+            blocked.kill.side_effect = killed.set
+            blocked.poll.return_value = 1
+            replacement.stdout.readline.return_value = b'{"rows":[]}\n'
+            with patch.object(scan.subprocess,'Popen',side_effect=[blocked,replacement]) as launch:
+                if cancel:
+                    with self.assertRaisesRegex(ValueError,'停止'):
+                        worker.request('abc')
+                    self.assertIsNone(worker.proc)
+                    launch.assert_called_once()
+                else:
+                    self.assertEqual(worker.request('abc'),dict(rows=[]))
+                    self.assertEqual(launch.call_count,2)
+                worker.close()
+            blocked.kill.assert_called_once()
+            blocked.stdout.close.assert_called_once()
+
+    def test_character_menu_retry_force_and_stop(self):
+        missing = screen('芙宁娜','等级 80/90')
+        ok = missing + [dict(side='left',y=140,text='属性'),dict(side='left',y=240,text='武器')]
+        job = scan.AutoScan()
+        job.stop.wait = lambda delay: False
+        with patch.object(service,'read_frame',return_value=dict(image='test')), \
+                patch.object(scan,'recognize',side_effect=[missing,missing,ok,missing,missing,missing,missing]) as ocr, \
+                patch.object(service,'scan_click') as click:
+            self.assertEqual(job.preflight(job.frame)['name'],'芙宁娜')
+            self.assertEqual(ocr.call_count,3)
+            with self.assertRaisesRegex(ValueError,'未确认到角色/背包菜单'):
+                job.collect()
+            self.assertEqual(ocr.call_count,6)
+            forced = scan.AutoScan(force=True)
+            self.assertEqual(forced.preflight(forced.frame)['name'],'芙宁娜')
+            forced.finish('已取消')
+            self.assertFalse(forced.move('next'))
+            click.assert_not_called()
+
+    def test_bag_menu_retry_and_force(self):
+        job = scan.BagScan()
+        job.stop.wait = lambda delay: False
+        with patch.object(scan,'BagReader') as cls, patch.object(service,'scan_click') as click:
+            read = cls.return_value.__enter__.return_value.read
+            read.return_value = screen(name='未知页面')
+            with self.assertRaisesRegex(ValueError,'未确认到角色/背包菜单'):
+                job.collect()
+            self.assertEqual(read.call_count,3)
+            click.assert_not_called()
+            forced = scan.BagScan(force=True)
+            self.assertEqual(forced.header([]),'')
+            with self.assertRaisesRegex(ValueError,'未确认「材料」'):
+                forced.header(screen(name='背包 / 养成道具'),'materials')
 
 
 if __name__ == '__main__':

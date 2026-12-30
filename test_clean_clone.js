@@ -34,7 +34,37 @@ const {url}=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
         await page.mouse.move(0,0);
         await page.evaluate(()=>Promise.all([...document.images].filter(i=>i.src).map(i=>i.decode())));
         await page.screenshot({path:'_preview/v100_clean_clone_dark.png',animations:'disabled'});
+        await click('[data-page=setup]');
+        const qrId='isolated-qr', calls=[];
+        const required={status:'verification_required',code:'CAPTCHA_1034',step:'list',expiresIn:120};
+        await page.route('**/api/mhy_qr_*',route=>{
+            const request=route.request(), name=request.url().split('_').pop();
+            const body=request.postDataJSON();
+            calls.push([name,body]);
+            if(name==='start') return route.fulfill({json:{qrId,expiresIn:2,status:'waiting',
+                image:'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg"/%3E'}});
+            if(name==='verify') return route.fulfill({json:{status:'verifying',expiresIn:120}});
+            if(name==='cancel') return route.fulfill({json:{status:'cancelled'}});
+            return route.fulfill({json:required});
+        });
+        await click('#accountMhy');
+        const verify=page.locator('#qrVerify.primary');
+        await verify.waitFor();
+        assert.equal(await page.locator('#qrStatus').innerText(),'登录已确认，需手动完成官方安全验证');
+        assert.equal(await verify.innerText(),'完成验证并重试');
+        assert(await page.locator('#qrGood').isVisible() && await page.locator('#qrCancel').isVisible());
+        assert(await page.locator('#qrFrame').isHidden());
+        assert.deepEqual(calls,[['start',{}],['poll',{qrId}]]);
+        await click('#qrVerify');
+        await page.locator('#login[data-phase=verifying]').waitFor();
+        assert(await verify.isHidden());
+        await verify.waitFor(); // A second 1034 must wait for another user action.
+        const cancelled=page.waitForResponse(r=>r.url().endsWith('/api/mhy_qr_cancel'));
+        await click('#qrCancel');
+        await cancelled;
+        assert(await page.locator('#login').isHidden());
+        assert.deepEqual(calls.slice(2),[['verify',{qrId}],['poll',{qrId}],['cancel',{qrId}]]);
         assert.deepEqual(errors,[]);
-        console.log('Chrome 1280 · 养成 / 活动 / 准备，零 JS、控制台和 HTTP 错误，零游戏图标请求');
+        console.log('Chrome 1280 · 养成 / 活动 / 准备 / 1034 手动验证与重试，零 JS、控制台和 HTTP 错误，零游戏图标请求');
     } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -478,19 +478,37 @@ main:has(#wizard:not([hidden]))>.wrap{display:grid;place-items:center;min-height
 .backupSync{justify-content:flex-end}
 #wizard .backupSync,.scanFallback{justify-content:center}
 #wizard .backupSync{gap:4px 10px;width:min(100%,356px);margin-inline:auto}
-#qrGood{margin:12px auto 0}
+#qrActions{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px}
+#qrActions:has(button:not([hidden])){margin-top:12px}
+#qrVerify{width:100%}
+#login[data-manual] :is(#qrVerify,#qrCancel){display:none}
 #scanner{width:min(94vw,570px);max-height:90dvh;overflow:auto;padding:26px;scroll-padding-block:20px;scrollbar-width:thin}
 #scanGuide,#scanStatus{margin:14px 0 6px;line-height:1.6;text-wrap:balance}
 #scanStatus{font-weight:550}
 #wizard:not([hidden])+.command,.command:has(+#planner[hidden]) #add{display:none}
 #generateGood.manualScan{background:var(--soft);color:var(--link);box-shadow:none}
 .scanActions,.bagOptions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px}
-.scanActions button{flex:1;min-width:145px;min-height:42px}
+#account .scanActions button{flex:1;min-width:145px;min-height:42px}
 .bagOptions label{display:inline-flex;align-items:center;gap:7px;font-size:14px;font-weight:550;cursor:pointer}
 .bagOptions input{margin:0;width:17px;height:17px;accent-color:var(--link)}
 #wizard #account .scanActions,#wizard #account .bagOptions{justify-content:center}
-#wizard #account .scanActions button{flex:none;width:min(100%,356px)}
-#wizard #account .bagOptions{gap:5px;flex-direction:column}
+#wizard #account .scanActions button{flex:1;min-width:135px}
+.ggPanel{display:flex;align-items:center;gap:10px 18px;flex-wrap:wrap;padding:15px 17px;margin-top:14px;background:var(--soft);border-radius:14px}
+.ggPanel>div{flex:1 1 305px}
+.ggPanel small{display:block;line-height:1.5;margin-top:4px}
+#account .ggPanel button{min-height:42px}
+#ggProgress,#ggStatus{width:100%;accent-color:var(--link);margin:0}
+#ggStatus{color:var(--ink)}
+.scanActions strong{flex-basis:100%;font-size:14px}
+#account .bagOptions{display:grid;grid-template-columns:auto 1fr;gap:8px 14px}
+.goodFiles{display:flex;flex-wrap:wrap;gap:16px;margin-top:12px}
+#wizard #account .ggPanel,#wizard #account .goodFiles{justify-content:center}
+#wizard #account .ggPanel{text-align:left}
+#wizard #account .ggPanel>div{flex-basis:100%;text-align:center}
+@media(max-width:680px){
+ #account .bagOptions{grid-template-columns:1fr;justify-items:start}
+ .ggPanel button{width:100%}
+}
 #scanPerson .bagMode{margin-left:auto;font-size:13px;padding:4px 10px;border-radius:12px;color:var(--link);background:var(--soft)}
 #scanPerson .bagIcon{width:42px;height:42px;object-fit:contain}
 #scanner .dialogActions{position:sticky;bottom:0;background:var(--glass-panel);backdrop-filter:blur(18px);padding:10px;border-radius:16px}

@@ -18,7 +18,7 @@ import tempfile
 import urllib.request
 import zipfile
 
-from resources import ROOT, load
+from resources import MANIFEST, ROOT, load
 import fetch_icons
 
 CACHE = ROOT / "_portable_cache"
@@ -33,9 +33,9 @@ NODE = "22.24.0"
 PY_SHA = "9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38"
 NODE_SHA = "4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366"
 ACCOUNT_FILES = {"installer.py", "good_import.py", "good_keys.json", "mhy_sync.py"}
-QR_FILES = {"passport_qr.py", "qr_svg.py"}
+QR_FILES = {"passport_qr.py", "qr_svg.py", "mhy_verify.py"}
 PLANNING_FILES = {"fight_config.py", "healer.py", "script_repo.py", "route_pins.json"}
-SCAN_FILES = {"good_scanner.py"}
+SCAN_FILES = {"good_scanner.py", "ggscanner.py"}
 APP = ACCOUNT_FILES | QR_FILES | PLANNING_FILES | SCAN_FILES | {
     "LICENSE", "game_data.py", "update_data.py",
     "desktop.py", "service.py", "offline.py", "ai_planner.py", "good.py",
@@ -164,7 +164,7 @@ def audit(root, allowed):
     for path in root.rglob("*"):
         rel = path.relative_to(root).as_posix()
         name = path.name.casefold()
-        require(path.resolve() == path and (rel == "mhy_sync.py" or not name.startswith(("ai_secret", "mhy_", "test")))
+        require(path.resolve() == path and (rel in {"mhy_sync.py", "mhy_verify.py"} or not name.startswith(("ai_secret", "mhy_", "test")))
                 and name not in {"state", "reports", "output", "_preview", "__pycache__", "user_settings.json"}
                 and not name.endswith(("test.js", "_test.py", ".pyc")), f"拒绝非发布数据：{rel}")
         if path.is_dir():
@@ -232,7 +232,7 @@ def main():
                 require(not (target/'state').exists(),'保留本地状态')
                 audit(target, allowed)
             except ValueError:
-                target = DEST.with_name(DEST.name+'-1.0.0')
+                target = DEST.with_name(DEST.name+'-'+MANIFEST['version'])
                 require(not target.exists(), f'保留已有目录，请先另存 {target}')
         previous = work / 'previous'
         if target.exists():

@@ -129,22 +129,37 @@
   <div id="accountHome"><article class="card" id="account">
     <div class="syncLine"><div><h2>角色与背包同步</h2><small id="accountHint"></small></div>
       <input type="file" id="accountFile" accept=".json" hidden>
-      <button id="latestAccount" class="soft" title="只读查找下载、桌面和文档中的 GOOD 文件">导入最新 GOOD</button>
-      <button id="accountGood" class="soft">导入文件</button>
+    </div>
+    <div class="ggPanel">
+      <div><strong>首选 · GGScanner 扫描并自动导入</strong>
+        <small>纯 OCR 版 · 角色与已装备武器。材料数量请用下方背包扫描。</small>
+        <small>来自 Anyrainel/GGScanner · 约 50 MiB。启动需管理员授权，第三方工具有账号风险。</small>
+      </div>
+      <button id="ggAction" class="primary">一键获取 GGScannerOCR</button>
+      <button id="ggCancel" class="soft" hidden>取消下载</button>
+      <progress id="ggProgress" aria-label="GGScanner 下载进度" hidden></progress>
+      <small id="ggStatus" role="status" hidden></small>
     </div>
     <div class="scanActions">
-      <button id="autoGood" class="primary" aria-haspopup="dialog" title="按 C 打开角色页后开始">自动扫描全角色</button>
-      <button id="autoBag" class="primary" aria-haspopup="dialog" aria-describedby="bagGuide">自动扫描背包</button>
+      <strong>自带快速扫描（角色/背包）</strong>
+      <button id="autoGood" class="soft" aria-haspopup="dialog" title="按 C 打开角色页后开始">自动扫描全角色</button>
+      <button id="autoBag" class="soft" aria-haspopup="dialog" aria-describedby="bagGuide">自动扫描背包</button>
       <button id="generateGood" class="primary manualScan" aria-haspopup="dialog">手动翻页只读</button>
     </div>
     <div class="bagOptions">
       <label><input type="checkbox" id="bagMissing">仅扫当前目标缺的材料</label>
       <small id="bagGuide">按 B 打开背包 · 取消勾选可扫描全部材料</small>
+      <label><input type="checkbox" id="forceScan" autocomplete="off">我已在目标页面，强制开始翻页</label>
+      <small>仅本次跳过菜单文字检查 · Esc / F12 急停</small>
+    </div>
+    <div class="goodFiles">
+      <button id="latestAccount" class="link" title="查找下载、桌面、文档和 GGScanner 导出">导入最新 GOOD</button>
+      <button id="accountGood" class="link">选择文件</button>
     </div>
     <button id="accountNext" class="primary" hidden>选择养成角色</button>
     <div class="backupSync">
       <button id="accountMhy" class="link" aria-expanded="false" aria-controls="login" aria-haspopup="dialog">米游社同步</button>
-      <small>备用方式 · 扫码可能需要安全验证</small>
+      <small>（备用）扫码可能需要安全验证</small>
       <button id="clearMhy" class="link" hidden>清除凭据</button>
     </div>
 
@@ -219,7 +234,11 @@
   </div>
   <div id="qrStatus" role="status"></div>
   <small id="qrTime"></small>
-  <button id="qrGood" class="soft" hidden>改用 GOOD 同步</button>
+  <div id="qrActions">
+    <button id="qrVerify" class="primary" hidden>完成验证并重试</button>
+    <button id="qrGood" class="soft" hidden>改用 GOOD 同步</button>
+    <button id="qrCancel" class="link" hidden>取消</button>
+  </div>
   <button id="savedMhy" class="link" hidden>使用已保存的账号同步</button>
   <small id="qrPrivacy">仅读取角色、等级、天赋和武器<br>登录凭据由 Windows 在本机加密保存</small>
   <details id="qrAdvanced">

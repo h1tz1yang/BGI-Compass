@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const {url,good,target,cookie,shots} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
 
 async function run() {
-  const browser = await chromium.launch({headless:true});
+  const browser = await chromium.launch({channel:process.env.BROWSER_CHANNEL || undefined,headless:true});
   const page = await browser.newPage({viewport:{width:1280,height:900},colorScheme:'dark',reducedMotion:'reduce'});
   const errors = [];
   let qrPolls = 0;

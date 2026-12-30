@@ -8,9 +8,11 @@ import time
 import urllib.parse
 import urllib.request
 import uuid
+import webbrowser
 
 import ai_planner
 import mhy_sync
+import mhy_verify
 import offline
 import qr_svg
 
@@ -18,6 +20,7 @@ import qr_svg
 PASSPORT = 'https://passport-api.miyoushe.com/account/ma-cn-passport/web/'
 APP_ID = 'bll8iq97cem8'
 LIMIT = 128 * 1024
+VERIFY_TTL = 300
 
 
 def _post(method, device, body):
@@ -88,7 +91,10 @@ class Login:
                 if self.timer:
                     self.timer.cancel()
                 rollback = self.current.get('rollback')
+                page = self.current.get('page')
                 self.current = self.timer = None
+                if page:
+                    page.close()
                 if rollback:
                     rollback()
         return dict(status='cancelled')
@@ -97,6 +103,53 @@ class Login:
         with self.lock:
             if self.phase(qr_id) in ('waiting', 'scanned'):
                 self.cancel(qr_id)
+
+    def _verification_status(self, message=None):
+        state = self.current
+        remaining = math.ceil(state['deadline'] - time.monotonic())
+        if remaining <= 0:
+            self.cancel(state['id'])
+            return dict(status='expired')
+        if state['phase'] == 'verifying':
+            return dict(status='verifying', expiresIn=remaining)
+        return dict(status='verification_required', code='CAPTCHA_1034', step=state['step'],
+                    expiresIn=remaining, message=message or '米游社需要安全验证（1034），请本人在浏览器中手动完成验证后继续同步。')
+
+    def begin_verification(self, qr_id):
+        """Called only by the user's explicit verification action, never by a poll."""
+        with self.lock:
+            if self.phase(qr_id) not in ('verification_required', 'verifying'):
+                return dict(status='expired')
+            if self._verification_status()['status'] == 'expired':
+                return dict(status='expired')
+            state = self.current
+            old_page = state.pop('page', None)
+            if old_page:
+                old_page.close()
+            state['phase'] = 'opening'
+        try:
+            gt, challenge = mhy_verify.create_challenge(state['cookie'], state['device'])
+            with self.lock:
+                if self.current is not state or time.monotonic() >= state['deadline']:
+                    self.cancel(qr_id)
+                    return dict(status='expired')
+                state['page'] = page = mhy_verify.VerifyPage(gt, challenge)
+            if not webbrowser.open_new_tab(page.url):
+                raise OSError
+            with self.lock:
+                if self.current is not state:
+                    return dict(status='expired')
+                state['phase'] = 'verifying'
+                return self._verification_status()
+        except Exception:
+            with self.lock:
+                if self.current is not state:
+                    return dict(status='expired')
+                page = state.pop('page', None)
+                if page:
+                    page.close()
+                state['phase'] = 'verification_required'
+                return self._verification_status('无法打开验证页面，请检查网络及默认浏览器后重试。')
 
     def phase(self, qr_id):
         with self.lock:
@@ -134,10 +187,25 @@ class Login:
         # The desktop operation lock serializes polls and workspace writes.
         # Cancellation and the status probe can still run during remote I/O.
         with self.lock:
-            if self.phase(qr_id) == 'expired' or time.monotonic() >= self.current['deadline']:
+            phase = self.phase(qr_id)
+            if phase in ('opening', 'syncing'):
+                return dict(status=phase)
+            if phase == 'expired' or time.monotonic() >= self.current['deadline']:
                 self.cancel(qr_id)
                 return dict(status='expired')
-            ticket, device = self.current['ticket'], self.current['device']
+            if phase == 'verification_required':
+                return self._verification_status()
+            if phase == 'verifying':
+                values = self.current['page'].take()
+                if not values:
+                    return self._verification_status()
+                self.current.pop('page').close()
+                self.current['phase'] = 'syncing'
+                state = self.current
+            else:
+                ticket, device = self.current['ticket'], self.current['device']
+        if phase == 'verifying':
+            return self._sync(state, desk, values)
         stage = 'status'
         try:
             reply, cookies = _post('queryQRLoginStatus', device, dict(ticket=ticket))
@@ -169,35 +237,75 @@ class Login:
                 stage = 'credential'
                 cookie = _credentials(cookies, data.get('user_info') or {})
                 self.timer.cancel()
-                self.current = dict(id=qr_id, phase='syncing')
-            def active():
-                return self.phase(qr_id) == 'syncing'
-
-            def on_bound(masked):
-                with self.lock:
-                    if not active():
-                        raise ValueError('cancelled')
-                    self.current['rollback'] = desk.account.stage(cookie, masked)
-
-            stage = 'sync'
-            chars, masked = mhy_sync.collect(cookie, desk.workspace, device=device, active=active, on_bound=on_bound)
-            stage = 'save'
-            with self.lock:
-                if self.phase(qr_id) != 'syncing':
-                    return dict(status='expired')
-                result = desk.apply_sync(chars, {})
-                self.current.pop('rollback')
-                desk.next_refresh = time.monotonic()+600
-                self.cancel(qr_id)
-                return dict(result, status='confirmed', uid=masked)
-        except mhy_sync.SyncError as exc:
-            self.cancel(qr_id)
-            return dict(status='error', message=str(exc))
+                self.current = state = dict(id=qr_id, phase='syncing', device=device, cookie=cookie,
+                                            progress=mhy_sync.RecordProgress())
         except Exception:
             # Parser, transport and upstream errors may themselves contain secrets.
             self.cancel(qr_id)
             if stage == 'credential':
                 return dict(status='error', message='扫码已确认，但未收到完整的登录凭据，请刷新二维码重试或展开下方手动导入。')
-            if stage == 'save':
-                return dict(status='error', message='登录成功，但保存角色数据时未通过校验，请重试。')
             return dict(status='error', message=f'登录或同步未完成（{stage}），请检查网络和角色展示设置后重试。')
+        return self._sync(state, desk)
+
+    def _sync(self, state, desk, values=None):
+        qr_id, cookie, device = state['id'], state['cookie'], state['device']
+
+        def active():
+            return self.phase(qr_id) == 'syncing' and time.monotonic() < state.get('deadline', math.inf)
+
+        def stage_login(masked):
+            with self.lock:
+                if not active():
+                    raise ValueError('cancelled')
+                state['rollback'] = desk.account.stage(cookie, masked)
+
+        try:
+            header = None
+            if values:
+                if not active():
+                    self.cancel(qr_id)
+                    return dict(status='expired')
+                header = mhy_verify.submit_verification(cookie, device, *values)
+            chars, masked = mhy_sync.collect(cookie, desk.workspace, device=device, active=active,
+                                             progress=state['progress'], challenge_header=header,
+                                             on_bound=None if values else stage_login)
+            with self.lock:
+                if not active():
+                    self.cancel(qr_id)
+                    return dict(status='expired')
+                if values:
+                    stage_login(masked)
+                result = desk.apply_sync(chars, {})
+                state.pop('rollback')
+                desk.next_refresh = time.monotonic()+600
+                self.cancel(qr_id)
+                return dict(result, status='confirmed', uid=masked)
+        except (mhy_sync.SyncError, mhy_verify.VerificationError) as exc:
+            with self.lock:
+                if not active():
+                    self.cancel(qr_id)
+                    return dict(status='expired')
+                if isinstance(exc, mhy_verify.VerificationError):
+                    state['phase'] = 'verification_required'
+                    return self._verification_status(str(exc))
+                if exc.code != 'CAPTCHA_1034' or not exc.step:
+                    self.cancel(qr_id)
+                    return dict(status='error', message=str(exc))
+                # While waiting for the user only the previous account may be on disk.
+                rollback = state.pop('rollback', None)
+                if rollback:
+                    try:
+                        rollback()
+                    except Exception:
+                        self.cancel(qr_id)
+                        return dict(status='error', message='无法还原原有登录，请检查本地存储。')
+                state.update(phase='verification_required', step=exc.step)
+                if 'deadline' not in state:
+                    state['deadline'] = time.monotonic()+VERIFY_TTL
+                    self.timer = threading.Timer(VERIFY_TTL, self.cancel, (qr_id,))
+                    self.timer.daemon = True
+                    self.timer.start()
+                return self._verification_status()
+        except Exception:
+            self.cancel(qr_id)
+            return dict(status='error', message='登录成功，但同步或保存角色数据失败，请重试。')

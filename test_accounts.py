@@ -20,6 +20,7 @@ import desktop
 import good_import
 import installer
 import mhy_sync
+import mhy_verify
 import passport_qr
 import offline
 import service
@@ -150,7 +151,9 @@ class Local(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
 
-class Isolated(unittest.TestCase):
+class AccountFixture(unittest.TestCase):
+    handler = Local
+
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.enterContext(patch.object(Path, 'home', return_value=self.root))
@@ -158,7 +161,7 @@ class Isolated(unittest.TestCase):
         self.enterContext(patch.object(service,'windows',return_value=dict(installs=[])))
         self.enterContext(patch.object(service,'single',side_effect=AssertionError('no execution')))
         self.enterContext(patch.object(service,'record',side_effect=AssertionError('no report')))
-        self.mock = self.enterContext(ThreadingHTTPServer(('127.0.0.1',0),Local))
+        self.mock = self.enterContext(ThreadingHTTPServer(('127.0.0.1',0),self.handler))
         self.mock.calls, self.mock.raw, self.mock.cookie = [], package(), COOKIE
         self.mock.sync_headers, self.mock.retcodes = {}, {}
         self.mock.resume = threading.Event()
@@ -168,6 +171,7 @@ class Isolated(unittest.TestCase):
         self.enterContext(patch.object(passport_qr,'PASSPORT',self.url))
         self.enterContext(patch.object(mhy_sync,'BIND',self.url+'bind'))
         self.enterContext(patch.object(mhy_sync,'RECORD',self.url))
+        self.enterContext(patch.object(mhy_verify,'CARD',self.url))
         threading.Thread(target=self.mock.serve_forever,args=(.03,),daemon=True).start()
         self.addCleanup(self.mock.shutdown)
         self.srv = self.enterContext(desktop.Server())
@@ -197,6 +201,8 @@ class Isolated(unittest.TestCase):
             self.assertTrue(secret not in json.dumps(result))
         return result
 
+
+class Isolated(AccountFixture):
     def test_progress_cancel_fallback_size_and_hash(self):
         self.mock.resume.clear()
         job = self.desk.installer
@@ -424,15 +430,19 @@ class Isolated(unittest.TestCase):
             with self.subTest(step=step):
                 self.mock.steps = ['Confirmed']
                 self.mock.retcodes = {'/'+step: 1034}
-                reply = self.api('mhy_qr_poll', dict(qrId=self.api('mhy_qr_start')['qrId']))
-                self.assertEqual(reply['status'], 'error')
-                self.assertEqual(reply['message'],
-                    f'米游社登录已确认，但查询角色战绩（{step}）时触发了安全验证（1034）。'
-                    '请在官方米游社网页或 App 查看本人原神战绩，若出现验证请手动完成。'
-                    '若未出现验证，请稍后重试或改用 GOOD 扫描/导入。')
+                body = dict(qrId=self.api('mhy_qr_start')['qrId'])
+                reply = self.api('mhy_qr_poll', body)
+                self.assertEqual(reply['status'], 'verification_required')
+                self.assertEqual((reply['code'], reply['step']), ('CAPTCHA_1034', step))
+                self.assertIn('手动', reply['message'])
+                self.assertTrue(0 < reply['expiresIn'] <= passport_qr.VERIFY_TTL)
+                self.assertEqual(self.api('mhy_qr_poll', body)['status'], 'verification_required')
                 self.assertEqual(self.mock.calls[-1], '/'+step)
                 self.assertFalse(self.desk.account.path.exists())
                 self.assertFalse(self.desk.workspace.data['accountChars'])
+                self.api('mhy_qr_cancel', body)
+                self.assertIsNone(self.desk.qr.current)
+                self.assertEqual(self.api('mhy_qr_poll', body)['status'], 'expired')
 
     def test_qr_private_login_and_refresh(self):
         for name in ('mhy_qr_start', 'mhy_qr_poll', 'mhy_qr_cancel'):

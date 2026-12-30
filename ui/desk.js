@@ -535,7 +535,7 @@ function pickLabel(b,name) {
 }
 function renderAccount() {
   const count = accountNames().length;
-  $('accountHint').textContent = (count ? '已同步 '+count+' 名角色' : '自动翻页或手动点选，核对后导入 GOOD') +
+  $('accountHint').textContent = (count ? '已同步 '+count+' 名角色' : '可使用 OCR 扫描，也可以直接导入 GOOD 文件') +
     (info.mhy.hasCookie ? '　·　米游社 '+info.mhy.uid : '');
   $('clearMhy').hidden = !info.mhy.hasCookie;
   $('cookie').placeholder = info.mhy.hasCookie ? '已保存 Cookie，留空即可同步' : '粘贴米游社 Cookie';
@@ -575,7 +575,8 @@ async function acceptSync(result, plan=false, silent=false) {
     if (result.characterCount) parts.push(result.characterCount+' 名角色');
     if (result.materialCount) parts.push(result.materialCount+' 项材料');
     const msg = (plan && !result.characterCount?'已导入 ':'已同步 ')+parts.join('、')+
-      (result.skipped?'，另有 '+result.skipped+' 名未匹配':'');
+      (result.skipped?'，另有 '+result.skipped+' 名未匹配':'')+
+      (result.capped?'，其中 '+result.capped+' 名超出规划上限，按 90 级计算':'');
     bagNotice = toast(msg,()=>work(async()=>acceptSync(await api('sync_undo',{token:result.undo}))));
   } else if (!silent) toast('已撤回同步');
   if (current?.plan.mode==='grow') {
@@ -668,7 +669,7 @@ function queueProgress(delay=250) {
   scanTimer = setTimeout(()=>refreshProgress(),delay);
 }
 async function refreshProgress(manual=false) {
-  if (ended || document.querySelector('dialog[open]')) return;
+  if (ended || ['watch','ready'].includes(info?.gg?.phase) || document.querySelector('dialog[open]')) return;
   if (busy || checking || dirty || refreshStock) {
     if (busy || checking) queueProgress(800);
     return;
@@ -721,9 +722,13 @@ function qrPhase(phase, text) {
   $('qrStatus').textContent = text;
   const showCode = phase==='waiting';
   const retry = phase==='expired' || phase==='error';
+  const verify = phase==='verification_required' || phase==='opening' || phase==='verifying';
+  $('qrGuide').hidden = $('qrFrame').hidden = verify;
+  $('qrVerify').hidden = phase!=='verification_required';
+  $('qrCancel').hidden = !verify;
   $('qrImage').hidden = !showCode;
   $('qrRetry').hidden = !retry;
-  $('qrGood').hidden = !retry;
+  $('qrGood').hidden = !retry && !verify;
   $('qrMark').hidden = showCode || retry;
   $('qrMark').textContent = phase==='scanned' || phase==='confirmed' ? '✓' : '';
   if (!showCode) $('qrImage').removeAttribute('src');
@@ -731,12 +736,16 @@ function qrPhase(phase, text) {
 }
 function qrFailure(result) {
   stopQr();
-  if (result.status==='expired') qrPhase('expired','二维码已过期');
+  if (result.status==='expired') qrPhase('expired',result.message || '二维码已过期');
   else qrPhase('error',result.message || '无法完成登录，请刷新重试。');
 }
-async function pollQr(state) {
-  if (state!==qrSession) return;
+async function pollQr(state, verify=false) {
+  if (!state || state!==qrSession || state.polling) return;
   const qrId = state.id;
+  if (verify) {
+    clearTimeout(state.poll);
+    qrPhase('opening','正在打开官方安全验证页…');
+  }
   // Peek only at local state while a slow role sync owns the operation lock.
   const probe = async()=>{
     if (state!==qrSession || !state.polling) return;
@@ -751,7 +760,7 @@ async function pollQr(state) {
   state.probe = setTimeout(probe,400);
   let result;
   try {
-    result = await api('mhy_qr_poll',{qrId});
+    result = await api(verify ? 'mhy_qr_verify' : 'mhy_qr_poll',{qrId});
   } catch (err) {
     if (err.code==='BUSY') result = {status:'waiting'};
     else result = {status:'error'};
@@ -760,6 +769,18 @@ async function pollQr(state) {
     clearTimeout(state.probe);
   }
   if (state!==qrSession) return;
+  if (result.status==='verification_required') {
+    clearInterval(state.clock);
+    state.verification = true;
+    qrPhase(result.status,'登录已确认，需手动完成官方安全验证');
+    $('qrTime').textContent = result.message || '请在浏览器中完成安全验证（1034）。';
+    // Wait for an explicit click. The verification session outlives the QR code.
+    if (result.expiresIn) state.poll = setTimeout(()=>pollQr(state),result.expiresIn*1000);
+    return;
+  }
+  if (result.status==='expired' && state.verification) {
+    return qrFailure({status:'expired',message:'安全验证已过期，请重新扫码。'});
+  }
   if (result.status==='confirmed') {
     clearInterval(state.clock);
     state.done = true;
@@ -772,7 +793,8 @@ async function pollQr(state) {
     state.poll = setTimeout(()=>loginOpen(false),1500);
     return;
   }
-  if (result.status==='scanned') qrPhase('scanned','已扫码，请在手机上确认');
+  if (result.status==='verifying') qrPhase('verifying','请在浏览器中完成官方安全验证，随后将自动重试同步。');
+  else if (result.status==='scanned') qrPhase('scanned','已扫码，请在手机上确认');
   else if (result.status!=='waiting') return qrFailure(result);
   state.poll = setTimeout(()=>pollQr(state),1500);
 }
@@ -843,6 +865,7 @@ function recordFrame(state, item) {
   state.rows.set(key,row);
 }
 function pauseScan(state, message) {
+  if (state.manual && state.running) api('good_stop').catch(()=>{});
   clearTimeout(state.timer);
   state.running = false;
   $('scanStatus').textContent = message;
@@ -904,7 +927,7 @@ function startScan(previous, auto=false, missingOnly=false) {
   $('scanImport').hidden = $('scanRetry').hidden = $('scanConnect').hidden = true;
   if (!$('scanner').open) $('scanner').showModal();
   $('scanCancel').focus({preventScroll:true});
-  if (!auto) return readScan(state);
+  if (!auto) { state.manual = true; return readScan(state); }
   state.auto = true;
   $('scanReview').hidden = true;
   $('scanPerson').textContent = '正在确认角色页…';
@@ -919,7 +942,12 @@ function startScan(previous, auto=false, missingOnly=false) {
     $('scanStatus').textContent = missingOnly?'正在核对养成目标和库存…':'正在连接游戏…';
     $('scanCount').textContent = '已扫描 0 项材料';
   }
-  state.start = api('auto_start',state.bag ? {mode:'bag',missingOnly} : {});
+  const options = state.bag ? {mode:'bag',missingOnly} : {};
+  if ($('forceScan').checked) {
+    options.force = true;
+    $('forceScan').checked = false;
+  }
+  state.start = api('auto_start',options);
   pollAuto(state,state.start);
 }
 function endAuto(state, message, canRelaunchAdmin=false) {
@@ -973,7 +1001,7 @@ async function pollAuto(state, request) {
     if (progress.done) return endAuto(state,progress.message,progress.canRelaunchAdmin);
     state.timer = setTimeout(()=>pollAuto(state,api('auto_status',{offset:state.frames})),progress.message?200:280);
     if (progress.message) {
-      $('scanPerson').textContent = '等待原神进入前台';
+      $('scanPerson').textContent = progress.message.includes('菜单')?'正在重新识别菜单':'等待原神进入前台';
       if ($('scanStatus').textContent!==progress.message) $('scanStatus').textContent = progress.message;
       return;
     }
@@ -1081,12 +1109,63 @@ function reviewScan(state) {
   $('scanRows').querySelector('input,select')?.focus();
 }
 function closeScan() {
+  if (scanSession?.manual && scanSession.running) api('good_stop').catch(()=>{});
   clearTimeout(scanSession?.timer);
   scanSession = null;
   $('scanRows').replaceChildren();
   $('scanner').close();
 }
+let ggTimer, ggGeneration = 0;
+function showGG(status) {
+  clearTimeout(ggTimer);
+  info.gg = status;
+  const downloading = status.phase==='download', active = status.phase!=='idle';
+  $('ggAction').hidden = active;
+  $('ggAction').textContent = status.installed?'启动 GGScanner 并自动导入':'一键获取 GGScannerOCR';
+  $('ggCancel').hidden = !active;
+  $('ggCancel').textContent = downloading?'取消下载':'停止监听';
+  $('ggProgress').hidden = !downloading;
+  if (downloading) {
+    $('ggProgress').max = status.total;
+    $('ggProgress').value = status.downloaded;
+  }
+  const note = downloading?'正在获取官方 OCR 版 · '+Math.floor(status.downloaded/status.total*100)+'%':status.message;
+  $('ggStatus').textContent = note;
+  $('ggStatus').hidden = !note;
+  if (active && !ended) ggTimer = setTimeout(pollGG,600);
+}
+async function pollGG() {
+  if (ended) return;
+  const id = ggGeneration;
+  try {
+    const status = await api('gg_status');
+    if (id!==ggGeneration || ended) return;
+    showGG(status);
+    // Preserve the full undo interval while the user is in the game or a modal.
+    if (status.phase!=='ready' || busy || document.hidden || !document.hasFocus() ||
+        document.querySelector('dialog[open]')) return;
+    await work(async()=>{
+      if (id!==ggGeneration) return;
+      const result = await api('gg_import');
+      showGG({phase:'idle',installed:true,message:'已读取 GGScanner 导出。材料数量请用自带背包扫描补齐。'});
+      await acceptSync(result);
+    },'',true);
+  } catch (err) {
+    if (id!==ggGeneration || ended) return;
+    if (err.code==='BUSY') ggTimer = setTimeout(pollGG,800);
+    else showGG({phase:'idle',installed:info.gg.installed,message:explain(err)});
+  }
+}
 function bindScanner() {
+  showGG(info.gg);
+  $('ggAction').onclick = ()=>work(async()=>{
+    ++ggGeneration;
+    showGG(await api(info.gg.installed?'gg_launch':'gg_get'));
+  });
+  $('ggCancel').onclick = ()=>work(async()=>{
+    showGG(await api('gg_cancel'));
+    ++ggGeneration;
+  });
   $('autoGood').onclick = ()=>startScan(null,true);
   $('bagMissing').checked = !!info.workspace.goals.length;
   $('autoBag').onclick = ()=>work(()=>startScan(null,'bag',$('bagMissing').checked),'',true);
@@ -1164,7 +1243,8 @@ function bindAccount() {
   $('accountMhy').onclick = ()=>work(()=>loginOpen(true),'',true);
   $('qrGood').onclick = ()=>{ loginOpen(false); startScan(); };
   bindScanner();
-  $('qrClose').onclick = ()=>loginOpen(false);
+  $('qrClose').onclick = $('qrCancel').onclick = ()=>loginOpen(false);
+  $('qrVerify').onclick = ()=>pollQr(qrSession,true);
   $('login').onclose = ()=>{ if (!$('login').open) loginOpen(false); };
   $('qrRetry').onclick = startQr;
   $('qrAdvanced').ontoggle = ()=>{
@@ -1748,7 +1828,7 @@ function renderWizard() {
   const titles = ['连接 BetterGI-MCP','确认游戏环境','用一句话做计划','同步你的角色资料','从你的角色中开始'];
   const subtitles = ['连接后，BGI Compass 就能检查游戏状态并执行计划。','没准备好也可以继续，稍后在「准备」中完成设置。',
     '可选 · 不开启 AI 也能输入「香菱升到 80 级」这样的短句。',
-    '按 C 打开角色页，或按 B 打开背包，再选择扫描方式。',
+    '首选 GGScanner 导入角色和武器。按 B 打开背包，可用自带扫描补齐材料。',
     synced?'已同步 '+names.length+' 名角色，点选头像查看养成材料。':'点选头像，查看升到 90 级、天赋 1/8/8 需要的材料。'];
   $('wizard').dataset.step = step;
   $('wizardTitle').textContent = titles[step-1];
@@ -2869,7 +2949,7 @@ function bind() {
 function stopBackground() {
   ended = true;
   clearInterval(heartbeat);
-  for (const id of [timer,scanTimer,labelTimer,dateTimer,poolTimer,installTimer,scanSession?.timer])
+  for (const id of [timer,scanTimer,labelTimer,dateTimer,poolTimer,installTimer,ggTimer,scanSession?.timer])
     clearTimeout(id);
   scanSession = null;
   stopObserving();

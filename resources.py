@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-MANIFEST = dict(name='BGI Compass', version='1.0.0', description='单次授权任务',
+MANIFEST = dict(name='BGI Compass', version='1.1.0', description='单次授权任务',
                 main='manager.js', authors=[dict(name='BGI Compass')],
                 saved_files=[], http_allowed_urls=[])
 

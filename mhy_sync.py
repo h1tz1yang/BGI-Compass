@@ -1,6 +1,7 @@
 """Read only the user's binding, character list and character details."""
 import base64
 import hashlib
+import http.client
 import json
 import re
 import secrets
@@ -18,32 +19,43 @@ LIMIT = 4 * 1024**2
 
 
 class SyncError(ValueError):
-    pass
+    def __init__(self, message, *, code=None, step=None):
+        super().__init__(message)
+        self.code = code
+        self.step = step if step in ('list', 'detail') else None
 
 
-def signature(body):
+def signature(body, query=''):
     now = int(time.time())
     nonce = 100001 + secrets.randbelow(99999)
-    raw = f'salt={SALT}&t={now}&r={nonce}&b={body}&q='
+    raw = f'salt={SALT}&t={now}&r={nonce}&b={body}&q={query}'
     return f'{now},{nonce},'+hashlib.md5(raw.encode()).hexdigest()
 
 
-def read_list(url, cookie, device, payload=None, *, label='米游社接口', step=None):
+def request_data(url, cookie, device, payload=None, *, label='米游社接口', step=None,
+                 challenge_header=None, verification=False):
     headers = {'Cookie':cookie, 'x-rpc-device_id':device, 'Accept':'application/json',
                'User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36 miHoYoBBS/2.71.1'}
     body = None
-    if payload is None:
+    if payload is None and not verification:
         headers.update(Origin='https://act.mihoyo.com', Referer='https://act.mihoyo.com/')
     else:
-        text = json.dumps(payload, separators=(',', ':'))
-        body = text.encode()
+        text = '' if payload is None else json.dumps(payload, separators=(',', ':'))
+        body = text.encode() if text else None
         parts = dict(item.strip().split('=', 1) for item in cookie.split(';') if '=' in item)
-        headers.update({'Content-Type':'application/json', 'DS':signature(text), 'x-rpc-client_type':'5',
+        headers.update({'Content-Type':'application/json', 'DS':signature(text, url.partition('?')[2]), 'x-rpc-client_type':'5',
                         'x-rpc-app_version':'2.71.1', 'x-rpc-app_id':'ddxf5dufpuyo',
                         'x-rpc-tool_verison':'v5.0.1-ys', 'Referer':'https://webstatic.mihoyo.com/'})
         fingerprint = parts.get('DEVICEFP', '').strip()
         if fingerprint:
             headers['x-rpc-device_fp'] = fingerprint
+        if verification:
+            # Snap.Hutao CardVerifiationHeaders uses the list URL for both character views.
+            headers.update({'x-rpc-challenge_game':'2', 'x-rpc-challenge_path':RECORD+'list'})
+        elif challenge_header is not None and step in ('list', 'detail'):
+            if type(challenge_header) is not str or not re.fullmatch(r'[A-Za-z0-9._~+/-]{1,512}={0,2}', challenge_header):
+                raise SyncError('安全验证结果格式异常，请重新验证。')
+            headers['x-rpc-challenge'] = challenge_header
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), ai_planner._NoRedirect())
     try:
         with opener.open(urllib.request.Request(url, body, headers), timeout=12) as response:
@@ -52,7 +64,7 @@ def read_list(url, cookie, device, payload=None, *, label='米游社接口', ste
         code = exc.code
         exc.close()
         raise SyncError(f'{label}请求未通过（HTTP {code}），请检查登录状态。') from None
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError, http.client.HTTPException) as exc:
         raise SyncError(f'{label}网络连接失败（{type(exc).__name__}），请检查网络后重试。') from None
     if len(raw) > LIMIT:
         raise SyncError(f'{label}响应过大。')
@@ -62,18 +74,22 @@ def read_list(url, cookie, device, payload=None, *, label='米游社接口', ste
         raise SyncError(f'{label}返回格式异常，请稍后重试。') from None
     if type(result) is not dict:
         raise SyncError(f'{label}返回格式异常，请稍后重试。')
-    if result.get('retcode') == 1034:
+    if result.get('retcode') == 1034 and not verification:
         if step in ('list', 'detail'):
             message = f'米游社登录已确认，但查询角色战绩（{step}）时触发了安全验证（1034）。'
         else:
             message = f'查询{label}时触发了米游社安全验证（1034）。'
         raise SyncError(message + '请在官方米游社网页或 App 查看本人原神战绩，若出现验证请手动完成。'
-                        '若未出现验证，请稍后重试或改用 GOOD 扫描/导入。')
-    if result.get('retcode') != 0:
+                        '若未出现验证，请稍后重试或改用 GOOD 扫描/导入。', code='CAPTCHA_1034', step=step)
+    if type(result.get('retcode')) is not int or result['retcode'] != 0:
         code = result.get('retcode')
         suffix = f'（错误码 {code}）' if type(code) is int else ''
         raise SyncError(f'{label}未授权或受限{suffix}，请重新扫码登录。')
-    data = result.get('data')
+    return result.get('data')
+
+
+def read_list(url, cookie, device, payload=None, *, label='米游社接口', step=None, challenge_header=None):
+    data = request_data(url, cookie, device, payload, label=label, step=step, challenge_header=challenge_header)
     rows = data.get('list') if type(data) is dict else None
     if type(rows) is not list:
         raise SyncError(f'{label}返回的角色列表不完整。')
@@ -85,35 +101,52 @@ def avatar_id(row):
     return int(base.get('id') or base.get('avatar_id'))
 
 
-def collect(cookie, ws, *, device=None, active=lambda: True, on_bound=None):
+class RecordProgress:
+    """Private to one QR login. Keep only completed work while the user verifies."""
+    def __init__(self):
+        self.query = self.ids = None
+        self.chars = {}
+
+
+def collect(cookie, ws, *, device=None, active=lambda: True, on_bound=None, challenge_header=None, progress=None):
+    progress = progress or RecordProgress()
+
     def query_list(*args, **kwargs):
+        nonlocal challenge_header
         if not active():
             raise SyncError('已取消同步。')
+        if step in ('list', 'detail'):
+            kwargs['challenge_header'], challenge_header = challenge_header, None
         return read_list(*args, step=step, **kwargs)
 
     step = 'bind'
     try:
         device = device or str(uuid.uuid4()).upper()
-        roles = [r for r in query_list(BIND, cookie, device, label='绑定角色') if r.get('region') in ('cn_gf01','cn_qd01')]
-        if not roles:
-            raise SyncError('没有找到已绑定的原神国服角色。')
-        role = next((r for r in roles if r.get('is_chosen') is True), roles[0])
-        uid = str(role['game_uid'])
-        if not re.fullmatch('[0-9]{9,10}', uid):
-            raise SyncError('未能确认游戏账号。')
+        if progress.query is None:
+            roles = [r for r in query_list(BIND, cookie, device, label='绑定角色') if r.get('region') in ('cn_gf01','cn_qd01')]
+            if not roles:
+                raise SyncError('没有找到已绑定的原神国服角色。')
+            role = next((r for r in roles if r.get('is_chosen') is True), roles[0])
+            uid = str(role['game_uid'])
+            if not re.fullmatch('[0-9]{9,10}', uid):
+                raise SyncError('未能确认游戏账号。')
+            progress.query = dict(role_id=uid, server=role['region'], sort_type=1)
+        query = progress.query
+        uid = query['role_id']
         masked = uid[:3]+'***'+uid[-3:]
         if on_bound:
             on_bound(masked)
-        query = dict(role_id=uid, server=role['region'], sort_type=1)
         by_id = {v['id']:name for name,v in ws.chars.items()}
         step = 'list'
-        ids = list(dict.fromkeys(avatar_id(r) for r in query_list(RECORD+'list', cookie, device, query, label='角色列表')))
-        ids = [i for i in ids if i in by_id]
+        if progress.ids is None:
+            ids = dict.fromkeys(avatar_id(r) for r in query_list(RECORD+'list', cookie, device, query, label='角色列表'))
+            progress.ids = [i for i in ids if i in by_id]
+        ids = progress.ids
         if not ids:
             raise SyncError('未找到可同步角色，请检查米游社角色展示设置。')
-        chars = {}
+        chars = progress.chars
         step = 'detail'
-        for i in range(0, len(ids), 8):
+        for i in range(len(chars), len(ids), 8):
             chunk = ids[i:i+8]
             rows = query_list(RECORD+'detail', cookie, device, dict(query, character_ids=chunk), label='角色详情')
             if len(rows) != len(chunk) or {avatar_id(r) for r in rows} != set(chunk):

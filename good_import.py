@@ -31,6 +31,11 @@ def check_stage(level, stage):
 
 def parse(raw, workspace):
     data = good.decode(raw)
+    version = data.get('version', 1)  # Older GOOD files sometimes omit version.
+    if type(version) is not int or version not in (1, 2, 3):
+        raise ValueError('请选择 GOOD v1、v2 或 v3 文件。')
+    gg = data.get('source') == 'yas-GOODScanner'
+    capped = 0
     items = good.materials(data, workspace.materials) if 'materials' in data else {}
     chars, ascensions, reviewed = {}, {}, {}
     partial = data.get('source') == 'BGI Compass'
@@ -42,7 +47,12 @@ def parse(raw, workspace):
                 row['key'] not in seen and type(row.get('talent')) is dict)
         seen.add(row['key'])
         name = KEYS['characters'].get(row['key'])
-        level = number(row.get('level'))
+        level = row.get('level')
+        if gg and version == 3 and type(level) is int and level in (95, 100):
+            # GGScanner supports post-90 caps. The planner tops out at 90.
+            level = 90
+            capped += 1
+        level = number(level)
         talents = [number(row['talent'].get(k), 1, 10) for k in ('auto', 'skill', 'burst')]
         if 'constellation' in row:
             number(row['constellation'], 0, 6)
@@ -89,9 +99,11 @@ def parse(raw, workspace):
                     if field in row:
                         review[field] = row[field]
     if not chars and not items:
+        if gg:
+            raise ValueError('未找到可匹配的角色。请在 GGScanner 勾选角色并重新扫描，材料请用自带背包扫描。')
         raise ValueError('未找到可匹配的角色或材料，请核对 GOOD 文件。')
     result = dict(items=items, accountChars=chars, ascensions=ascensions,
-                  skipped=len(seen)-len(chars), partial=partial)
+                  skipped=len(seen)-len(chars), partial=partial or gg, capped=capped)
     if partial:
         titles = {key:name for name,key in good.display_keys().items()}
         result['reviewRows'] = list(reviewed.values()) + [

@@ -16,6 +16,7 @@ import webbrowser
 
 import ai_planner
 import fight_config
+import ggscanner
 import good
 import good_import
 import good_scanner
@@ -225,6 +226,9 @@ class Desk:
         self.refresh_lock = threading.Lock()
         self.scan_lock = threading.Lock()
         self.scan_cache = {}
+        self.manual_ocr = good_scanner.OCRWorker()
+        self.manual_idle = None
+        self.gg = ggscanner.Session()
         self.auto_scan = None
         self.mhy_selected = False
         self.refresh_result = None
@@ -400,7 +404,7 @@ class Desk:
         if not self.refresh_lock.acquire(False):
             return dict(status='busy')
         try:
-            found = good.latest()
+            found = ggscanner.latest()
             data = self.workspace.data
             stamp = found[0] // 1_000_000 if found else 0
             result = dict(status='local', lastSync=data['lastSync'],
@@ -643,6 +647,13 @@ class Desk:
         self.reset()
         return {}
 
+    def stop_manual(self):
+        if self.manual_idle:
+            self.manual_idle.cancel()
+            self.manual_idle = None
+        self.manual_ocr.stop.set()
+        self.manual_ocr.close()
+
     def action(self, name, body):
         # Handler holds Server.operation from version check through publication.
         if name in ('workspace','preview','good','good_latest','good_generate','ai_save','ai_clear'):
@@ -664,7 +675,9 @@ class Desk:
             chars = offline.catalog()['chars']
             weapons = {1:'单手剑', 10:'法器', 11:'双手剑', 12:'弓', 13:'长柄武器'}
             profiles = {k:dict(element=v['element'], weapon=weapons.get(v['weapon'], '')) for k,v in chars.items()}
-            info = dict(names=list(chars), profiles=profiles, bosses=BOSSES, theme=self.workspace.data['theme'],
+            if not self.smoke and not self.gg.installed:
+                self.gg.installed = bool(ggscanner.detect())
+            info = dict(gg=self.gg.status(), names=list(chars), profiles=profiles, bosses=BOSSES, theme=self.workspace.data['theme'],
                         ai=self.ai.config(), presets=AI_PRESETS, releaseUrl=RELEASE_URL, isAdmin=service.is_admin(),
                         installPath='' if self.smoke else str(installer.default_path()), install=self.installer.status(),
                         dotnetUrl=installer.DOTNET, mhy=self.account.status(),
@@ -711,7 +724,7 @@ class Desk:
             return self.apply_sync(pending[3], {}, silent=True)
         if name == 'mhy_qr_start' and not body:
             return self.qr.start()
-        if name in ('mhy_qr_poll', 'mhy_qr_cancel'):
+        if name in ('mhy_qr_poll', 'mhy_qr_verify', 'mhy_qr_cancel'):
             if name == 'mhy_qr_cancel' and not body:
                 return self.qr.cancel()
             require(type(body.get('qrId')) is str and 0 < len(body['qrId']) <= 128)
@@ -720,6 +733,8 @@ class Desk:
             require(body.keys() == {'qrId'})
             if name == 'mhy_qr_cancel':
                 return self.qr.cancel(body['qrId'])
+            if name == 'mhy_qr_verify':
+                return self.qr.begin_verification(body['qrId'])
             return self.qr.poll(body['qrId'], self)
         if name == 'mhy_sync':
             require(body.keys() == {'cookie'} and type(body['cookie']) is str)
@@ -784,7 +799,32 @@ class Desk:
             return dict(available=service.pipe_available(self.launch_sid))
         if name == 'mcp_frame' and not body:
             return service.read_frame()
+        if name == 'gg_get' and not body:
+            return self.gg.get()
+        if name == 'gg_launch' and not body:
+            require(not self.scan_lock.locked(), '请先停止自带扫描。')
+            return self.gg.launch(self.workspace_revision)
+        if name == 'gg_status' and not body:
+            return self.gg.status()
+        if name == 'gg_cancel' and not body:
+            return self.gg.cancel()
+        if name == 'gg_import' and not body:
+            require(self.gg.watch and self.gg.watch.pending, '尚未发现新的 GOOD 导出。')
+            stamp_ns, raw = self.gg.watch.pending
+            self.gg.watch = None
+            require(self.gg.revision == self.workspace_revision, '扫描期间库存已更改，请核对后手动导入。')
+            parsed = good_import.parse(raw, self.workspace)
+            return dict(self.apply_sync(parsed['accountChars'], parsed['items'], stamp_ns // 1_000_000, partial=True),
+                        skipped=parsed['skipped'], capped=parsed['capped'])
+        if name == 'good_stop' and not body:
+            self.stop_manual()
+            return {}
+        if self.gg.watch:
+            require(name not in ('auto_start','good_scan'), '请先停止 GGScanner 监听和扫描。')
         if name == 'auto_start':
+            body = body.copy()
+            force = body.pop('force', False)
+            require(type(force) is bool)
             require(not body or (body.keys()=={'mode','missingOnly'} and body['mode']=='bag'
                                  and type(body['missingOnly']) is bool))
             targets = None
@@ -797,7 +837,8 @@ class Desk:
                 require(any(targets.values()), '当前养成目标没有材料缺口，无需扫描。')
             require(self.scan_lock.acquire(False), '上次识别尚未结束，请稍后重试。')
             self.reset()
-            self.auto_scan = good_scanner.BagScan(targets) if body else good_scanner.AutoScan()
+            self.stop_manual()
+            self.auto_scan = good_scanner.BagScan(targets, force=force) if body else good_scanner.AutoScan(force=force)
             try:
                 threading.Thread(target=self.auto_scan.run, args=(self.scan_lock,), daemon=True).start()
             except RuntimeError:
@@ -812,7 +853,19 @@ class Desk:
         if self.auto_scan and not self.auto_scan.stop.is_set():
             require(name not in ('prepare','execute','good_scan'), '请先停止自动扫描。')
         if name == 'good_scan' and not body:
-            return good_scanner.capture(self.scan_cache)
+            if self.manual_idle:
+                self.manual_idle.cancel()
+            if self.manual_ocr.stop.is_set():
+                self.manual_ocr = good_scanner.OCRWorker()
+            worker = self.manual_ocr
+            try:
+                with worker.bind():
+                    return good_scanner.capture(self.scan_cache)
+            finally:
+                if not worker.stop.is_set():
+                    self.manual_idle = threading.Timer(30, worker.close)
+                    self.manual_idle.daemon = True
+                    self.manual_idle.start()
         if name == 'good_generate' and body.keys() == {'rows'}:
             snapshot, parsed = good_scanner.generate(body['rows'], self.workspace)
             return dict(self.apply_sync(parsed['accountChars'], parsed['items'], partial=True), snapshot=snapshot)
@@ -824,7 +877,7 @@ class Desk:
         if name in ('good', 'good_latest'):
             if name == 'good_latest':
                 require(body.keys() == {'scope'})
-                found = good.latest()
+                found = ggscanner.latest()
                 require(found, '下载、桌面和文档中未找到 GOOD 文件，请手动选择。')
                 stamp, raw = found[0] // 1_000_000, found[1]
             else:
@@ -843,7 +896,7 @@ class Desk:
                 items = {n:items[n] for n in scope if n in items}
                 require(items or parsed['accountChars'], '背包中没有当前计划所需的材料。')
             return dict(self.apply_sync(parsed['accountChars'], items, stamp, partial=parsed['partial']),
-                        skipped=parsed['skipped'])
+                        skipped=parsed['skipped'], capped=parsed['capped'])
         if name == 'schedule_refresh' and body.keys() == {'url'}:
             message = offline.refresh_schedule(body['url'])
             self.reset()
@@ -1034,6 +1087,8 @@ class Server(ThreadingHTTPServer):
         self.stop = self.desk.closing = True
         if self.desk.auto_scan:
             self.desk.auto_scan.finish('已退出。')
+        self.desk.gg.cancel()
+        self.desk.stop_manual()
         timer = self.desk.qr.timer
         try:
             self.desk.qr.cancel()
@@ -1047,6 +1102,9 @@ class Server(ThreadingHTTPServer):
                 self.desk.step_worker.join()
             if self.desk.installer.thread:
                 self.desk.installer.thread.join()
+            if self.desk.gg.thread:
+                self.desk.gg.thread.join()
+            self.desk.stop_manual()
             self.desk.scan_cache.clear()
             if self.sandbox:
                 self.sandbox.cleanup()
@@ -1276,7 +1334,7 @@ def smoke(server):
         info = request(server, 'info', key)[1]
         require(len(info['schedules']) == 3 and not info['mhy']['hasCookie']
                 and info['install']['stage'] == 'idle' and info['workspace']['accountChars'] == {})
-        for endpoint in ('install_start', 'good_scan', 'auto_start', 'relaunch_admin', 'fight_subscribe', 'fight_adopt', 'fight_default', 'good_generate', 'mhy_sync', 'mhy_clear', 'mhy_qr_start', 'mhy_qr_poll', 'mhy_qr_cancel', 'sync_undo'):
+        for endpoint in ('gg_get','gg_launch','gg_status','gg_cancel','gg_import','good_stop','install_start', 'good_scan', 'auto_start', 'relaunch_admin', 'fight_subscribe', 'fight_adopt', 'fight_default', 'good_generate', 'mhy_sync', 'mhy_clear', 'mhy_qr_start', 'mhy_qr_poll', 'mhy_qr_verify', 'mhy_qr_cancel', 'sync_undo'):
             require(request(server, endpoint, key)[0] == 400)
         require(request(server, 'template', key)[1]['projects'][0]['status'] == 'Disabled')
         status, result = request(server, 'preview', key, dict(text=EXAMPLE, owned={}, roster={}, condensed=False, inspect=False))
