@@ -1,66 +1,95 @@
 <p align="center">
-  <img src="docs/assets/compass.svg" width="96" alt="BGI Compass">
+  <img src="docs/assets/compass.svg" width="88" alt="BGI Compass">
 </p>
 <h1 align="center">BGI Compass</h1>
-<p align="center">把原神角色的养成目标、材料缺口和今天能刷的秘境放在一起。</p>
+<p align="center"><strong>面向《原神》的桌面养成规划与自动刷取助手 · Apple 液态玻璃双色界面</strong></p>
 <p align="center">
+  <img alt="Version" src="https://img.shields.io/badge/version-v1.3.0-0a84ff?style=flat-square">
+  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20x64-1c1c1e?style=flat-square">
+  <img alt="License" src="https://img.shields.io/badge/license-MIT-30d158?style=flat-square">
+  <img alt="Standalone" src="https://img.shields.io/badge/dependencies-Python%203.11%2B%20%7C%20Node.js%2022%2B-5e5ce6?style=flat-square">
+</p>
+<p align="center">
+  <a href="#功能展示">功能展示</a> ·
   <a href="#快速开始">快速开始</a> ·
+  <a href="功能总览.md">功能总览</a> ·
   <a href="使用说明.md">使用说明</a> ·
-  <a href="CHANGELOG.md">更新记录</a>
+  <a href="CHANGELOG.md">更新记录</a> ·
+  <a href="https://github.com/h1tz1yang/BGI-Compass/releases/latest">下载最新版</a>
 </p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/growth-dark.png">
-  <img src="docs/assets/growth-light.png" alt="雷电将军与香菱的养成目标、材料库存和今日可刷秘境">
+  <img src="docs/assets/growth-light.png" alt="BGI Compass 液态玻璃养成主页">
 </picture>
 
-## 从一个目标开始
+<p align="center"><sub>上图为深/浅色自适应预览，随 GitHub 主题自动切换。所有截图均来自隔离演示数据。</sub></p>
 
-在「养成」输入 `雷神从 70 级升到 90 级，天赋 1/6/6 到 1/9/9，武器渔获 90 级`，按回车预览。拖动角色卡可以调整主练顺序，共用库存按顺序分配，只扣一次。
+---
 
-| 页面 | 可以做什么 |
-| --- | --- |
-| 养成 | 查看材料缺口和今日可刷秘境。试着说「最近不知道练谁」，从方案卡中选择目标，再接着说「把体力改成 120」或「加上采集」。 |
-| 今日计划 | 核对秘境、轮次、树脂上限、战斗策略和采集路线。勾选确认后才能执行。 |
-| 活动 | 按当期剧诗的元素、特邀角色和等级门槛核对人数，按预计树脂推荐补练角色，查看幽境赛季与爆发期。 |
-| 准备 | 优先用 GOOD 同步进度，检查 BetterGI-MCP、游戏窗口与权限，匹配本机已有的战斗策略。 |
+## 核心亮点
 
-**今日可刷秘境按北京时间 04:00 换日。** 秘境默认每次 40 原粹，可连续刷 1 至 5 次，最多 200 原粹。幽境困难仅一次，按 20 原粹核验。两者都可改为一次使用 1 个浓缩树脂，等值 60 原粹。预算按每天自然恢复 180 点估算，不代表实际掉落或完成日期。
+- **完全独立开源**：自研规划引擎与公开 JSON 数值表（7.3 数据快照：124 名角色、246 件武器、最新剧诗与幽境排期），`git clone` 即可启动，无历史资源包依赖。
+- **全软件自然语言指令**：在顶部输入「`雷神从 70 级升到 90 级，天赋 1/6/6 到 1/9/9，武器渔获 90 级`」「`我想打最新的剧诗`」「`帮我配个挂机队`」「`自动扫描背包`」「`检查更新`」，支持在线模型、本地 Ollama 与离线规则无感回退。
+- **多方式角色与背包同步**：默认优先 **GOOD**（接入 `GGScannerOCR` 角色/武器导出 + 自带常驻高速 WinRT OCR 角色/背包/摩拉扫描 + 本地自动发现）；备用支持 **米游社扫码登录**（DPAPI 加密、遇 `1034` 弹官方人工滑块窗口）。
+- **只读角色圣遗物详情**：米游社与 GOOD 双来源读取五部位已穿戴圣遗物（套装激活概览、等级、主副词条与强化次数），全程只读。
+- **挂机配队、策略与路线一键备齐**：从已同步角色池透明打分推荐 1–3 套 4 人挂机队；一键从 BetterGI 官方仓库订阅通用战斗策略与魔物/特产路线（SHA-256 校验、只增不覆盖，不自造战斗循环）。
+- **安全执行与一键更新**：默认 `1 次 · 40 原粹`，可选 `1 浓缩（60）`、最高 **`5 次 · 200 原粹`**；开打前仅保留一次确认弹窗，内置 8 类故障诊断、有限自愈与 `F12` 急停，支持应用内一键从 GitHub 检查并更新最新版。
 
-**自动备齐**先查其他本机安装，再查询 [BetterGI 官方脚本仓库](https://github.com/babalae/bettergi-scripts-list) 的敌人与魔物、地方特产目录。程序按完整目录名匹配材料和掉落来源，每种缺口只补一条可用路线。下载仅接受 `route_pins.json` 中已核验的路径和 SHA-256。仓库新增或改动的文件需要重新核验后才能自动导入。
+---
 
-**战斗策略**只匹配 BetterGI 脚本仓库订阅或本地 `User/AutoFight/` 中已有的 TXT。缺少策略时请先订阅或导入，再点「重新检查」。程序不会编写战斗循环。
+## 功能展示
 
-**8 类故障诊断与有限自愈**覆盖弹窗遮挡、界面定位、采集卡住、战斗超时、OCR 识别、树脂待核对、环境异常和未知异常。执行时只对确认零消耗且满足恢复条件的卡住采集路线重试一次。领奖或树脂差额无法核实时立即暂停，需人工核对。
+### 1. 液态玻璃双色养成工作台
 
-## 界面
+浅色晨曦与深色星夜主题，无框透明新月标志，按北京时间 **04:00 换日**判断今日可刷秘境并智能排序，底部操作坞支持 `40 / 60 / 80 / 120 / 160 / 200` 档位。
 
-采用 Apple 液态玻璃风格，提供浅色、深色和跟随系统三种设置。支持相应系统偏好的浏览器可减少动效或关闭透明效果。底部操作坞独立于滚动内容。
-
-| [浅色 · 养成](docs/assets/growth-light.png) | [深色 · 养成](docs/assets/growth-dark.png) |
+| 浅色模式 · 晨曦 | 深色模式 · 星夜 |
 | :---: | :---: |
-| ![浅色材料清单](docs/assets/growth-light.png) | ![深色材料清单](docs/assets/growth-dark.png) |
-| **五步引导 · 从已有角色出发** | **今日计划 · 执行前确认** |
-| ![引导第 5 步](docs/assets/wizard.png) | ![四轮秘境与两条采集路线](docs/assets/today.png) |
+| ![浅色养成工作台](docs/assets/growth-light.png) | ![深色养成工作台](docs/assets/growth-dark.png) |
+
+### 2. 角色圣遗物详情（`v1.3.0` 只读） & 挂机配队推荐（`v0.9.0`）
+
+米游社或 GOOD 同步后可直接查看五部位圣遗物主/副词条与强化次数；准备页基于你的真实账号角色池推荐带盾/奶的 4 人自动战斗队并匹配现成官方策略。
+
+| 圣遗物五部位详情（只读） | 自动战斗挂机配队推荐 |
+| :---: | :---: |
+| ![雷电将军圣遗物详情](docs/assets/artifacts-dark.png) | ![挂机配队推荐](docs/assets/afk-team-dark.png) |
+
+### 3. 自动扫描全角色 & 自动扫描背包（含提速模式）
+
+支持 16:9 归一化比例自动翻页（15 秒切回游戏倒计时、一键标准 UAC「以管理员重启」、`Esc`/`F12` 急停），并保留手动翻页只读模式。
+
+| 自动扫描全角色 | 自动扫描背包（提速 · 仅扫缺口） |
+| :---: | :---: |
+| ![自动扫描全角色](docs/assets/autoscan-dark.png) | ![自动扫描背包](docs/assets/bag-scan-dark.png) |
+
+### 4. 活动备战、自然语言方案卡 & 应用内一键更新
+
+| 剧诗备战与幽境倒计时 | 模糊需求方案卡 |
+| :---: | :---: |
+| ![活动与剧诗备战](docs/assets/theater.png) | ![自然语言方案卡](docs/assets/nl-options-dark.png) |
+
+| GGScannerOCR 与应用内一键更新（`v1.2.0`） | 五步首次引导 |
+| :---: | :---: |
+| ![GGScannerOCR 与检查更新](docs/assets/updater-dark.png) | ![五步引导](docs/assets/wizard.png) |
 
 <details>
-<summary>剧诗备战 · 已有 19 / 22 人，接下来练谁？</summary>
+<summary>查看更多：执行前单次确认弹窗 & 干净克隆无图标降级态</summary>
 
-![按预计体力排序的三名推荐角色](docs/assets/theater.png)
+| 今日计划 · 单次确认弹窗 | 干净克隆态（无本地图标缓存自动显示渐变徽章） |
+| :---: | :---: |
+| ![执行确认弹窗](docs/assets/today.png) | ![干净克隆无图标降级态](docs/assets/clean-clone-dark.png) |
 
 </details>
 
-截图来自隔离测试，角色、库存、排期和任务结果为演示数据。旧截图中的按钮和门槛以当前界面为准。
+---
 
 ## 快速开始
 
-### Windows x64 独立版
+### 方式一：从源码运行（推荐开发者）
 
-已有完整独立版时，将整个文件夹解压到可写目录，双击 `BGI Compass.exe`。首次使用可跳过引导，直接离线规划。需要实际执行时，再连接 BetterGI-MCP 并核对权限。只复制启动程序无法运行。
-
-### 从源码运行
-
-Windows 上安装 Python 3.11+ 和 Node.js 22+，克隆后即可启动。应用只用标准库，离线规划无需账号、游戏进程或 BetterGI-MCP。
+Windows 上只需 **Python 3.11+** 和 **Node.js 22+**，克隆后零额外第三方包即可直接启动：
 
 ```powershell
 git clone https://github.com/h1tz1yang/BGI-Compass.git
@@ -69,37 +98,34 @@ python -B desktop.py --smoke
 python -B desktop.py
 ```
 
-自检可跳过。首次启动点「跳过」即可输入养成目标。角色、武器和材料默认显示首字徽章，角色按元素着色。可选运行 `python -B fetch_icons.py` 下载高清图标到忽略的 `ui/icons/`，完成后重启。下载失败的图标继续显示徽章。
+- 缺失本地 `ui/icons/` 时自动显示美观的首字/元素色渐变徽章（零 404）；可选运行 `python -B fetch_icons.py` 拉取高清图标到 `.gitignore` 忽略的 `ui/icons/`。
+- 首次打开可跳过五步引导，直接离线规划；需要自动刷取时再安装或连接 BetterGI-MCP。
 
-`core.js` 负责材料、库存、开放日和预算，`engine.js` 在本地运行规划并连接标准 IPC 管道。仅在执行确认后，`service.py` 才会部署本项目的单次入口 `host.js` 与规划模块。执行需要兼容的 BetterGI-MCP、背包物品计数和地图 OCR。未读到任一类树脂时中止，缺失数量不推定为零。
+### 方式二：Windows x64 独立版
 
-### 构建与测试
+已有完整独立版文件夹时，解压到可写目录，双击 `BGI Compass.exe` 即可运行（内置 Python 与 Node.js，请保持整个文件夹结构完整）。后续更新可在「准备 → 检查更新」里一键从 GitHub 拉取并重启生效。
 
-- `python -B -m unittest discover` 和 `node --test test_engine.js` 检查服务与引擎。浏览器回归另需 Chrome 和 Node Playwright，干净副本中运行 `python -B test_clean_clone.py`。
-- `python -B build_portable.py` 用 Windows .NET Framework 编译启动器，首次构建会下载并核验 Python 与 Node.js。默认只带仓库内的公开数据和自绘图标。`--with-icons` 可另带本机已有的图标，仅供有权使用时选择。
-- 若 `dist/BGI Compass/` 已含 `state/` 或额外文件，构建改写入同级的 `BGI Compass-1.0.0/`。若该目录也存在则停止，不覆盖用户数据。
+---
 
-### 更新公开游戏数据
+## 安全边界与已知限制
 
-本轮使用 **7.3** 公开数据快照（版本标记 `73F0`）。新增角色与武器按已收录的突破表计算。缺少公开消耗数据时会提示，排期有效性请在「活动」中核对。
+- **执行安全**：脆弱/须臾树脂、圣遗物强化/分解与稀缺材料消耗默认关闭；任何自然语言指令均无法绕过单次确认弹窗；仅明确零体力的采集路线卡住最多自动重跑 1 次，树脂差额不明（`resin_uncertain`）立即停机禁止重试；运行中按 **F12** 急停。
+- **战斗策略**：只匹配 BetterGI 官方仓库订阅或本地 `User/AutoFight/` 现成 `.txt` 策略，不自造战斗循环脚本；采用推荐挂机配队后仍需在游戏内手动切到该队伍。
+- **同步与隐私**：规划服务仅监听本机回环地址，凭据与模型 Key 由 Windows DPAPI 加密保存，可随时清除。米游社接口遇 `1034` 会弹出官方可见验证页由用户本人手动滑完，不自动求解或绕过验证码。
+- **仍待更多实机反馈**：不同分辨率客户端下自带背包连续扫描的点击/滚动延迟校准、`GGScannerOCR` 导出范围（不含养成材料）以及实际领奖扣费流程。
 
-关闭应用后，在项目目录运行 `python -B -X utf8 update_data.py`。独立版可运行 `runtime\python\python.exe -B -X utf8 update_data.py`。更新成功后重新打开应用即可。启动不会自动联网更新。
+---
 
-更新器读取 [Yatta](https://gi.yatta.moe/api/v2/chs/avatar) 的角色、武器、材料与秘境数据，用 [Genshin Optimizer](https://github.com/frzyc/genshin-optimizer/tree/master/libs/gi/dm/src) 的 ID 表匹配 GOOD 键。等级经验、剧诗名单与幽境赛季来自 [AnimeGameData](https://github.com/DimbreathBot/AnimeGameData/tree/main/ExcelBinOutput)，幽境可用时间和爆发期以[原神官网公告](https://ys.mihoyo.com/main/news/detail/168433)为准。图标来自 Enka Network 和 Yatta。
+## 构建、测试与数据更新
 
-内置数据在 `data/catalog.json` 和 `data/public.json`。维护者可用 `generate_catalog.py` 从公开索引、突破和天赋表重新生成基础目录。`update_data.py` 只将通过校验的增量快照写入 `game_data/public.json`，失败时保留原数据。图标下载单独运行。排期单独校验，手动导入的同类排期优先。
+- **测试**：`python -B -m unittest discover`、`node --test test_engine.js`、`python -B test_clean_clone.py`（浏览器回归需 Chrome 与 Node Playwright）。
+- **更新公开数据**：关闭应用后运行 `python -B -X utf8 update_data.py`（数据来自 Yatta、Genshin Optimizer、AnimeGameData 与原神官方公告）。
+- **构建独立版**：`python -B build_portable.py`（可选 `--with-icons` 带上本地已缓存图标）。
 
-## 同步与隐私
-
-1. **默认优先 GOOD**。在引导第 4 步或「准备 → 账号角色同步」选择「扫描游戏画面」「导入最新 GOOD」或「导入文件」。内置扫描器通过 BetterGI-MCP 读取当前游戏画面，使用本机 Windows WinRT 简体中文 OCR。需手动翻页并核对识别结果，扫描器不操作游戏、不保存截图。已有 GOOD 文件可离线导入。
-2. **本地文件检查**。启动、切回窗口或执行结束时，会在用户的下载、桌面、文档及一层子目录中查找不超过 2 MiB 的 GOOD JSON。发现更新时先提示，由你决定是否导入。原文件保持不变。
-3. **米游社为备用**。仅在本次启动中主动使用并同步成功后，才会在后台更新角色与装备，自动请求至少间隔 10 分钟。发现较新的 GOOD 时优先提示，使用 GOOD 后停止米游社后台更新。米游社不更新材料库存。
-4. **多轮自然语言规划**。默认用本地规则，可选 Ollama 或在线模型。启用模型后，所选服务会收到规划原话、角色池、目标、库存、排期等上下文及最近最多四轮已校验的规划参数。模型不可用或输出不合规时会尝试本地规则。请勿输入凭据或个人信息。
-
-规划服务仅监听本机回环地址。米游社凭据和模型密钥由当前 Windows 用户的 DPAPI 加密保存，可在「准备」中分别清除。运行时可按 **F12** 急停。详见[使用说明](使用说明.md)。
+---
 
 ## 声明与许可
 
 BGI Compass 是独立的第三方项目，与米哈游及 BetterGI 团队无隶属关系。请遵守游戏和相关服务的使用规则，并自行评估使用自动化功能的风险。
 
-本项目原创代码与自绘 SVG 采用 [MIT 许可证](LICENSE)。该许可不涵盖第三方数据、游戏素材或商标。游戏名称、图像和第三方资源的权利归各自权利人所有。截图仅用于说明功能。未经相应授权，请勿再分发第三方资源或包含这些资源的独立包。
+本项目原创代码与自绘 SVG 采用 [MIT 许可证](LICENSE)。游戏名称、角色图像与第三方数据归各自权利人所有。
