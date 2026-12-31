@@ -53,6 +53,20 @@
     </div>
     <h1 id="wizardTitle" tabindex="-1"></h1><p id="wizardSubtitle"></p>
   </div>
+  <fieldset id="wizardPaths" aria-label="选择开始方式">
+    <label><input type="radio" name="path" value="offline" checked>
+      <span><strong>离线规划</strong><small>选角色，直接看材料缺口。无需启动游戏。</small></span>
+      <span class="pathSteps">2 步</span>
+    </label>
+    <label><input type="radio" name="path" value="good">
+      <span><strong>已有 GOOD</strong><small>导入 JSON 文件，按实际等级和库存计算。</small></span>
+      <span class="pathSteps">3 步</span>
+    </label>
+    <label><input type="radio" name="path" value="game">
+      <span><strong>连接游戏</strong><small>检查 BetterGI-MCP，设置扫描与执行环境。</small></span>
+      <span class="pathSteps">5 步</span>
+    </label>
+  </fieldset>
   <div id="wizardBody" aria-live="polite"></div>
   <div class="wizardFoot">
     <button id="wizardBack" class="soft">上一步</button>
@@ -69,6 +83,8 @@
   </div>
 <section id="planner" hidden>
   <div class="progressActions">
+    <strong id="targetTitle" hidden>当前目标</strong>
+    <div id="planBlock" hidden><span id="blockReason" role="status"></span><button id="planFix" class="link"></button></div>
     <small id="syncTime" role="status"></small>
     <button id="refreshProgress" class="link">刷新进度</button>
   </div>
@@ -102,7 +118,7 @@
       <div id="rows"></div>
     </article>
     <aside aria-label="今日秘境与活动">
-      <article class="card"><div class="heading"><h2>今日可刷</h2><small id="today" title="按北京时间 04:00 刷新"></small></div><small id="resinReminder" hidden></small><div id="domains"></div></article>
+      <article class="card"><div class="heading"><h2>今日推荐秘境</h2><small id="today" title="按北京时间 04:00 刷新"></small></div><small id="resinReminder" hidden></small><div id="domains"></div></article>
       <button class="card" id="mini"><span class="heading"><strong>活动</strong><span>›</span></span><span id="summary"></span></button>
     </aside>
   </div>
@@ -110,17 +126,18 @@
 <section id="activity" hidden>
   <div class="title"><h1>活动</h1><div class="importTools"><small>北京时间 · 每日 04:00 换日 · 可拖入 JSON</small><button class="link" id="refreshDates">刷新排期</button><button class="soft import">导入排期</button></div><input type="file" id="file" accept=".json" hidden></div>
   <div id="dates"></div>
+  <article class="card" id="hard"></article>
   <div class="title"><h2>剧诗备战</h2><small id="period"></small></div>
   <div class="stage">
     <article class="card"><div class="heading"><h3>我的角色池</h3><button id="poolSync" class="link">同步账号</button><button id="poolAdd" class="link">＋ 添加角色</button></div><div id="pool"></div></article>
     <article class="card" id="groups"></article>
   </div>
-  <article class="card" id="hard"></article>
 </section>
 <section id="setup" hidden>
   <div class="title"><h1>准备</h1><button id="planNext" class="soft">返回养成</button></div>
   <article class="card overview"><div class="meter" id="progress"></div><div><h2 id="ready">正在检查环境…</h2><small id="count"></small></div><button id="refresh" class="soft">重新检查</button></article>
   <article class="card diagnosis" id="lastResult" hidden></article>
+  <div id="checks"></div>
   <article class="card" id="fight" tabindex="-1" hidden>
     <div class="fightHead"><div><h2>战斗策略</h2><small id="fightName"></small></div><b id="fightStatus"></b></div>
     <div class="fightHead"><div id="fightTeam"></div><button id="fightDefault" class="link" hidden>恢复默认</button><button id="subscribeFight" class="soft">一键订阅通用策略</button><button id="fightAction" class="primary" hidden></button></div>
@@ -129,7 +146,6 @@
       <div id="afkHint"></div><div id="afkCards"></div>
     </section>
   </article>
-  <div id="checks"></div>
   <div id="accountHome"><article class="card" id="account">
     <div class="syncLine"><div><h2>角色与背包同步</h2><small id="accountHint"></small></div>
       <input type="file" id="accountFile" accept=".json" hidden>
@@ -235,8 +251,11 @@
     <button id="updateProceed" class="primary">确认更新运行文件</button>
   </div>
 </dialog>
-<dialog id="scanner" aria-labelledby="scanTitle">
-  <h2 id="scanTitle">扫描游戏画面，生成 GOOD 文件</h2>
+<dialog id="scanner" class="detailDialog" aria-labelledby="scanTitle">
+  <div class="heading"><h2 id="scanTitle">扫描游戏画面，生成 GOOD 文件</h2>
+    <button class="round close" id="scanClose" aria-label="停止扫描并关闭">×</button>
+  </div>
+  <div id="scanBody">
   <p id="scanGuide">请依次打开角色属性、天赋和武器页，再到背包点选材料。<br>每页停留约 3 秒，可连续扫描多名角色。</p>
   <small id="scanPrivacy">仅识别当前简体中文画面 · 不操作游戏，不保存截图</small>
   <div id="autoProgress" hidden>
@@ -245,7 +264,13 @@
   </div>
   <p id="scanStatus" role="status"></p>
   <small id="scanCount"></small>
+  </div>
   <form id="scanForm">
+    <div id="scanNav" hidden>
+      <span id="scanIssues" role="status"></span>
+      <label><input type="checkbox" id="scanOnly">仅看异常</label>
+      <button type="button" id="scanNext" class="link">下一异常</button>
+    </div>
     <div id="scanRows"></div>
     <div class="dialogActions">
       <button type="button" id="scanCancel">取消</button>
@@ -261,6 +286,10 @@
     <button class="link" id="scanFile">导入文件</button>
   </div>
 </dialog>
+<div id="scanDraft" hidden role="status">
+  <span></span><select id="draftChoice" aria-label="选择待核对的扫描结果" hidden></select>
+  <button id="resumeScan" class="link">继续核对</button>
+</div>
 <dialog id="login" aria-labelledby="qrTitle">
   <button class="round close" id="qrClose" aria-label="关闭扫码登录" autofocus>×</button>
   <h2 id="qrTitle">扫码登录</h2>
@@ -330,12 +359,13 @@
   <small>下载约 523 MiB，建议预留 1.6 GB。</small>
   <div class="dialogActions"><button id="installBack" class="soft">取消</button><button id="installOK" class="primary">确认安装</button></div>
 </dialog>
-<dialog id="artifacts" aria-labelledby="artifactTitle">
+<dialog id="artifacts" class="detailDialog" aria-labelledby="artifactTitle">
   <div class="heading">
     <h2 id="artifactTitle">圣遗物</h2>
     <button class="round close" autofocus aria-label="关闭圣遗物详情">×</button>
   </div>
   <div id="artifactBody"></div>
+  <div class="dialogActions"><small>只读快照 · × 表示强化次数</small><button id="artifactDone" class="soft">完成</button></div>
 </dialog>
 <dialog id="picker" aria-labelledby="pickerTitle">
   <div class="heading"><h2 id="pickerTitle">添加角色</h2><button class="round close" aria-label="关闭">×</button></div>
@@ -347,11 +377,12 @@
   <div class="error" id="pickerError" role="alert"></div>
 </dialog>
 <dialog id="review" aria-labelledby="reviewTitle">
-  <h2 id="reviewTitle">确认今日计划</h2>
+  <div class="heading"><h2 id="reviewTitle">确认今日计划</h2><span id="reviewClock" role="timer"></span></div>
   <div id="reviewTask"></div><div id="reviewCost"></div><div id="reviewFight"></div>
   <ol id="reviewSteps"></ol><small id="missingRoutes"></small><p>每步核验树脂变化，失败即暂停。按 F12 随时急停。</p>
   <label><input id="agree" type="checkbox"> 已核对任务、战斗策略和树脂用量</label>
-  <div class="dialogActions"><button id="cancel" autofocus>取消</button><button id="approve" class="primary" disabled>确认执行</button></div>
+  <div id="reviewStatus" role="status"></div>
+  <div class="dialogActions"><button id="cancel" autofocus>取消</button><button id="recheck" class="primary" hidden>重新核验</button><button id="approve" class="primary" disabled>确认执行</button></div>
 </dialog>
 <template id="ring"><span class="ring"><svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="21"/><circle cx="24" cy="24" r="21" pathLength="100"/></svg><b></b></span></template>
 <template id="symbols">

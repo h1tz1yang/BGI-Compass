@@ -4,6 +4,7 @@ import json
 import re
 import secrets
 import threading
+import time
 
 from src import mhy_sync
 from src import offline
@@ -31,7 +32,7 @@ def _request(method, cookie, device, payload=None):
     try:
         data = mhy_sync.request_data(CARD+method, cookie, device, payload, verification=True,
                                      label='米游社安全验证')
-    except mhy_sync.SyncError:
+    except (ValueError, OSError, RuntimeError):
         raise VerificationError(FAILURE) from None
     if type(data) is not dict:
         raise VerificationError(FAILURE)
@@ -98,7 +99,7 @@ def render_verify_page(gt, challenge, callback_url, csrf_token, *, nonce=None):
         });
         if (response.status !== 204) {
           const reason = response.status === 400 ? '验证结果格式不正确' :
-                         response.status === 403 ? '回调被拒绝或已失效' : '回调失败';
+                         response.status === 403 ? '该页已提交、已失效或回调被拒绝' : '回调失败';
           return failed(reason+'（HTTP '+response.status+'）');
         }
         status.textContent = '已提交验证结果，请返回应用查看同步进度。';
@@ -115,6 +116,11 @@ class _Handler(BaseHTTPRequestHandler):
 
     def log_message(self, *args):
         pass
+
+    def send_error(self, code, message=None, explain=None):
+        # The default HTML error page echoes parts of malformed request lines.
+        self.close_connection = True
+        self._reply(code)
 
     def _reply(self, status, raw=b''):
         self.send_response(status)
@@ -135,6 +141,7 @@ class _Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         server = self.server
         with server.lock:
+            server._expire_locked()
             page = server.page
         if self.path != server.path or self.headers.get_all('Host') != [server.host] or not page:
             return self._reply(404)
@@ -149,6 +156,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._reply(403)
         tokens = self.headers.get_all('X-Verify-CSRF', [])
         with server.lock:
+            server._expire_locked()
             token = server.token
         if (len(tokens) != 1 or not tokens[0].isascii() or not token
                 or not secrets.compare_digest(token, tokens[0])):
@@ -167,6 +175,7 @@ class _Handler(BaseHTTPRequestHandler):
         except (ValueError, RecursionError, OSError):
             return self._reply(400)
         with server.lock:
+            server._expire_locked()
             accepted = server.token is token  # A concurrent POST or cancellation may have consumed it.
             if accepted:
                 server.page = server.token = None
@@ -178,10 +187,12 @@ class VerifyPage(ThreadingHTTPServer):
     """One instance per challenge. Its owner cancels it on login expiry or replacement."""
     allow_reuse_address = False
 
-    def __init__(self, gt, challenge):
+    def __init__(self, gt, challenge, *, deadline=None):
         super().__init__(('127.0.0.1', 0), _Handler)
         try:
             self.lock = threading.Lock()
+            self.deadline = time.monotonic() + 300 if deadline is None else deadline
+            self.closed = False
             self.result = None
             self.path = '/' + secrets.token_urlsafe(32)
             self.token = secrets.token_urlsafe(32)
@@ -199,13 +210,39 @@ class VerifyPage(ThreadingHTTPServer):
         # Never log callback data, including malformed requests.
         pass
 
+    def _expire_locked(self):
+        # The timer can be late, including while a callback body is in flight.
+        if time.monotonic() >= self.deadline:
+            self.result = self.token = self.page = None
+
+    def available(self):
+        with self.lock:
+            self._expire_locked()
+            return self.token is not None or self.result is not None
+
+    def extend(self, deadline):
+        with self.lock:
+            self._expire_locked()
+            if self.token is not None:
+                self.deadline = deadline
+
     def take(self):
         with self.lock:
+            self._expire_locked()
             result, self.result = self.result, None
             return result
 
-    def close(self):
+    def close(self, *, unless_submitted=False):
         with self.lock:
+            if self.closed:
+                return True
+            self._expire_locked()
+            if unless_submitted and self.result is not None:
+                return False
+            self.closed = True
             self.result = self.token = self.page = None
-        self.shutdown()
-        self.server_close()
+        try:
+            self.shutdown()
+        finally:
+            self.server_close()
+        return True

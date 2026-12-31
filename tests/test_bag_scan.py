@@ -1,5 +1,7 @@
 """Inventory navigation fixtures. No desktop input, account data or live game."""
 from contextlib import ExitStack
+from pathlib import Path
+import tempfile
 import threading
 import unittest
 from unittest.mock import Mock, patch
@@ -182,6 +184,46 @@ class BagTests(unittest.TestCase):
         job.collect()
         self.assertEqual([i['name'] for i in job.items],['摩拉'])
         self.assertEqual(self.click.call_count,1)
+
+    def test_interrupted_scan_keeps_confirmed_values_and_retry_targets(self):
+        targets = scan.bag_targets([dict(category='character-exp', name='大英雄的经验', gap=1),
+                                    dict(category='character-exp', name='冒险家的经验', gap=1)])
+        job = scan.BagScan(targets)
+        job.stop.wait = lambda delay: job.stop.is_set()
+        self.reader.read.side_effect = [header(), grid(), grid(), grid(), header(),
+                                        detail('大英雄的经验',27), ValueError('识别中断')]
+        with self.assertRaisesRegex(ValueError, '识别中断'):
+            job.collect()
+        job.finish('中断。')
+        saved = job.status()['observations']
+        self.assertEqual(saved, [dict(kind='material',name='大英雄的经验',quantity=27)])
+        self.assertEqual(job.status(1)['observations'], [])
+        self.assertIn('保留',job.message)
+        retry = scan.BagScan(targets)
+        self.assertEqual(retry.targets['development'], {'大英雄的经验','冒险家的经验'})
+        retry.tab = 'development'
+        retry.remember(saved[0])
+        retry.remember(dict(saved[0],quantity=None,review=['quantity']))
+        self.assertEqual(retry.items, saved)
+
+    def test_partial_review_blank_never_replaces_confirmed_zero_or_other_inventory(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        desk = desktop.Desk(state_dir=root/'draft')
+        old = {'琴':dict(level=70,talents=[6,7,8],weapon=dict(name='西风剑',level=60))}
+        desk.workspace.update(owned={'摩拉':100,'清心':23},accountChars=old)
+        zero = dict(name='摩拉',quantity=0)
+        blank = dict(zero,quantity=None)
+        for rows in ([zero,blank], [blank,zero]):
+            _, parsed = scan.generate(rows, desk.workspace)
+            self.assertEqual(parsed['items'], {'摩拉':0})
+        with self.assertRaises(ValueError):
+            scan.generate([zero,dict(zero,quantity=999)],desk.workspace)
+        result = desk.action('good_generate',dict(rows=[zero,blank],baseRevision=desk.workspace_revision))
+        self.assertEqual(result['owned'], {'摩拉':0,'清心':23})
+        self.assertEqual(result['accountChars'],old)
+        again = desk.action('good_generate',dict(rows=[dict(name='清心',quantity=9)],baseRevision=result['revision']))
+        self.assertEqual(again['owned'], {'摩拉':0,'清心':9})
+        self.assertEqual(again['accountChars'],old)
 
     def test_preflight_and_permission_failure(self):
         job = self.job()

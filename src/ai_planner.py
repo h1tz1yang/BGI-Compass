@@ -8,6 +8,7 @@ import os
 import re
 import tempfile
 import threading
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -32,7 +33,7 @@ text 是原话。若有 replies，依次结合追问 questions 和用户补充 a
 mode 为 grow（养成）、theater（剧诗备战）或 stygian（幽境困难，goals 必须为空）。
 goals 按优先级排列，最多12人，不重复。示例 [{"name":"雷电将军","from":70,"to":90,"currentTalents":[1,6,6],"talents":[1,9,9],"weapon":{"name":"渔获","from":1,"to":90}}]。
 只填涉及的项目，角色名用名录全名，from 为当前等级，to 必须是 20/40/50/60/70/80/90。可选天赋按普攻、战技、爆发排列，各为1至10的整数，不降级。只在明确要求时加适配武器。
-优先考虑原话、当前等级、有效排期和库存。剧诗选人排除开幕角色，考虑元素与特邀，优先接近门槛者。缺排期不声称已核对。不得编造已有角色、当前等级或材料，尤其剧诗未知等级必须省略 from。
+优先考虑原话、当前等级、有效排期和库存。剧诗选人排除开幕角色，考虑元素与特邀，优先接近门槛者。缺排期不声称已核对。不得编造已有角色、当前等级或材料，角色和武器未知等级必须省略 from。不得替换点名角色、扩大预算、切换树脂类型或反转采集意愿。
 summary 用一句简短中文解释选择或顺序。开放或模糊需求（不知道练谁、准备剧诗、随便刷点）给出 options 数组，2～3 个不同方案，每个为 {"title":"方案名","reason":"简短理由","patch":{"mode":"grow","goals":[{"name":"行秋","to":80}]}}。patch 可含任意规划参数，不含对话字段。缺信息用 questions 追问一两句并给 2～4 个字符串 quickReplies。
 theaterTarget 入场人数为 8/12/16/22，也可选 10/14/18 人备战。战斗仅能匹配现有战斗策略，限本地或脚本仓库的 BetterGI 策略。teamStrategy 仅为现有策略名。resinPlan 示例 {"rounds":3,"condensed":false,"includeCollect":true}，原粹每次40、最多5次（200原粹），浓缩仅1次等值60，幽境仅1次不采集，剧诗只规划。默认1次原粹、不采集。禁止操作、授权、脆弱、须臾、圣遗物或稀缺材料设置。"""
 
@@ -334,7 +335,9 @@ class Planner:
                 # one unambiguous level question, never to a model-suggested number.
                 if len(questions) == 1 and re.fullmatch(r'\d{1,2}\s*级?', answer):
                     name = questions[0].removesuffix('现在是多少级？')
-                    if name in workspace.chars and name != questions[0]:
+                    owner,_,weapon = name.partition('的')
+                    if name != questions[0] and (name in workspace.chars or
+                            owner in workspace.chars and weapon in workspace.weapons):
                         answer = name + '从' + answer
                 evidence.append(answer)
             request['replies'] = replies
@@ -346,24 +349,72 @@ class Planner:
                    characters={n:[c['element'], c['weapon']] for n,c in workspace.chars.items()},
                    weapons={n:w['type'] for n,w in workspace.weapons.items()})
         request['context'] = ctx
-        selected = re.search(r'选(?:择)?第?([一二三123])(?:个|张|项|种|套|方案)?', evidence[-1])
-        if choices and selected:
-            index = '一二三123'.index(selected[1]) % 3
-            check(index < len(choices), '请从当前方案中选择。')
-            current = choices[index]
         source = '；'.join(evidence)
-        words = re.sub(r'\s+', '', evidence[-1]).strip('。！？?!')
-        if selected and choices:
-            words = words.replace(selected[0],'',1).lstrip('，,；;')
-        action = control_action(words) if not replies and not selected else None
-        if action:
+        words = compact(evidence[-1])
+        selected = re.match(r'^(?:请)?(?:帮我|我)?选(?:择)?(?:方案)?第?([一二三四五六七八九十]|\d+)'
+                            r'(?:个|张|项|种|套|方案)?(?=$|[,;]|再|并|然后)', words)
+        if selected and (choices or '第' in selected[0] or '方案' in selected[0]):
+            number = int(selected[1]) if selected[1].isdigit() else '一二三四五六七八九十'.index(selected[1])+1
+            check(1 <= number <= len(choices), '请从当前方案中选择，过期后请重新生成。')
+            current = choices[number-1]
+            words = words[selected.end():].lstrip(',;')
+            request.update(current=current, choices=[])
+        else:
+            selected = None
+        action = control_action(words) if not selected and not replies else None
+        if not replies and words in ('扫描','自动扫描','帮我扫描'):
+            return clarification(current['mode'], '请说明要扫描角色还是背包材料？')
+        if replies and compact(text) in ('扫描','自动扫描','帮我扫描') and words in ('角色','背包','材料','背包材料'):
+            action = control_action('扫描'+words)
+        if action and action['type'] not in ('reviewHard','reviewDomain'):
             if action['type']=='artifacts' and action.get('name'):
-                check(action['name'] in workspace.chars, '未找到该角色，请使用游戏内角色全名。')
+                action['name'] = canonical_name(action['name'], workspace)
             return action_result(action)
-        rest, resin = controls(words,{} if '幽境' in words and current['mode']!='stygian' else current)
         weekday = now.isoweekday()
+        # Inspect complete user messages before stripping controls. A later explicit
+        # answer can resolve a budget question. Model questions are never evidence.
+        mode = 'stygian' if '幽境' in words else 'theater' if '剧诗' in words else current['mode']
+        if mode!='grow' and not replies and not selected and '剧诗' not in words and '幽境' not in words:
+            if _user_facts(words.lower(),workspace)[0]:
+                mode = 'grow'
+        base = current if current['mode']==mode else {}
+        intent = budget_intent(evidence[-1], mode, base)
+        if replies and not selected and intent['status']=='none':
+            for line in reversed(evidence[:-1]):
+                intent = budget_intent(line, mode, base)
+                if intent['status']!='none':
+                    break
+        if intent['status']=='needs-confirmation':
+            question = intent['questions'][0]
+            # An open-ended planning request can offer read-only choices along
+            # with the question. No option is applied or sent to a provider.
+            if intent['code']=='MISSING_BUDGET' and not replies:
+                starter = suggest(words, workspace, weekday)
+                if starter:
+                    starter['summary'] = '本地规则 · '+starter['summary']
+                    if starter.get('options'):
+                        starter['questions'] = [question]
+                    result = validate(starter, workspace, source, current)
+                    if not account_levels(workspace):
+                        result['needsAccount'] = True
+                    return result
+            return clarification(mode, question)
+        if action:
+            return action_result(action)
+        rest, resin = controls(words,base,intent,source if replies and not selected else words)
+        # A budget-only answer must not silently apply to yesterday's goals when
+        # the original request named someone else. Keep independent goal clauses.
+        budget_answer = replies and not selected and not rest and intent['status']=='ok'
+        if budget_answer:
+            original = compact(text)
+            named = _user_facts(original.lower(),workspace)[0]
+            if named:
+                rest = ','.join(p for p in re.split('[,;。]',original)
+                                if not _BUDGET_CLAUSE.search(p) and not _COLLECT_CLAUSE.search(p))
+                if not named <= _user_facts(rest.lower(),workspace)[0]:
+                    return clarification(mode, '请把角色、目标等级和确认后的预算一起写明。')
         suggestions = suggest(rest,workspace,weekday,resin) if not replies else None
-        if not rest and resin and current['mode']=='grow' and not current['goals']:
+        if not rest and resin and current['mode']=='grow' and not current['goals'] and not selected:
             suggestions = suggest('练谁',workspace,weekday,resin)
         if suggestions and not suggestions.get('options') and resin:
             suggestions['resinPlan'] = resin
@@ -393,7 +444,7 @@ class Planner:
                 support = '辅助' in rest
                 card = next((c for c in choices if c['goals'] and (c['goals'][0]['name'] in SUPPORTS)==support),None)
                 check(card,'这些方案中没有对应角色，请直接选择方案。')
-                return dict(card,summary='按所选角色优先预览。')
+                return dict(card,summary='按所选角色优先预览。',**({'resinPlan':resin} if resin else {}))
             if replies and rest in account_levels(workspace):
                 level = account_levels(workspace)[rest]
                 return dict(mode='grow',goals=[dict(name=rest,to=90 if level>80 else 80)],
@@ -423,7 +474,14 @@ class Planner:
             return validate(value,workspace,source,current)
 
         # Explicit changes never need model interpretation or a full replacement of the plan.
-        if not replies and not (selected and choices):
+        if budget_answer:
+            try:
+                return checked(local())
+            except PlannerError:
+                return clarification(mode, '请把角色、目标等级和确认后的预算一起写明。')
+        if (selected and not rest) or (choices and rest in ('先练输出','优先补辅助','先练辅助')):
+            return checked(local())
+        if not replies or selected:
             theater = theater_request(words,workspace,schedules,current)
             if theater:
                 return checked(theater)
@@ -451,22 +509,28 @@ class Planner:
             if isinstance(value, dict) and 'actions' in value:
                 return model_action(value, words)
             result = checked(value)
-            if suggestions and not result['options']:
-                return checked(suggestions)
+            if selected and result['options']:
+                return clarification(mode, '已选定方案，请说明还要调整什么？')
             if result['options']:
                 allowed = account_levels(workspace)
                 check(all(g['name'] in allowed for c in result['options'] for g in c['patch']['goals']),
                       '请先核对账号角色。')
-                if suggestions and suggestions.get('options') and suggestions['options'][0]['patch']['mode']=='grow':
-                    if any(c['patch']['mode']!='grow' for c in result['options']):
-                        return checked(suggestions)
-                    for card in result['options']:
-                        for g in card['patch']['goals']:
-                            if g['from']!=allowed[g['name']]:
-                                return checked(suggestions)
-                            info = workspace.data['accountChars'].get(g['name'])
-                            if info and g.get('currentTalents',[1,1,1])!=info['talents']:
-                                return checked(suggestions)
+            question = model_conflict(value, result, workspace, source, current, resin, mode,
+                                      bool(suggestions and suggestions.get('options')))
+            if question:
+                return clarification(mode, question)
+            if suggestions and not result['options']:
+                return checked(suggestions)
+            if result['options'] and suggestions and suggestions['options'][0]['patch']['mode']=='grow':
+                if any(c['patch']['mode']!='grow' for c in result['options']):
+                    return checked(suggestions)
+                for card in result['options']:
+                    for g in card['patch']['goals']:
+                        if g['from']!=allowed[g['name']]:
+                            return checked(suggestions)
+                        info = workspace.data['accountChars'].get(g['name'])
+                        if info and g.get('currentTalents',[1,1,1])!=info['talents']:
+                            return checked(suggestions)
             if resin:
                 for patch in [c['patch'] for c in result['options']] or [result]:
                     patch['resinPlan'] = resin_plan(resin,patch['mode'])
@@ -600,6 +664,9 @@ def suggest(text, ws, weekday, resin=None):
             break
     if not cards:
         return dict(summary='已记录角色都达到了基础养成目标。',questions=['想继续提升谁的天赋或武器？'])
+    if len(cards)==1 and resin is not None:
+        return dict(summary='按指定预算预览'+cards[0]['patch']['goals'][0]['name']+'的养成材料。',
+                    **cards[0]['patch'])
     if len(cards)==1:
         extra = deepcopy(cards[0])
         extra['title'] += ' · '+('仅秘境' if extra['patch']['resinPlan']['includeCollect'] else '加采集')
@@ -625,20 +692,20 @@ def failure_reason(exc):
 
 
 _CONTROLS = {
-    'countdown': r'幽境(?:危战)?(?:什么时候结束|何时结束|还剩多久|倒计时)',
-    'reviewHard': r'(?:(?:排|安排)(?:一次|一轮)?|(?:打|刷)(?:一次|一轮))幽境(?:危战)?困难(?:一次|一轮)?',
-    'autoScan': r'自动扫描(?:全部|全)角色',
-    'scanBag': r'(?:自动)?扫描(?:背包(?:里的?|中的?)?材料|背包|材料)',
+    'countdown': r'(?:(?:看|查看|看看|打开)(?:一下)?)?幽境(?:危战)?(?:什么时候结束|何时结束|还剩多久|还有多久|剩余时间|倒计时|排期|时间)?',
+    'reviewHard': r'(?:(?:排|安排|排入)(?:一次|一轮)?|(?:打|刷)(?:一次|一轮))幽境(?:危战)?困难(?:一次|一轮)?',
+    'autoScan': r'(?:自动)?扫(?:描)?(?:一下)?(?:全部|所有|全)?角色',
+    'scanBag': r'(?:自动)?扫(?:描)?(?:一下)?(?:背包(?:里的?|中的?)?材料|背包|材料)',
     'scanMissingBag': r'(?:自动)?(?:仅|只)扫(?:描)?(?:当前)?(?:目标)?(?:还)?(?:缺少?|缺口)的?(?:背包)?材料',
     'scanAllBag': r'(?:自动)?扫(?:描)?(?:背包里?的?)?(?:全部|所有)(?:背包)?材料',
     'manualScan': r'手动(?:翻页)?(?:只读)?扫描(?:背包|材料|角色)?|手动翻页(?:只读)?',
     'latestGood': r'导入最新的?GOOD(?:文件)?',
     'importFile': r'导入(?:GOOD)?文件',
     'subscribe': r'(?:一键)?订阅通用(?:战斗)?策略',
-    'recommendTeam': r'(?:推荐|配个|配一个|配一套|看看)?(?:挂机|自动战斗)(?:配队|队伍?|阵容)|(?:推荐)?自动配队',
+    'recommendTeam': r'(?:推荐|配个|配一个|配一套|看看)?(?:挂机|自动战斗)(?:配队|队伍?|阵容)|(?:推荐|查看)?(?:自动)?配队(?:推荐)?|推荐(?:队伍|阵容)',
     'routes': r'(?:自动|一键)?备齐(?:采集)?路线',
     'check': r'重新检查|检查环境',
-    'checkUpdate': r'检查更新|更新到最新版(?:本)?|有没有新版本',
+    'checkUpdate': r'(?:检查|检测|查看)?(?:软件|版本)?更新|更新到最新版(?:本)?|有没有新版本|检查新版本',
     'setup': r'(?:切到|切换到|打开|去)准备页?',
     'activity': r'(?:切到|切换到|打开|去)活动页?',
     'light': r'(?:切到|切换到|改成|使用)浅色(?:模式|主题)?',
@@ -649,16 +716,16 @@ _CONTROLS = {
 
 def control_action(words):
     words = re.sub(r'^(?:请)?(?:帮我|我要|我想要?|给我)?', '', words)
-    artifact = re.fullmatch(r'(?:查看|看看|看|打开)(?:一下)?([\u3400-\u9fff·]{0,15}?)的?圣遗物(?:详情)?', words)
+    artifact = re.fullmatch(r'(?:(?:查看|看看|看|打开)(?:一下)?)?([\u3400-\u9fff·a-zA-Z]{0,24}?)的?圣遗物(?:详情|面板)?', words)
     if artifact:
         return dict(type='artifacts', name=artifact[1]) if artifact[1] else dict(type='artifacts')
     for key, pattern in _CONTROLS.items():
         if re.fullmatch(pattern, words, re.I):
             return dict(type=key)
-    if re.fullmatch(r'(?:打|看|打开|查看|备战|参加)?(?:最新的?|本期|这期)?(?:幻想真境)?'
-                    r'剧诗(?:备战|还?[缺差]几[个人]|缺口|推荐)?', words):
+    if re.fullmatch(r'(?:打|看|看看|打开|查看|备战|参加)?(?:最新的?|本期|这期)?(?:幻想真境)?'
+                    r'剧诗(?:备战|还?[缺差]几[个人]|缺口|推荐|排期|阵容)?', words):
         return dict(type='theater', target=0)
-    tier = re.fullmatch(r'(?:打|备战|参加)?(?:剧诗)?(轻简|普通|困难|卓越)(?:模式)?(\d{1,2})?人?(?:剧诗)?', words)
+    tier = re.fullmatch(r'(?:打|查看|备战|参加)?(?:本期|这期)?(?:幻想真境)?(?:剧诗)?(轻简|普通|困难|卓越)(?:模式)?(\d{1,2})?人?(?:剧诗)?', words)
     if tier and ('剧诗' in words or tier[2] or tier[1]=='卓越'):
         target = {'轻简':8, '普通':12, '困难':16, '卓越':22}[tier[1]]
         check(not tier[2] or int(tier[2])==target, '请核对剧诗难度与人数。')
@@ -727,29 +794,49 @@ def theater_request(words,ws,schedules,current):
     return result
 
 
-def controls(words,current):
-    """Extract only explicit budget edits, leaving the remaining goal clause for the shared parser."""
-    plan = dict(current.get('resinPlan',DEFAULT_RESIN))
-    def take(m):
-        if m['cost'] or m['amount']:
-            cost = int(m['cost'] or m['amount'])
-            check(cost in (40,80,120,160,200),'原粹预算可选 40、80、120、160 或 200。')
-            plan.update(rounds=cost//40,condensed=False)
-        elif m['rounds']:
-            r = m['rounds']
-            plan['rounds'] = int(r) if r.isdigit() else '一二三四五'.index(r)+1
-        elif m['original']:
-            plan['condensed'] = False
-        elif m['condensed']:
-            plan.update(rounds=1,condensed=True)
-        else:
-            plan['includeCollect'] = not m['skip']
-        return ''
-    rest,n = re.subn(r'(?:今天)?(?:再|先|只)?(?:花|用|刷|预算)?(?:(?P<cost>\d+)(?:体力|原粹(?:树脂)?)|'
-                     r'(?:把)?体力改成(?P<amount>\d+)(?:体力)?|'
-                     r'(?P<rounds>[一二三四五]|\d+)(?:轮|次)|(?P<original>原粹(?:树脂)?)|(?P<condensed>(?:1|一)个?浓缩(?:树脂)?))'
-                     r'|(?:顺便|再)?(?:把|加上|也)?(?P<skip>不|别|不要|取消)?(?:采集(?:特产)?|(?:地方)?特产采了)',take,words)
-    return re.sub('[，,；;。]{2,}','；',rest).strip('，,；;。'),plan if n else None
+def compact(text):
+    return re.sub(r'\s+', '', unicodedata.normalize('NFKC', text)).strip('。!?')
+
+
+def clarification(mode, question):
+    # Do not retain any untrusted patch as the basis of a subsequent answer.
+    return dict(mode=mode, goals=[], summary='未修改计划，请先核对。', questions=[question],
+                quickReplies=[], options=[])
+
+
+def budget_intent(text, mode, current):
+    # A type-only edit keeps the explicit number of rounds already on screen.
+    if compact(text) in ('只用原粹','只用原粹树脂','改用原粹','改用原粹树脂') and 'resinPlan' in current:
+        text += f"，刷{current['resinPlan']['rounds']}轮"
+    return service.engine(op='parseResin', text=text, mode=mode)
+
+
+_BUDGET_CLAUSE = re.compile(
+    r'(?:今天)?(?:再|先|只)?(?:使用|花|用|刷|打)?(?:'
+    r'(?:把)?(?:体力|原粹(?:树脂)?|预算|改用|改成?|改为)(?:改成|改为|为|:)?\d+(?![\d轮次级个浓])点?(?:体力|原粹(?:树脂)?|树脂)?|'
+    r'\d+点?(?:体力|原粹(?:树脂)?|树脂)|(?:[一二两三四五]|\d+)(?:轮|次)|'
+    r'(?:改用)?原粹(?:树脂)?|(?:[1一]个?)?浓缩(?:树脂)?(?:[1一]个?)?)')
+_COLLECT_CLAUSE = re.compile(
+    r'(?:顺便|再)?(?:把|也)?(?P<skip>不要|不用|不想|无需|不需要|别|不|取消|禁止|请勿)?(?:加上?)?'
+    r'(?:采集(?:地方)?(?:特产)?|(?:地方)?特产采了)')
+
+
+def controls(words, current, intent=None, source=None):
+    """The engine owns amounts and pricing. Strip only the matching language here."""
+    if intent is None:
+        intent = budget_intent(words, current.get('mode','grow'), current)
+    if intent['status']=='needs-confirmation':
+        raise PlannerError('INPUT', intent['questions'][0])
+    rest = compact(words)
+    plan = dict(current.get('resinPlan', DEFAULT_RESIN))
+    if intent['status']=='ok':
+        plan.update(rounds=intent['rounds'], condensed=intent['condensed'])
+        rest = _BUDGET_CLAUSE.sub('',rest)
+    collect = list(_COLLECT_CLAUSE.finditer(compact(source) if source else rest))
+    if collect:
+        plan['includeCollect'] = not collect[-1]['skip']
+        rest = _COLLECT_CLAUSE.sub('',rest)
+    return re.sub('[,;。]{2,}','；',rest).strip(',;；。'), plan if collect or intent['status']=='ok' else None
 
 
 def resin_plan(plan, mode):
@@ -759,6 +846,93 @@ def resin_plan(plan, mode):
           and (not condensed or n == 1) and (mode == 'grow' or n == 1 and not collect)
           and (mode != 'theater' or not condensed), '请核对树脂类型、次数和采集范围。')
     return plan
+
+
+def _start_level(text, repeated=False):
+    """A target alone ('雷神90级') is not evidence of the current level."""
+    match = re.match(r'(?:的)?(?:当前|现在|目前|从|是|lv\.?)(?:等级)?(?:为|是)?(\d{1,2})(?!\d)|'
+                     r'(\d{1,2})级?(?=拉|升|练|养|补|到|→|至)', text)
+    if not match and repeated:
+        match = re.match(r'(\d{1,2})级(?=[,;、。])', text)
+    return int(match[match.lastindex]) if match else None
+
+
+def _user_facts(text, ws):
+    """Match longest catalog names first, so 神里绫人 is never read as 神里."""
+    names = {}
+    for name,row in ws.chars.items():
+        for alias in [name,*row['aliases']]:
+            key = compact(alias).lower()
+            if key:
+                names[key] = name if names.get(key,name)==name else None
+    pattern = '|'.join(map(re.escape,sorted(names,key=len,reverse=True)))
+    mentions = [(names[m[0]],m) for m in re.finditer(pattern,text) if names[m[0]]]
+    required, starts = set(), {}
+    for name,m in reversed(mentions):
+        tail = text[m.end():]
+        if (m[0]=='你可' and tail.startswith('以') or
+                re.search(r'(?:别刷|不练|去掉|删除|移除)$',text[:m.start()]) or
+                re.match(r'(?:去掉|删掉|移除)',tail)):
+            continue
+        level = _start_level(tail, name in required)
+        if level is not None:
+            starts.setdefault(name, level)
+        required.add(name)
+    return required, starts
+
+
+def model_conflict(value, result, ws, source, current, resin, mode, suggesting):
+    """Compare provider-supplied fields, before local defaults overwrite contradictions."""
+    text = compact(source).lower()
+    required, starts = _user_facts(text, ws)
+    levels = account_levels(ws)
+    previous = {g['name']:g for g in current['goals']}
+    expected = resin or current.get('resinPlan',DEFAULT_RESIN)
+    pairs = [(value,result)] + [(raw['patch'],card['patch']) for raw,card in
+                               zip(value.get('options',[]),result['options'])]
+    for raw,patch in pairs:
+        plan = raw.get('resinPlan')
+        if (resin or '剧诗' in text or '幽境' in text) and patch['mode']!=mode:
+            return '活动与树脂预算不一致，请确认要规划哪种活动？'
+        if plan:
+            # Open requests can offer alternative round counts on unselected
+            # cards only. A concrete plan must stay within the existing budget.
+            proposing = suggesting and raw is not value and not resin
+            if plan['condensed']!=expected['condensed'] or (not proposing and plan['rounds']>expected['rounds']):
+                return '模型建议的树脂类型或次数与预算不符，请确认要使用哪种树脂、刷几轮？'
+            if plan['includeCollect']!=expected['includeCollect']:
+                return '模型建议的采集安排与原话或已有计划不符，是否需要采集特产？'
+        if raw is value and result['options'] and 'goals' not in raw:
+            continue
+        names = {g['name'] for g in patch['goals']}
+        if required-names and (names or not patch.get('questions')):
+            return '模型遗漏了点名角色，请确认是否要培养'+'、'.join(sorted(required-names)[:3])+'？'
+        for given,goal in zip(raw.get('goals',[]),patch['goals']):
+            name = goal['name']
+            prior = previous.get(name,{})
+            known = starts.get(name,levels.get(name,prior.get('from')))
+            if 'from' in given and given['from']!=known:
+                return name+'现在是多少级？'
+            if 'from' not in given and known is not None and patch['mode']=='grow':
+                goal['from'] = known
+                _levels(goal)
+            if 'weapon' not in given:
+                continue
+            weapon = goal['weapon']['name']
+            equipped = ws.data['accountChars'].get(name,{}).get('weapon',{})
+            old = prior.get('weapon',{})
+            start = next((n for m in re.finditer(re.escape(weapon)+r'」?',text)
+                          if (n := _start_level(text[m.end():])) is not None),None)
+            if start is None:
+                if weapon==equipped.get('name'):
+                    start = equipped['level']
+                elif weapon==old.get('name'):
+                    start = old.get('from')
+            if 'from' in given['weapon'] and given['weapon']['from']!=start:
+                return name+'的'+weapon+'现在是多少级？'
+            if 'from' not in given['weapon'] and start is not None:
+                goal['weapon']['from'] = start
+                _levels(goal['weapon'])
 
 
 def validate(value, ws, text, current=None):
@@ -871,7 +1045,8 @@ def validate_patch(patch, ws, text, current, questions, choosing):
             w['name'] = w['name'].replace('「','').replace('」','')
             check(w['name'] in ws.weapons, '未找到这把武器，请核对名称。')
             check(ws.weapons[w['name']]['type']==ws.chars[canonical]['weapon'],'武器与角色不匹配。')
-            w.setdefault('from', 1)
+            equipped = ws.data['accountChars'].get(canonical,{}).get('weapon',{})
+            w.setdefault('from', equipped['level'] if equipped.get('name')==w['name'] else 1)
             _levels(w)
     if unknown:
         value['questions'] = [unknown[0]+'现在是多少级？']

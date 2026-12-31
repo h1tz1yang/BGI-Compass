@@ -17,6 +17,7 @@ from unittest.mock import patch
 from src.resources import TESTS_DIR
 from src import mhy_sync
 from src import mhy_verify
+from src import offline
 from src import passport_qr
 from tests import test_accounts as accounts
 
@@ -206,6 +207,174 @@ class Verification(accounts.AccountFixture):
         self.assertEqual(self.api('mhy_qr_poll', dict(self.body, phaseOnly=True))['status'], 'verification_required')
         self.browser.assert_not_called()
         self.assertNotIn(CREATE, self.mock.calls)
+
+    def test_concurrent_callbacks_and_reopen_cannot_discard_accepted_result(self):
+        qr_id = self.start()
+        self.open_page()
+        page = self.login.current['page']
+        ready = threading.Barrier(3)
+        replies = []
+        def post():
+            ready.wait(timeout=3)
+            replies.append(self.callback())
+        workers = [threading.Thread(target=post) for _ in range(2)]
+        for worker in workers:
+            worker.start()
+        ready.wait(timeout=3)
+        for worker in workers:
+            worker.join(3)
+        self.assertCountEqual(replies, [204,403])
+        result = self.login.begin_verification(qr_id)
+        self.assertEqual(result['status'],'verifying')
+        self.safe(result)
+        self.assertIs(self.login.current['page'],page)
+        self.assertEqual(self.mock.calls.count(CREATE),1)
+        self.assertNotIn(SUBMIT,self.mock.calls)
+        self.assertEqual(self.api('mhy_qr_poll', self.body)['status'],'confirmed')
+        self.assertEqual(self.mock.calls.count(SUBMIT),1)
+        self.assertIsNone(page.take())
+        self.assertEqual(page.fileno(),-1)
+
+    def test_expired_page_rejects_get_callback_and_requires_explicit_reopen(self):
+        self.start()
+        url = self.open_page()
+        page = self.login.current['page']
+        page.deadline = 0  # The session is live, the page timer has not run.
+        self.assertEqual(self.callback(),403)
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self.opener.open(url,timeout=2)
+        caught.exception.close()
+        self.assertEqual(caught.exception.code,404)
+        self.assertIsNone(page.token)
+        self.assertIsNone(page.page)
+        result = self.api('mhy_qr_poll',self.body)
+        self.safe(result)
+        self.assertEqual(result['status'],'verification_required')
+        self.assertIn('失效',result['message'])
+        page.close()
+        self.assertEqual(page.fileno(),-1)
+        self.assertEqual(self.mock.calls.count(CREATE),1)
+        self.open_page()
+        self.assertEqual(self.callback(),204)
+        self.login.current['page'].deadline = 0
+        self.assertEqual(self.api('mhy_qr_poll', self.body)['status'],'verification_required')
+        self.assertNotIn(SUBMIT,self.mock.calls)
+        self.assertFalse(self.desk.account.path.exists())
+
+    def test_late_callback_body_cannot_revive_expired_page(self):
+        self.start()
+        self.open_page()
+        page = self.login.current['page']
+        original = mhy_verify._field
+        def expire(value, **kwargs):
+            if kwargs.get('seccode'):
+                page.deadline = 0
+            return original(value, **kwargs)
+        with patch.object(mhy_verify,'_field',side_effect=expire):
+            self.assertEqual(self.callback(),403)
+        self.assertIsNone(page.take())
+        self.assertIsNone(page.token)
+        self.assertNotIn(SUBMIT,self.mock.calls)
+
+    def test_double_open_expiry_probe_and_cancel_during_creation(self):
+        qr_id = self.start()
+        def duplicate(*args):
+            self.assertEqual(self.login.begin_verification(qr_id),dict(status='opening'))
+            self.login.current['deadline'] = 0
+            self.assertEqual(self.login.phase(qr_id),'expired')
+            return GT, INITIAL
+        with patch.object(mhy_verify,'create_challenge',side_effect=duplicate) as create:
+            self.assertEqual(self.login.begin_verification(qr_id),dict(status='expired'))
+            create.assert_called_once()
+        self.assertIsNone(self.login.current)
+        qr_id = self.start()
+        def cancel(*args):
+            self.login.cancel(qr_id)
+            return GT, INITIAL
+        with patch.object(mhy_verify,'create_challenge',side_effect=cancel):
+            self.assertEqual(self.login.begin_verification(qr_id),dict(status='expired'))
+        self.browser.assert_not_called()
+        self.assertIsNone(self.login.current)
+        self.assertNotIn(SUBMIT,self.mock.calls)
+
+    def test_reopen_has_absolute_limit_and_submit_errors_are_private(self):
+        qr_id = self.start()
+        state = self.login.current
+        state['deadline'] = time.monotonic()+2
+        state['verify_limit'] = time.monotonic()+60
+        self.open_page()
+        self.assertEqual(state['deadline'],state['verify_limit'])
+        self.assertEqual(state['page'].deadline,state['deadline'])
+        self.assertEqual(self.callback(),204)
+        def fail(*args):
+            self.assertEqual(self.login.begin_verification(qr_id),dict(status='syncing'))
+            raise mhy_verify.VerificationError(''.join(SECRETS))
+        with patch.object(mhy_verify,'submit_verification',side_effect=fail) as submit:
+            reply = self.login.poll(qr_id, self.desk)
+            self.safe(reply)
+            self.assertEqual(reply['status'],'verification_required')
+            self.assertIn('手动',reply['message'])
+            self.assertEqual(self.login.poll(qr_id, self.desk)['status'],'verification_required')
+            submit.assert_called_once()
+        self.assertEqual(self.mock.calls.count(CREATE),1)
+        self.assertNotIn('page',state)
+        self.assertFalse(self.desk.account.path.exists())
+
+    def test_after_verification_sync_error_does_not_echo_transport_details(self):
+        self.start()
+        self.open_page()
+        self.assertEqual(self.callback(),204)
+        error = mhy_sync.SyncError(''.join(SECRETS), code=PASS)
+        with patch.object(mhy_sync,'collect',side_effect=error):
+            result = self.api('mhy_qr_poll',self.body)
+        self.safe(result)
+        self.assertEqual(result['status'],'error')
+        self.assertIn('重新扫码',result['message'])
+        self.assertIsNone(self.login.current)
+        self.assertFalse(self.desk.account.path.exists())
+
+    def test_unsupported_callback_method_has_no_reflected_request_body(self):
+        self.start()
+        self.open_page()
+        page = self.login.current['page']
+        with contextlib.closing(http.client.HTTPConnection(page.host,timeout=2)) as client:
+            client.request(PASS, '/complete')
+            with client.getresponse() as response:
+                self.assertEqual(response.status,501)
+                self.assertEqual(response.read(),b'')
+        self.assertEqual(self.callback(),204)
+        self.login.cancel()
+        self.assertNotIn(SUBMIT,self.mock.calls)
+
+    def test_bad_relic_fields_do_not_abort_detail_or_erase_other_stats(self):
+        props = {'23':dict(name='元素充能效率')}
+        bad = dict(pos_name=[],pos='3',name='<bad>',set=dict(name=['bad']), set_name='绝缘之旗印',
+                   level={},rarity=True,main_property=dict(property_type=23,value='51.8%'),
+                   sub_property_list={},sub_properties=[
+                       None, dict(property_type=[],value='7.8%'),
+                       dict(name='攻击力',value=float('inf')),
+                       dict(property_type=10**5000,info=dict(name='暴击率'),value='7.8%',times=True),
+                       *[dict(name='攻击力',value=v) for v in range(1,10)]])
+        detail = dict(list=[dict(base=dict(id=10000052,level=82),relics=[
+            dict(pos_name={},pos={},name='无效'),bad,dict(pos=5,name='华饰之兜')])],property_map=props)
+        with patch.object(mhy_sync,'request_data',side_effect=[
+                dict(list=[dict(game_uid=accounts.UID,region='cn_gf01')]),
+                dict(list=[dict(id=10000052)]),detail]):
+            chars,_ = mhy_sync.collect(accounts.COOKIE,self.desk.workspace)
+        pieces = chars['雷电将军']['artifacts']
+        self.assertTrue(offline.valid_artifacts(pieces))
+        self.assertEqual([p['slot'] for p in pieces],['时之沙','理之冠'])
+        self.assertEqual(pieces[0]['set'],'绝缘之旗印')
+        self.assertEqual(pieces[0]['main'],dict(name='元素充能效率',value='51.8%'))
+        self.assertEqual(pieces[0]['subs'][0],dict(name='暴击率',value='7.8%'))
+        self.assertEqual(len(pieces[0]['subs']),4)
+        self.assertIsNone(pieces[0]['level'])
+        self.assertIsNone(pieces[0]['rarity'])
+        raw = b'{"retcode":0,"data":{"list":[{"relics":[{"pos":1,"level":'+ b'9'*5000 + b'}]}]}}'
+        with patch.object(urllib.request,'build_opener') as opener:
+            opener.return_value.open.return_value = io.BytesIO(raw)
+            result = mhy_sync.read_list(self.url+'detail',accounts.COOKIE,'device',{},step='detail')
+        self.assertIsNone(result[0]['relics'][0]['level'])
 
     def test_callback_one_use_and_origin_csrf(self):
         self.start()

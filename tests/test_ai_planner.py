@@ -211,6 +211,124 @@ class PlannerTest(unittest.TestCase):
         self.assertEqual(self.mock.calls,[])
         self.assertEqual(self.srv.desk.workspace.data['goals'],[])
 
+    def test_local_shortcuts_resolve_names_and_keep_action_scope(self):
+        self.api('ai_save',self.openai)
+        for text, action in [
+            ('圣遗物',dict(type='artifacts')), ('看看雷神的圣遗物',dict(type='artifacts',name='雷电将军')),
+            ('Furina 圣遗物面板',dict(type='artifacts',name='芙宁娜')),
+            ('推荐配队',dict(type='recommendTeam')), ('配队',dict(type='recommendTeam')),
+            ('扫一下背包',dict(type='scanBag')), ('扫描所有角色',dict(type='autoScan')),
+            ('只扫缺的材料',dict(type='scanMissingBag')), ('扫描全部材料',dict(type='scanAllBag')),
+            ('更新',dict(type='checkUpdate')), ('检查版本更新',dict(type='checkUpdate')),
+            ('查看这期剧诗排期',dict(type='theater',target=0)),
+            ('本期幻想真境剧诗卓越模式',dict(type='theater',target=22)),
+            ('幽境',dict(type='countdown')), ('看看幽境危战还有多久',dict(type='countdown')),
+            ('排入一轮幽境困难',dict(type='reviewHard'))]:
+            with self.subTest(text=text):
+                result=self.api('parse_nl',dict(text=text))
+                self.assertEqual(result['actions'],[action])
+                self.assertNotIn('ticket',result)
+        self.assertFalse(self.mock.calls)
+        self.assertEqual(self.srv.desk.workspace.data['goals'],[])
+        ask=self.api('parse_nl',dict(text='扫描'))
+        self.assertNotIn('actions',ask)
+        self.assertEqual(self.api('parse_nl',dict(text='扫描',replies=[
+            dict(questions=ask['questions'],answer='背包')]))['actions'],[dict(type='scanBag')])
+        self.assertFalse(self.mock.calls)
+
+    def test_c11_engine_confirmation_precedes_controls_model_and_dispatch(self):
+        self.api('ai_save',self.openai)
+        old=self.api('preview',dict(text='行秋60升80',roster={},owned={},condensed=False,inspect=False))
+        self.assertTrue(old['ticket'])
+        goals=self.srv.desk.workspace.data['goals']
+        with patch.object(ai_planner,'controls',side_effect=AssertionError('must ask first')):
+            for text in ('不用浓缩','不要花120体力','别刷 5 次','最多两轮','不刷五轮，改用40原粹',
+                         '雷神90级，别用浓缩，刷一轮','不要超过80体力','40和200原粹','２００原粹，４０原粹',
+                         '40原粹刷五轮','刷五轮用1个浓缩','剧诗用40体力','幽境困难40原粹',
+                         '用脆弱树脂','刷6轮','浓缩两个','用完全部树脂'):
+                with self.subTest(text=text):
+                    result=self.api('parse_nl',dict(text=text))
+                    self.assertIn('请确认',result['questions'][0])
+                    self.assertEqual(result['options'],[])
+                    self.assertFalse({'ticket','plan','actions','resinPlan'} & result.keys())
+                    self.assertEqual(self.srv.desk.workspace.data['goals'],goals)
+                    self.assertIsNone(self.srv.desk.ticket)
+            for text,answer in [('行秋80级','不要刷五轮'),('不要刷五轮','好的')]:
+                result=self.api('parse_nl',dict(text=text,replies=[dict(questions=['怎样安排？'],answer=answer)]))
+                self.assertIn('请确认',result['questions'][0])
+        self.assertFalse(self.mock.calls)
+        service.single.assert_not_called()
+
+    def test_c11_explicit_reply_keeps_the_requested_character(self):
+        self.api('ai_save',self.openai)
+        self.api('preview',dict(text='行秋60升80',roster={},owned={},condensed=False,inspect=False))
+        text='雷神从70到90，别用浓缩，刷五轮，不采集'
+        ask=self.api('parse_nl',dict(text=text))
+        reply=dict(questions=ask['questions'],answer='80原粹')
+        result=self.api('parse_nl',dict(text=text,replies=[reply]))
+        self.assertEqual([g['characterName'] for g in result['plan']['goals']],['雷电将军'])
+        self.assertEqual(result['resinPlan'],dict(ai_planner.DEFAULT_RESIN,rounds=2))
+        self.assertFalse(self.mock.calls)
+
+    def test_c12_model_must_preserve_explicit_facts(self):
+        self.api('ai_save',self.openai)
+        raiden = dict(name='雷电将军',to=90)
+        plan = ai_planner.DEFAULT_RESIN
+        for text,goal,control,question in [
+            ('雷神90级，40原粹',raiden,dict(plan,rounds=5),'树脂'),
+            ('雷神90级',raiden,dict(plan,rounds=2),'树脂'),
+            ('雷神90级，刷一轮',raiden,dict(plan,condensed=True),'树脂'),
+            ('雷神90级，不采集',raiden,dict(plan,includeCollect=True),'采集'),
+            ('雷神90级，加上采集',raiden,plan,'采集'),
+            ('水神升到90级',raiden,None,'芙宁娜'),
+            ('雷神和行秋都练到90级',raiden,None,'行秋'),
+            ('雷神升到90级',dict(raiden,**{'from':70}),None,'雷电将军现在是多少级'),
+            ('雷神90级',dict(raiden,**{'from':90}),None,'雷电将军现在是多少级'),
+            ('雷神从50级升90级',dict(raiden,**{'from':1}),None,'雷电将军现在是多少级'),
+            ('雷神90级武器渔获90级',dict(raiden,weapon={'name':'渔获','from':60,'to':90}),None,'渔获')]:
+            with self.subTest(text=text):
+                self.mock.answer=dict(summary='直接采用。',goals=[goal])
+                if control:
+                    self.mock.answer['resinPlan']=control
+                result=self.api('parse_nl',dict(text=text))
+                self.assertIn(question,result['questions'][0])
+                self.assertNotIn('直接采用',str(result))
+                self.assertFalse({'ticket','plan','actions'} & result.keys())
+                self.assertEqual(self.srv.desk.workspace.data['goals'],[])
+        service.single.assert_not_called()
+
+    def test_c12_follow_up_uses_user_levels_not_suggested_numbers(self):
+        self.api('ai_save',self.openai)
+        text='帮我把雷神升到90级，40原粹'
+        self.mock.answer=dict(summary='核对养成。',goals=[GOAL])
+        first=self.api('parse_nl',dict(text=text))
+        self.assertEqual(first['questions'],['雷电将军现在是多少级？'])
+        self.assertNotIn('plan',self.api('parse_nl',dict(text=text,replies=[
+            dict(questions=['雷电将军70级对吗？'],answer='嗯')])))
+        reply=dict(text=text,replies=[dict(questions=first['questions'],answer='70 级')])
+        self.mock.answer['resinPlan']=dict(ai_planner.DEFAULT_RESIN,rounds=5)
+        self.assertIn('树脂',self.api('parse_nl',reply)['questions'][0])
+        self.mock.answer.pop('resinPlan')
+        result=self.api('parse_nl',reply)
+        self.assertEqual(result['plan']['goals'][0]['levelFrom'],70)
+        self.assertEqual(result['resinPlan'],ai_planner.DEFAULT_RESIN)
+
+    def test_account_weapon_start_is_used_only_when_omitted_and_matching(self):
+        self.srv.desk.workspace.update(accountChars={'雷电将军':dict(level=70,talents=[1,6,6],
+            weapon=dict(name='渔获',level=60,ascension=4))})
+        for instruction,start in [('渔获90级',60),('渔获从1级升到90级',1),('西风长枪90级',1)]:
+            result=self.api('parse_nl',dict(text='雷神90级，武器'+instruction))
+            self.assertEqual(result['plan']['goals'][0]['weapon']['levelFrom'],start)
+            weapon=self.srv.desk.workspace.data['goals'][0]['weapon']
+            self.assertEqual(weapon.get('ascension'),4 if start==60 else None)
+        self.assertFalse(self.mock.calls)
+        self.api('ai_save',self.openai)
+        self.mock.answer=dict(summary='按原话核对。',goals=[
+            dict(name='雷神',to=90,weapon=dict(name='渔获',to=90))])
+        for desc,levels in [('雷神90级，武器渔获90级',(70,60)),('雷神从65升90，武器渔获从1升90',(65,1))]:
+            goal=self.api('parse_nl',dict(text=desc))['plan']['goals'][0]
+            self.assertEqual((goal['levelFrom'],goal['weapon']['levelFrom']),levels)
+
     def test_probe_without_saving_and_local_reinspection(self):
         self.api('ai_test', self.openai)
         self.assertFalse(self.api('ai_config')['hasKey'])
@@ -219,7 +337,7 @@ class PlannerTest(unittest.TestCase):
         goal=dict(GOAL, currentTalents=[1,10,9],talents=[1,10,10],
                   weapon={'name':'渔获','from':60,'to':90})
         self.mock.answer=dict(INTENT,goals=[goal])
-        result=self.api('parse_nl',dict(text='雷神战技已满，爆发从9升10，渔获从60升90'))
+        result=self.api('parse_nl',dict(text='雷神从70升90，战技已满，爆发从9升10，渔获从60升90'))
         recheck=self.api('preview',dict(text='雷电将军从70→90天赋1/10/9到1/10/10武器「渔获」从60→90',
                                         owned={},roster={},inspect=True,condensed=False))
         self.assertEqual(recheck['plan'],result['plan'])

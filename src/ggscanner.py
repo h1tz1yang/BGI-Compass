@@ -7,11 +7,13 @@ import stat
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 import urllib.request
 import zipfile
 
-from src import good
+from src import good, good_import
+from src.game_data import catalog
 from src.resources import ROOT, SCANNER_DIR, TOOLS_DIR
 
 VERSION = 'v2026.12.29'
@@ -104,7 +106,7 @@ def download(stop, progress):
         good._ordinary(directory)
     dest = folder/EXE
     if os.path.lexists(dest):
-        raise ValueError('安装目录已有其他版本，请先移走原 GGScannerOCR.exe。')
+        raise ValueError(f'安装目录已有同名文件。请先核对并移走原文件，再获取 GGScannerOCR {VERSION}。')
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         part = Path(tmp)/'release.tmp'
         opener = urllib.request.build_opener(ReleaseRedirect())
@@ -122,7 +124,7 @@ def download(stop, progress):
             unpack(part, Path(tmp)/EXE, stop)
             part = Path(tmp)/EXE
         if not verified(part):
-            raise ValueError('GGScannerOCR 文件大小或 SHA-256 校验失败。')
+            raise ValueError(f'GGScannerOCR {VERSION} 文件大小或 SHA-256 校验失败，请重新获取官方 OCR 版。')
         if stop.is_set():
             raise InterruptedError()
         # Windows rename refuses to overwrite an existing program.
@@ -134,41 +136,88 @@ class Watch:
     """Snapshot before launch. Never ingest partial, packet or Star Rail exports."""
     def __init__(self, folder, *, include_existing=False):
         self.folder = folder
+        self.directory = self._directory()
         self.before = set() if include_existing else set(self.files())
         self.deadline = time.monotonic() + 30*60
         self.pending = None
+        self._public = None
         self.warning = ''
 
+    def _directory(self):
+        try:
+            meta = good._ordinary(self.folder)
+            if stat.S_ISDIR(meta.st_mode) and self.folder.resolve(strict=True) == self.folder:
+                return meta
+        except (OSError, ValueError, RuntimeError):
+            pass
+        raise ValueError('无法安全访问 GGScanner 导出目录，请检查目录权限和重定向。')
+
+    def _check_directory(self):
+        if not os.path.samestat(self.directory, self._directory()):
+            raise ValueError('GGScanner 导出目录已被替换，已停止监听。请核对目录后重新启动。')
+
     def files(self):
-        if self.folder.resolve(strict=True) != self.folder:
-            raise ValueError('导出目录被重定向。')
-        return [p for p in self.folder.iterdir() if EXPORT.fullmatch(p.name)]
+        self._check_directory()
+        try:
+            return [p for p in self.folder.iterdir() if EXPORT.fullmatch(p.name)]
+        except OSError:
+            raise ValueError('无法读取 GGScanner 导出目录，请检查目录权限或手动选择 GOOD 文件。') from None
+
+    @staticmethod
+    def _same_file(meta, current):
+        return (os.path.samestat(meta, current) and current.st_nlink == 1 and
+                current.st_size == meta.st_size and current.st_mtime_ns == meta.st_mtime_ns)
+
+    def _read(self, path):
+        meta = regular(path)
+        if meta.st_size > good.MAX_BYTES:
+            self.warning = '导出超过 2 MiB。请在 GGScanner 仅勾选角色和武器，重新导出。'
+            return None
+        if not meta.st_size:
+            raise ValueError
+        with path.open('rb') as stream:
+            if not self._same_file(meta, os.fstat(stream.fileno())):
+                raise ValueError
+            raw = stream.read(good.MAX_BYTES+1)
+            if len(raw) != meta.st_size or not self._same_file(meta, os.fstat(stream.fileno())):
+                raise ValueError
+        # A rename during the read can leave a perfectly valid, obsolete handle.
+        if not self._same_file(meta, regular(path)):
+            raise ValueError
+        data = good.decode(raw)
+        if data.get('source') != 'yas-GOODScanner':
+            self.warning = f'已忽略来源不匹配的导出，请使用 GGScannerOCR {VERSION} 的原神 GOOD 导出。'
+            return None
+        version = data.get('version', 1)
+        if type(version) is not int or version not in (1, 2, 3):
+            self.warning = f'GOOD 版本不兼容，仅支持 v1、v2、v3。请使用 GGScannerOCR {VERSION} 重新导出。'
+            return None
+        # Use the same schema checks as import, without opening any user workspace.
+        if self._public is None:
+            db = catalog()
+            self._public = SimpleNamespace(chars=db['chars'], weapons=db['weapons'],
+                                           materials=set(good.mapping().values()), data={'accountChars':{}})
+        good_import.parse(raw, self._public)
+        return meta.st_mtime_ns, raw
 
     def poll(self):
-        if time.monotonic() > self.deadline:
-            raise ValueError('等待导出已超过 30 分钟，请重新启动监听或选择文件。')
+        if self.pending:
+            return True
+        if time.monotonic() >= self.deadline:
+            raise ValueError('等待 GGScanner 导出已超时（30 分钟），已停止监听。请重新启动监听或手动选择 GOOD 文件。')
+        self.warning = ''
         for path in sorted(set(self.files()) - self.before, reverse=True):
             try:
-                meta = regular(path)
-                if meta.st_size > good.MAX_BYTES:
-                    self.warning = '导出超过 2 MiB。请在 GGScanner 仅勾选角色和武器，重新导出。'
-                    continue
-                if not meta.st_size:
-                    continue
-                with path.open('rb') as stream:
-                    opened = os.fstat(stream.fileno())
-                    if not os.path.samestat(meta, opened) or opened.st_nlink != 1:
-                        continue
-                    raw = stream.read(good.MAX_BYTES+1)
-                    if len(raw) != meta.st_size or os.fstat(stream.fileno()).st_mtime_ns != meta.st_mtime_ns:
-                        continue
-                data = good.decode(raw)
-            except (ValueError, OSError, RecursionError, RuntimeError):
-                continue  # The producer may still be writing.
-            if data.get('source') != 'yas-GOODScanner':
+                snapshot = self._read(path)
+            except (ValueError, OSError, RuntimeError, TypeError, KeyError, OverflowError):
+                self.warning = '导出文件正在写入、内容损坏或路径异常，已跳过并将自动重试。若持续出现，请重新导出。'
                 continue
-            self.pending = meta.st_mtime_ns, raw
-            return True
+            if snapshot:
+                self._check_directory()
+                self.pending = snapshot
+                self.warning = ''
+                return True
+        self._check_directory()
         return False
 
 
@@ -193,17 +242,20 @@ class Session:
         self.installed = False
 
     def status(self):
-        if self.watch:
+        watch = self.watch
+        if watch:
             try:
-                ready = self.watch.pending or self.watch.poll()
+                ready = watch.poll()
             except (OSError, ValueError, RuntimeError) as exc:
-                self.watch = None
-                self.message = str(exc) if isinstance(exc, ValueError) else '无法监听导出目录，请手动选择 GOOD 文件。'
+                if self.watch is watch:
+                    self.watch = None
+                    self.message = str(exc) if isinstance(exc, ValueError) else '无法监听导出目录，请手动选择 GOOD 文件。'
             else:
-                return dict(installed=True, phase='ready' if ready else 'watch',
-                            message='发现新导出，返回本窗口后自动导入。' if ready else
-                            self.watch.warning or '正在监听程序目录。请从大世界开始扫描，GGScanner 会自动按 C。'
-                            '识别不到角色名或派蒙图标时会按 Esc 重试，按鼠标右键可中止扫描。')
+                if self.watch is watch:
+                    return dict(installed=True, phase='ready' if ready else 'watch',
+                                message='发现新导出，返回本窗口后自动导入。' if ready else
+                                watch.warning or '正在监听程序目录。请从大世界开始扫描，GGScanner 会自动按 C。'
+                                '识别不到角色名或派蒙图标时会按 Esc 重试，按鼠标右键可中止扫描。')
         active = self.thread and self.thread.is_alive()
         return dict(installed=self.installed, phase='download' if active else 'idle',
                     downloaded=self.downloaded, total=SIZE, message=self.message)
@@ -236,7 +288,7 @@ class Session:
         exe = detect()
         self.installed = bool(exe)
         if not exe:
-            return dict(self.status(), message='未检测到已校验的版本，请重新获取。')
+            return dict(self.status(), message=f'未检测到匹配的 GGScannerOCR {VERSION}，文件可能缺失或校验失败。请重新获取官方 OCR 版。')
         watch = Watch(exe.parent)
         try:
             os.startfile(str(exe), cwd=str(exe.parent))

@@ -28,7 +28,7 @@ const topPicks = ['哥伦比娅','兹白','玛薇卡','丝柯克','芙宁娜','�
 const levels = [20,40,50,60,70,80,90];
 const media = matchMedia('(prefers-color-scheme: dark)');
 const themes = ['system','light','dark'];
-let mode = 'system', session, heartbeat, ended = false, busy = false, focusAfterWork;
+let mode = 'system', session, heartbeat, ended = false, busy = false, workOrigin, focusAfterWork;
 let info, icons, env, dates, current, ticket, approval, condensed = false, command = '', changed = false;
 let rounds = 1;
 let savedGrowth = [], removalOrder, timer, selection = '', filter = '', poolMode, editing, manual = false;
@@ -95,12 +95,13 @@ function report(err,prefix='') {
   const message = prefix+explain(err);
   if ($('picker').open) $('pickerError').textContent = message;
   else if ($('scanner').open) $('scanStatus').textContent = message;
+  else if ($('review').open) invalidateReview(message);
   else toast(message,null,'',true);
 }
 async function work(fn, commandStatus = '', quiet = false) {
   if (busy || ended) return;
   busy = true;
-  const prior = document.activeElement;
+  workOrigin = document.activeElement;
   $('pickerError').textContent = '';
   let notice;
   if (commandStatus) {
@@ -128,10 +129,10 @@ async function work(fn, commandStatus = '', quiet = false) {
     busy = false;
     for (const e of all('main,header,footer,dialog')) e.inert = ended;
     controls();
-    const dialog = document.querySelector('dialog[open]');
-    let target = focusAfterWork || prior;
+    const dialog = document.activeElement.closest('dialog[open]') || all('dialog[open]').at(-1);
+    let target = focusAfterWork || workOrigin;
     if (dialog && !dialog.contains(target)) target = dialog.querySelector('[autofocus]') || dialogButtons(dialog)[0];
-    focusAfterWork = null;
+    workOrigin = focusAfterWork = null;
     if (!ended && target?.isConnected && (!quiet || dialog || document.activeElement===document.body))
       target.focus({preventScroll:true});
   }
@@ -279,7 +280,9 @@ function hero(g, i) {
   if (current.plan.mode==='theater') {
     tools.replaceChildren(button('剧诗备战',()=>openPage('activity')));
   } else if (goalList().length>1) {
-    card.prepend(span('grip',span('dots'),small(String(i+1))));
+    const grip = span('grip',span('dots'),small(String(i+1)));
+    grip.title = '拖动调整优先级，也可以用上移、下移按钮';
+    card.prepend(grip);
     card.draggable = true;
     let onTool = false;
     card.onpointerdown = e=>{ onTool = !!e.target.closest('button'); };
@@ -343,7 +346,8 @@ function removeGoal(i) {
     if (list.length) await preview(goalCommand(list),false,false);
     else { await api('clear'); resetPlan(); }
     removalOrder = order;
-    toast('已移除',()=>work(async()=>{
+    focusAfterWork = $('heroes').children[Math.min(i,list.length-1)]?.querySelector('.remove') || $('add');
+    toast('已移除 '+removed.characterName,()=>work(async()=>{
       const goals = [...goalList()];
       if (goals.some(g=>g.characterName===removed.characterName)) return toast('该角色已在计划中');
       const rank = order.indexOf(removed.characterName);
@@ -353,6 +357,9 @@ function removeGoal(i) {
       await preview(goalCommand(goals),false,false);
       if (consecutive) removalOrder = order;
       openPage('planner');
+      const restored = all('#heroes .hero').find(card=>card.dataset.name===removed.characterName);
+      focusAfterWork = restored?.querySelector('.heroTools button:not(.move)');
+      restored?.scrollIntoView({block:'nearest'});
     }));
   });
 }
@@ -417,11 +424,12 @@ function progress() {
     row.querySelector('.bar').style.width = (gap ? 1-gap/item.need : 1)*100+'%';
     if (!gap) count++;
   }
-  $('total').textContent = (plan.budget?.unavailable?.length ? '已知材料已齐 ' : '已齐 ')+count+' / '+plan.gaps.length+' 项';
+  $('total').textContent = (plan.budget?.unavailable?.length ? '已知缺口 ' : '缺口 ')+(plan.gaps.length-count)+' / '+plan.gaps.length+' 项';
   $('clearStock').disabled = !Object.values(owned).some(Boolean);
   filterRows();
 }
 function filterRows() {
+  $('rows').classList.toggle('byCategory',!!materialFilter && materialFilter!=='missing');
   let visible = 0;
   for (const row of all('#rows .line')) {
     const match = !materialFilter || (materialFilter==='missing' ?
@@ -462,16 +470,12 @@ async function writeDraft() {
   if (version!==revision) return;
   refreshStock = false;
   current = result;
-  ticket = changed ? null : result.ticket;
+  // Restore computes the original-resin budget. Never reuse it for a condensed run.
+  ticket = changed || condensed ? null : result.ticket;
   progress(); renderTasks(); controls();
 }
 function persist(stockChanged=false) {
-  ticket = null; dirty = true; revision++; rounds = 1; $('collect').checked = false;
-  if (condensed) {
-    condensed = false;
-    $('budget').removeAttribute('title');
-    controls();
-  }
+  ticket = null; dirty = true; revision++;
   if (stockChanged) {
     refreshStock = true;
     progress(); controls();
@@ -485,11 +489,14 @@ function persist(stockChanged=false) {
     });
   },240);
 }
-function resume(result) {
+function resume(result,keepOptions=false) {
   dismissAI();
   removalOrder = null;
-  condensed = changed = manual = false; rounds = 1; $('collect').checked = false;
-  current = result; ticket = result.ticket;
+  changed = false;
+  if (!keepOptions) {
+    condensed = manual = false; rounds = 1; $('collect').checked = false;
+  }
+  current = result; ticket = condensed ? null : result.ticket;
   savedGrowth = current.plan.goals;
   $('goal').value = command = goalCommand(goalList());
   dates = result.schedules;
@@ -557,7 +564,7 @@ async function acceptSync(result, plan=false, silent=false) {
   info.workspace.lastSync = result.lastSync;
   syncLabel();
   baseRevision = revision = result.revision;
-  ticket = null; condensed = false; rounds = 1; $('collect').checked = false;
+  ticket = null;
   info.workspace.accountChars = result.accountChars;
   // Equipment can change without changing the plan or its level targets.
   for (const card of all('#heroes .hero[data-name]')) {
@@ -572,6 +579,7 @@ async function acceptSync(result, plan=false, silent=false) {
     Object.assign(dest,source);
   }
   renderAccount(); activities();
+  if (wizardStep===4 && wizardRoute==='good' && !silent) wizardImported = !!result.undo;
   if (wizardStep===4 || wizardStep===5) renderWizard();
   if (!silent && result.characterCount && !$('login').open) {
     if (wizardStep===4) focusAfterWork = $('wizardNext');
@@ -591,7 +599,7 @@ async function acceptSync(result, plan=false, silent=false) {
     for (const row of all('#rows .line')) row.querySelector('input').value = owned[row.dataset.name] || 0;
     if (result.goalsChanged) {
       const restored = await api('restore');
-      if (!changed) resume(restored);
+      if (!changed) resume(restored,true);
       else {
         current = restored;
         savedGrowth = current.plan.goals;
@@ -635,7 +643,7 @@ function syncLabel(message='') {
 }
 function goodMissing(account, host) {
   document.querySelector('.goodMissing')?.remove();
-  const choose = button('选择 GOOD 文件',()=>$(account?'accountFile':'bagFile').click(),'primary');
+  const choose = button('选择 GOOD 文件',()=>$(account?'accountFile':'bagFile').click(),wizardStep?'soft':'primary');
   const note = el('div','goodMissing',small('下载、桌面和文档里没有找到 GOOD 文件。'),choose);
   note.setAttribute('role','status');
   host.after(note);
@@ -659,6 +667,11 @@ async function loadLatest(account) {
       if (!err.message.includes('未找到 GOOD')) throw err;
       if (account && wizardStep && wizardStep!==4) {
         toast('未找到 GOOD 文件',()=>$('accountFile').click(),'选择文件');
+        return;
+      }
+      if (wizardStep===4 && wizardRoute==='good') {
+        toast('未找到 GOOD 文件，请手动选择 JSON 文件。');
+        focusAfterWork = $('wizardNext');
         return;
       }
       const host = account && !$('account').getClientRects().length ? document.querySelector('.progressActions') :
@@ -866,7 +879,51 @@ function loginOpen(show) {
   dialog.showModal();
   startQr();
 }
-let scanSession;
+let scanSession, scanOrigin;
+const scanDrafts = [];
+// Keep unfinished scans separate. A subsequent scan or file import must not overwrite one.
+function updateScanDrafts() {
+  const draft = $('scanDraft');
+  draft.hidden = !scanDrafts.length;
+  draft.firstElementChild.textContent = '本窗口已保留 '+scanDrafts.length+' 份未导入的扫描结果'+
+    (scanDrafts.length===1?' · '+scanDrafts[0].rows.size+' 项待核对':'');
+  $('draftChoice').hidden = scanDrafts.length<2;
+  $('draftChoice').replaceChildren(...scanDrafts.map(({rows},i)=>
+    new Option((i+1)+' · '+rows.values().next().value.name+' 等 '+rows.size+' 项',i)));
+  try {
+    const saved = scanDrafts.map(({rows,frames,lastItem,bag})=>({
+      frames,lastItem,bag,rows:[...rows].map(([key,row])=>[key,{...row,review:[...row.review]}])
+    }));
+    if (saved.length) sessionStorage.setItem('deskScans',JSON.stringify(saved));
+    else sessionStorage.removeItem('deskScans');
+  } catch { draft.firstElementChild.textContent += ' · 仅本页保留，请勿刷新'; }
+}
+function keepScan(state) {
+  if (!state?.rows.size) return;
+  if (!scanDrafts.includes(state)) scanDrafts.unshift(state);
+  updateScanDrafts();
+}
+function resumeScan() {
+  if (busy || ended || scanSession || !scanDrafts.length) return;
+  const [state] = scanDrafts.splice($('draftChoice').selectedIndex,1);
+  scanSession = state;
+  state.closed = false;
+  updateScanDrafts();
+  scanMode(false);
+  $('scanTitle').textContent = '核对扫描结果';
+  $('scanPrivacy').textContent = '核对后才会导入';
+  $('scanGuide').textContent = '已恢复上次未导入的结果和修改。';
+  $('scanCount').textContent = '待导入 '+state.rows.size+' 项';
+  $('scanConnect').hidden = true;
+  $('scanFile').className = 'link';
+  scanOrigin = $('resumeScan');
+  $('scanner').showModal();
+  reviewScan(state);
+}
+function canLeaveScans() {
+  return (!scanSession?.rows.size && !scanDrafts.length) ||
+    window.confirm('还有未导入的扫描结果，退出窗口后将丢失。确定放弃这些结果并退出吗？');
+}
 function recordFrame(state, item) {
   const key = (item.kind==='material'?'material:':'character:')+item.name;
   const row = state.rows.get(key) || {name:item.name, review:new Set()};
@@ -905,7 +962,13 @@ async function readScan(state) {
   if (Date.now()>state.deadline) return pauseScan(state,'已扫描 5 分钟，自动暂停。');
   try {
     const {observation:item,duplicate} = await api('good_scan');
-    if (scanSession!==state || !state.running) return;
+    if (scanSession!==state || !state.running) {
+      if (!ended && state.closed && item && (!duplicate || JSON.stringify(item)!==state.lastItem)) {
+        recordFrame(state,item);
+        keepScan(state);
+      }
+      return;
+    }
     state.frames++;
     // A request may finish after review opens. Accept its cached result on resume
     // only if this client has not already applied that observation.
@@ -931,6 +994,9 @@ async function readScan(state) {
   state.timer = setTimeout(()=>readScan(state),1100);
 }
 function scanMode(auto) {
+  $('scanNav').hidden = true;
+  $('scanCancel').textContent = auto?'停止扫描':'关闭';
+  $('scanClose').setAttribute('aria-label',auto?'停止扫描并关闭':'关闭扫描');
   $('scanAdmin').hidden = true;
   $('scanImport').classList.replace('soft','primary');
   $('autoProgress').hidden = !auto;
@@ -953,7 +1019,10 @@ function startScan(previous, auto=false, missingOnly=false) {
   $('scanReview').hidden = false;
   $('scanReview').disabled = !state.rows.size;
   $('scanImport').hidden = $('scanRetry').hidden = $('scanConnect').hidden = true;
-  if (!$('scanner').open) $('scanner').showModal();
+  if (!$('scanner').open) {
+    scanOrigin = workOrigin || document.activeElement;
+    $('scanner').showModal();
+  }
   $('scanCancel').focus({preventScroll:true});
   if (!auto) { state.manual = true; return readScan(state); }
   state.auto = true;
@@ -981,6 +1050,10 @@ function startScan(previous, auto=false, missingOnly=false) {
 function endAuto(state, message, canRelaunchAdmin=false) {
   if (state!==scanSession || !state.auto) return;
   state.auto = false;
+  if (state.closeWhenStopped) {
+    if (!state.rows.size) toast(message || '扫描已停止，尚无可核对条目。');
+    return closeScan();
+  }
   scanMode(false);
   $('scanTitle').textContent = '核对扫描结果';
   $('scanPrivacy').textContent = '自动翻页已停止 · 核对后才会导入';
@@ -1017,16 +1090,21 @@ function showBagProgress(state,progress) {
   $('scanStatus').textContent = '正在扫描「'+names[progress.tab]+'」'+(progress.page?' · 第 '+progress.page+' 屏':'');
   $('scanCount').textContent = '已扫描 '+state.rows.size+' 项材料'+(progress.checked?' · 已检查 '+progress.checked+' 格':'');
 }
+function mergeScanFrames(state,progress,offset) {
+  // Status and cancellation can return overlapping observations.
+  for (const item of progress.observations.slice(state.frames-offset)) {
+    recordFrame(state,item);
+    state.frames++;
+  }
+}
 async function pollAuto(state, request) {
   const offset = state.frames;
   try {
     const progress = await request;
-    if (state!==scanSession || !state.auto || (state.cancelling && !progress.done)) return;
-    for (const item of progress.observations.slice(state.frames-offset)) {
-      recordFrame(state,item);
-      state.frames++;
-    }
+    if (state!==scanSession || !state.auto) return;
+    mergeScanFrames(state,progress,offset);
     if (progress.done) return endAuto(state,progress.message,progress.canRelaunchAdmin);
+    if (state.cancelling && request!==state.cancelRequest) return;
     state.timer = setTimeout(()=>pollAuto(state,api('auto_status',{offset:state.frames})),progress.message?200:280);
     if (progress.message) {
       $('scanPerson').textContent = progress.message.includes('菜单')?'正在重新识别菜单':'等待原神进入前台';
@@ -1042,24 +1120,75 @@ async function pollAuto(state, request) {
     $('scanCount').textContent = '已扫描 '+state.rows.size+' 名角色';
   } catch (err) {
     if (state!==scanSession || !state.auto) return;
-    if (request!==state.start) api('auto_cancel',{offset:state.frames}).catch(()=>{});
-    endAuto(state,explain(err));
+    let message = explain(err);
+    if (request!==state.start) {
+      if (state.cancelling && request!==state.cancelRequest) return;
+      // A failed status read may still have delivered new rows to the server.
+      state.cancelling = true;
+      try {
+        const offset = state.frames;
+        const stopped = await api('auto_cancel',{offset});
+        if (state!==scanSession || !state.auto) return;
+        mergeScanFrames(state,stopped,offset);
+      } catch {
+        message += ' 无法确认已停止，请按 F12 急停。';
+        state.closeWhenStopped = false;
+      }
+    }
+    endAuto(state,message);
   }
 }
-function cancelScan() {
+function cancelScan(close=false) {
   const state = scanSession;
   if (!state?.auto) return closeScan();
+  if (close===true) state.closeWhenStopped = true;
   if (state.cancelling) return;
   state.cancelling = true;
   clearTimeout(state.timer);
   $('scanStatus').textContent = '正在停止…';
-  pollAuto(state,state.start.then(()=>api('auto_cancel',{offset:state.frames})));
+  state.start.then(()=>{
+    if (state!==scanSession || !state.auto) return;
+    state.cancelRequest = api('auto_cancel',{offset:state.frames});
+    pollAuto(state,state.cancelRequest);
+  },()=>{});
+}
+let scanCursor;
+function filterScan() {
+  const sections = all('#scanRows section');
+  let count = 0;
+  for (const section of sections) {
+    const issue = !!section.querySelector('.scanCheck,:invalid');
+    section.classList.toggle('issue',issue);
+    if (issue) count++;
+    section.hidden = $('scanOnly').checked && !issue && !section.matches(':focus-within');
+  }
+  $('scanIssues').textContent = count ? count+' / '+sections.length+' 项异常' : '暂无异常';
+  $('scanNext').disabled = !count;
+  if (!count && $('scanOnly').checked) {
+    $('scanOnly').checked = false;
+    for (const section of sections) section.hidden = false;
+  }
+  $('scanOnly').disabled = !count;
+}
+function nextScanIssue() {
+  filterScan();
+  const issues = all('#scanRows .issue');
+  if (!issues.length) return;
+  const section = scanCursor = issues[(issues.indexOf(scanCursor)+1)%issues.length];
+  const target = section.querySelector(':invalid, .scanCheck input, .scanCheck select') || section;
+  target.focus({preventScroll:true});
+  section.scrollIntoView({block:'center'});
 }
 function reviewScan(state) {
   pauseScan(state,[...state.rows.values()].every(row=>'quantity' in row) ?
     '请核对材料名称和持有数量，补齐或移除空白项。未扫描的库存会保留。' :
     '请补齐空白项，核对等级上限和不含加成的基础天赋。未扫描的条目会保留。');
   $('scanReview').hidden = true;
+  $('scanNav').hidden = false;
+  $('scanOnly').checked = false;
+  $('scanCancel').textContent = '稍后核对';
+  $('scanTitle').textContent = '核对扫描结果';
+  scanCursor = null;
   $('scanImport').hidden = false;
   $('scanRows').replaceChildren();
   for (const [key,row] of state.rows) {
@@ -1069,12 +1198,19 @@ function reviewScan(state) {
       section.remove();
       $('scanImport').disabled = !state.rows.size;
       $('scanCount').textContent = '待导入 '+state.rows.size+' 项';
+      filterScan();
     },'link');
     remove.type = 'button';
+    const marks = [];
     const heading = (title,labels)=>{
       const line = el('div','scanHeading',strong(title));
-      const marked = Object.keys(labels).filter(k=>row.review.has(k)).map(k=>labels[k]);
-      if (marked.length) line.append(span('scanCheck','需核对 · '+marked.join('、')));
+      const note = span('');
+      marks.push(()=>{
+        const marked = Object.keys(labels).filter(k=>row.review.has(k)).map(k=>labels[k]);
+        note.className = marked.length?'scanCheck':'';
+        note.textContent = marked.length?'需核对 · '+marked.join('、'):'';
+      });
+      line.append(note);
       return line;
     };
     if ('quantity' in row) {
@@ -1090,6 +1226,14 @@ function reviewScan(state) {
       talent1:'元素战技',talent2:'元素爆发',quantity:'持有数量'});
     title.append(remove);
     const section = el('section','',title,fields);
+    section.tabIndex = -1;
+    section.setAttribute('aria-label',row.name);
+    const update = ()=>{
+      for (const render of marks) render();
+      for (const input of section.querySelectorAll('input,select'))
+        input.parentElement.classList.toggle('scanCheck',row.review.has(input.dataset.field) || !input.validity.valid);
+    };
+    section.oninput = section.onchange = ()=>{ update(); filterScan(); };
     const field = (label,obj,k,min,max,choices)=>{
       const input = el(choices?'select':'input');
       if (choices) {
@@ -1097,13 +1241,13 @@ function reviewScan(state) {
         choices.forEach(([label,value])=>input.add(new Option(label,value)));
       } else Object.assign(input,{type:'number',min,max,step:1});
       input.required = true;
+      input.dataset.field = obj===row.talents ? 'talent'+k : k;
       input.value = obj[k] ?? '';
       input.oninput = ()=>{
         obj[k] = input.value==='' ? null : k==='lock' ? input.value==='true' : Number(input.value);
-        input.parentElement.classList.toggle('scanCheck', !input.validity.valid);
+        if (input.validity.valid) row.review.delete(input.dataset.field);
       };
-      const corrected = row.review.has(obj===row.talents ? 'talent'+k : k);
-      fields.append(el('label',corrected?'scanCheck':'',label,input));
+      fields.append(el('label','',label,input));
       return input;
     };
     const levels = (label,key,capKey)=>{
@@ -1131,17 +1275,29 @@ function reviewScan(state) {
         field('锁定',row,'lock',0,0,[['已锁定',true],['未锁定',false]]);
       }
     }
+    update();
     $('scanRows').append(section);
   }
+  filterScan();
+  $('scanRows').scrollTop = 0;
   $('scanImport').disabled = !state.rows.size;
-  $('scanRows').querySelector('input,select')?.focus();
+  $('scanRows').querySelector('input,select')?.focus({preventScroll:true});
 }
-function closeScan() {
+function closeScan(imported=false) {
   if (scanSession?.manual && scanSession.running) api('good_stop').catch(()=>{});
   clearTimeout(scanSession?.timer);
+  if (scanSession && !imported) {
+    scanSession.running = false;
+    scanSession.closed = true;
+    keepScan(scanSession);
+  }
   scanSession = null;
   $('scanRows').replaceChildren();
   $('scanner').close();
+  const origin = scanOrigin?.getClientRects().length ? scanOrigin :
+    !$('generateGood').getClientRects().length ? (wizardStep ? $('wizardNext') : $('goal')) : $('generateGood');
+  if (busy) focusAfterWork = origin;
+  else origin.focus({preventScroll:true});
 }
 let ggTimer, ggGeneration = 0;
 function showGG(status) {
@@ -1186,6 +1342,27 @@ async function pollGG() {
   }
 }
 function bindScanner() {
+  window.addEventListener('beforeunload',event=>{
+    if (!ended && (scanSession?.rows.size || scanDrafts.length)) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+  });
+  try {
+    const saved = JSON.parse(sessionStorage.getItem('deskScans') || '[]');
+    for (const draft of saved) {
+      draft.rows = new Map(draft.rows.map(([key,row])=>[key,{...row,review:new Set(row.review)}]));
+      if (draft.rows.size) scanDrafts.push(draft);
+    }
+    updateScanDrafts();
+  } catch { toast('上次的扫描结果无法恢复，请重新扫描。'); }
+  $('resumeScan').onclick = resumeScan;
+  $('scanOnly').onchange = ()=>{ scanCursor = null; filterScan(); $('scanRows').scrollTop = 0; };
+  $('scanNext').onclick = nextScanIssue;
+  $('scanRows').onfocusout = ()=>requestAnimationFrame(()=>{
+    if (scanSession && !$('scanNav').hidden && $('scanOnly').checked) filterScan();
+  });
+  $('scanClose').onclick = ()=>cancelScan(true);
   showGG(info.gg);
   $('ggAction').onclick = ()=>work(async()=>{
     ++ggGeneration;
@@ -1201,6 +1378,7 @@ function bindScanner() {
   $('generateGood').onclick = ()=>startScan();
   $('scanRetry').onclick = ()=>startScan(scanSession);
   $('scanAdmin').onclick = ()=>work(async()=>{
+    if (!canLeaveScans()) return;
     $('scanStatus').textContent = '请在 Windows 提示中确认授权…';
     try {
       await api('relaunch_admin');
@@ -1214,11 +1392,11 @@ function bindScanner() {
     window.close();
   },'',true);
   $('scanReview').onclick = ()=>reviewScan(scanSession);
-  $('scanCancel').onclick = cancelScan;
+  $('scanCancel').onclick = ()=>cancelScan();
   $('scanConnect').onclick = ()=>{
     closeScan();
     returnToSync = true;
-    if (wizardStep) work(async()=>{ goToStep(1); await refresh(); });
+    if (wizardStep) work(async()=>{ goToStep(2); await refresh(); });
     else openPage('setup','connection');
   };
   $('scanner').oncancel = event=>{event.preventDefault(); if (!busy) cancelScan();};
@@ -1236,7 +1414,7 @@ function bindScanner() {
       try { result = await api('good_generate',{rows,baseRevision}); }
       catch (err) { $('scanStatus').textContent = err.message; return; }
       const bagOnly = rows.every(row=>'quantity' in row);
-      closeScan();
+      closeScan(true);
       const link = el('a');
       link.href = URL.createObjectURL(new Blob([JSON.stringify(result.snapshot,null,2)],{type:'application/json'}));
       link.download = bagOnly ? 'good.json' : 'BGI-Compass-GOOD-'+Date.now()+'.json';
@@ -1374,9 +1552,10 @@ function renderTasks() {
     '剩余材料暂无体力估算' : !total.resin ? '已备齐' :
     '≈ '+number(total.resin)+' 体力 · 约 '+number(total.days)+' 天'+(budget.excluded.length?'（部分材料）':'');
   if (unknown) $('budget').textContent = (total?.resin ? $('budget').textContent+' · ' : '')+unknown;
+  const roundResin = condensed ? 60 : budget?.round?.resin;
   $('budget').title = budget ? [total?.resin?'按自然恢复折合 '+number(total.days)+' 天，未扣当前树脂余额':'',
     '世界等级 '+budget.worldLevel+' · 每日恢复 '+budget.dailyResin+' 点 · 自然上限 '+budget.naturalCap+' 点',
-    budget.round?'本轮折合 '+budget.round.resin+' 原粹 · 约 '+number(budget.round.days)+' 天':'',
+    budget.round?'本轮折合 '+roundResin+' 原粹 · 约 '+number(Math.round(roundResin*100/budget.dailyResin)/100)+' 天':'',
     budget.excluded.length?'未计入 '+budget.excluded.join('、'):'',
     ...plan.notes.filter(n=>n.includes('共用'))].filter(Boolean).join('\n') : '';
   (plan?.tasks || []).forEach((t,index)=>{
@@ -1427,6 +1606,28 @@ function chooseTask() {
   }
 }
 const originalCost = kind => kind==='stygian'?20:40;
+function planStatus(closed) {
+  $('targetTitle').hidden = !$('heroes').childElementCount;
+  const block = $('planBlock'), fix = $('planFix');
+  block.hidden = !current;
+  if (!current) return;
+  let reason, action;
+  if (changed) {
+    reason = '目标有未预览的修改'; action = '预览修改';
+    fix.onclick = ()=>$('preview').click();
+  } else if (closed || !$('task').value) {
+    reason = closed ? '幽境已停止排入' : '今日无待刷秘境'; action = '查看排期';
+    fix.onclick = ()=>openPage('activity');
+  } else if (!env || env.reason) {
+    reason = env?.reason || '尚未检查游戏连接'; action = env ? '去修复' : '检查环境';
+    fix.onclick = ()=>openPage('setup');
+  } else {
+    block.hidden = true;
+    return;
+  }
+  $('blockReason').textContent = reason;
+  fix.textContent = action;
+}
 function controls() {
   const ready = env && !env.reason;
   $('live').classList.toggle('ok',!!ready);
@@ -1438,13 +1639,14 @@ function controls() {
   $('condensed').disabled = !current || changed || current.plan.mode==='theater';
   $('save').disabled = !current || changed || (current.plan.mode==='theater' && !ticket);
   const closed = current?.plan.mode==='stygian' && !stygianStatus().canRun;
+  planStatus(closed);
   $('task').disabled = !$('task').value || changed || closed;
   $('run').disabled = !ready || $('task').disabled || !current || refreshStock;
   const grow = current?.plan.mode==='grow' && !changed;
   if (current?.plan.mode!=='grow' || condensed) rounds = 1;
   const gaps = grow ? current.plan.gaps.filter(x=>['local-specialty','enemy'].includes(x.category) && x.gap>0) : [];
   $('collect').disabled = !gaps.length || refreshStock;
-  if (!changed && $('collect').disabled) $('collect').checked = false;
+  if (!changed && !refreshStock && $('collect').disabled) $('collect').checked = false;
   $('collect').parentNode.title = gaps.length?'仅采集 '+gaps.map(x=>x.name).join('、'):'当前没有采集缺口';
   $('originalLabel').textContent = '1 次 · '+originalCost(current?.plan.mode)+' 原粹';
   pressed($('original'),!condensed && rounds===1); pressed($('condensed'),condensed);
@@ -1459,9 +1661,11 @@ function controls() {
 async function preview(text, inspect = false, resin = condensed) {
   ticket = null;
   const theater = /^(幻想真境)?剧诗/.test(text.trim());
-  if (theater || text!==command) { resin = false; rounds = 1; $('collect').checked = false; }
+  const resetOptions = theater || text!==command;
+  if (resetOptions) resin = false;
   const body = {text,roster,owned:{},inspect:inspect || resin,condensed:resin,baseRevision};
   const result = await api('preview',body);
+  if (resetOptions) { rounds = 1; $('collect').checked = false; }
   baseRevision = revision = result.revision;
   if (text!==command || !aiSource) dismissAI();
   if (text!==command) manual = false;
@@ -1585,10 +1789,15 @@ function showArtifacts(name) {
   }
   body.replaceChildren(summary);
   if (pieces.length) body.append(el('div','artifactGrid',...artifactSlots.map(slot=>
-    artifactCard(slot,pieces.find(p=>p.slot===slot)))),
-    small('仅供查看 · × 表示数据源提供的强化次数'));
-  if (!dialog.open) dialog.showModal();
-  dialog.scrollTop = 0;
+    artifactCard(slot,pieces.find(p=>p.slot===slot)))));
+  if (!dialog.open) {
+    const origin = workOrigin || document.activeElement;
+    dialog.addEventListener('close',()=>{
+      if (!busy && !dialog.open && origin.isConnected) origin.focus({preventScroll:true});
+    },{once:true});
+    dialog.showModal();
+  }
+  body.scrollTop = 0;
 }
 function edit(name,g) {
   $('browse').hidden = true; $('editor').hidden = false;
@@ -1724,14 +1933,15 @@ function activities(updatePool=true) {
     activities(Date.now()>=boundary);
   },Math.min(60000,alarm-now+1));
   renderResinReminder(now);
-  $('summary').replaceChildren(...dates.slice(0,2).map((d,i)=>{
+  const limiting = Date.parse(hard.end)<Date.parse(outbreak.end)?hard:outbreak;
+  $('summary').replaceChildren(...[dates[0],live?limiting:hard].map((d,i)=>{
     const upcoming = now<Date.parse(d.begin);
-    const label = active(d,now)?'截止':upcoming?'开放':'已结束';
+    const label = active(d,now)?(i && d===outbreak?'爆发期截止':'截止'):upcoming?'开放':'已结束';
     return span('',i?'幽境':'剧诗',small(d.end?dateLabel(upcoming?d.begin:d.end).slice(5)+' '+label:'暂无排期'));
   }));
   if ($('activity').hidden) return;
   $('dates').replaceChildren(...dates.map((d,i)=>{
-    const urgent = i>0 && active(d,now) && Date.parse(d.end)-now<=86400000;
+    const urgent = i>0 && active(d,now) && (!live || d===limiting) && Date.parse(d.end)-now<=86400000;
     const range = d.end?dateLabel(d.begin)+' – '+dateLabel(d.end):'请刷新或导入排期';
     const card = el('article','date',el('h3','',['幻想真境剧诗','幽境赛季','紊乱爆发期'][i]),symbol(i+3),
       strong(countdown(d,now)),small(range));
@@ -1740,15 +1950,23 @@ function activities(updatePool=true) {
     return card;
   }));
   const desc = live ? (canRun?(end-now<=86400000?'24 小时内结束':'首领 1'):'剩余不超过 15 分钟，停止排入')+
-    ' · '+dateLabel(Date.parse(hard.end)<Date.parse(outbreak.end)?hard.end:outbreak.end)+' 截止' :
+    ' · '+dateLabel(limiting.end)+' 截止' :
     !hard.end?'暂无赛季排期':!active(hard,now)?(now>=Date.parse(hard.end)?'赛季已结束，请更新排期':'赛季尚未开放'):
     now>=Date.parse(outbreak.end)?'常规期 · 紊乱爆发期已结束':'常规期 · 等待紊乱爆发期';
   const hardButton = canRun ? button('排入单次任务',()=>work(async()=>{
     await preview('幽境困难一轮',true,false);
     if (current.plan.tasks.length) openPage('planner'); else toast('本期任务已结束');
   }),'primary') : button('导入排期',()=>$('file').click(),'link');
-  $('hard').replaceChildren(canRun?bossArt():symbol(4),el('div','',el('h3','','幽境困难'),small(desc),
-    small('每次领取一次 · 20 原粹或 1 浓缩（等值 60 原粹）')),hardButton);
+  const heading = el('h3','','幽境困难');
+  if (live) heading.append(span('windowTime',(limiting===hard?'赛季':'爆发期')+countdown(limiting,now)));
+  else {
+    const begin = Math.max(Date.parse(hard.begin),Date.parse(outbreak.begin));
+    if (now<begin && begin<end)
+      heading.append(span('windowTime',countdown({begin:new Date(begin).toISOString(),end:limiting.end},now)));
+  }
+  $('hard').classList.toggle('urgent',live && end-now<=86400000);
+  $('hard').replaceChildren(canRun?bossArt():symbol(4),el('div','',heading,small(desc),
+    small('单次领取 · 20 原粹或 1 浓缩（等值 60 原粹）')),hardButton);
   if (updatePool) renderPool();
 }
 function renderPool() {
@@ -1810,18 +2028,26 @@ function renderBudget({period:d,count,target,gap,shortage,candidates,ready,level
     const b = button(['轻简','普通','困难','卓越'][i]+' '+value,()=>{tier=value; groups();});
     pressed(b,value===minimum); choices.append(b);
   });
+  const cheapest = candidates.find(x=>!x.plannedTo);
   const header = el('div','heading',el('h3','',gap?'优先补练':'备选角色'));
   if (picks.length) header.append(button('一键将推荐 '+picks.length+' 人加入养成',()=>addTraining(picks,offer),'primary'));
   const host = $('groups');
+  const entry = count<minimum ? '入场还差 '+(minimum-count)+' 人' : '入场已达标';
   const summary = el('div','theaterCount',el('strong','','当前 '+count+' / '+target+' 人 · '+(gap?'还差 '+gap+' 人':'已达标')),
-    small('开幕试用 '+d.opening.length+' 人 + 自有达标 '+ready.length+' 人 · 入场需 '+minimum+' 人 · '+level+' 级'));
+    small((target===minimum?'入场需 '+minimum+' 人':entry)+' · '+level+' 级 · 开幕试用 '+d.opening.length+' 人 + 自有达标 '+ready.length+' 人'));
   if (extra!==minimum) summary.append(button(target===minimum?'备战 '+extra+' 人':'按入场人数',()=>{
     tier=target===minimum?extra:minimum; groups();
   },'link'));
   host.replaceChildren(choices,summary,header);
+  if (gap && cheapest && picks.length) {
+    const note = el('div','trainingCost',span('','最低单人补练成本'),
+      strong(cheapest.name+' · 约 '+number(cheapest.resin)+' 原粹'),
+      small(cheapest.missing.length?'另缺 '+cheapest.missing.join('、'):cheapest.from+' → '+level+' 级'));
+    header.before(note);
+  }
   if (shortage) host.append(el('p','warn','全部补练后仍差 '+shortage+' 人，请补充符合条件的角色。'));
   if (gap && covered) host.append(small('已有 '+covered+' 人计划练到 '+level+' 级或以上，达标后计入。'));
-  if (candidates.length) host.append(small('按单人库存估算原粹，合并后库存只抵扣一次。相同消耗优先高等级和共用材料。'));
+  if (candidates.length) host.append(small('按单人消耗从低到高排列，合并时库存只抵扣一次。'));
   candidates.forEach(x=>{
     const cost = x.resin?'约 '+number(x.resin)+' 原粹':x.missing.length?'0 原粹 · 缺采集':'材料已备齐';
     const b = button(x.plannedTo?'已计划 '+x.plannedTo+' 级':'＋ 加入养成',()=>addTraining([x.name],offer),'link');
@@ -1838,7 +2064,11 @@ function renderBudget({period:d,count,target,gap,shortage,candidates,ready,level
     host.append(el('div','groupRow',strong(title),el('div','',...(members.length?members:[small('暂无')]))));
   }
 }
-let wizardStep = 0, returnToSync = false;
+let wizardStep = 0, returnToSync = false, wizardRoute = 'offline', wizardImported = false;
+const wizardPaths = {offline:[1,5],good:[1,4,5],game:[1,2,3,4,5]};
+function wizardPath() {
+  return wizardPaths[wizardRoute];
+}
 function connectionHint() {
   if (!env?.setup?.installed) return '安装后即可启动并检测连接。';
   if (env.setup.running && !env.setup.runningTarget) return '请先从系统托盘退出当前的 BetterGI。';
@@ -1895,7 +2125,7 @@ function observeSetup() {
   stopObserving();
   const version = observeVersion;
   const visible = ()=>!ended && version===observeVersion &&
-    (wizardStep===1 || wizardStep===2 || !$('setup').hidden);
+    (wizardStep===2 || !$('setup').hidden);
   if (!visible() || connectionWatch || !mcpConnected() || !env.reason) return;
   observeTimer = setTimeout(async()=>{
     if (!visible()) return;
@@ -1919,43 +2149,61 @@ function renderWizard() {
   const body = $('wizardBody'), step = wizardStep;
   const get = name=>env?.checks.find(r=>r.item===name);
   const connected = mcpConnected(), setup = env?.setup;
-  const size = get('游戏客户区');
   const names = accountNames(), synced = names.length>0;
-  const titles = ['连接 BetterGI-MCP','确认游戏环境','用一句话做计划','同步你的角色资料','从你的角色中开始'];
-  const subtitles = ['连接后，BGI Compass 就能检查游戏状态并执行计划。','没准备好也可以继续，稍后在「准备」中完成设置。',
-    '可选 · 不开启 AI 也能输入「香菱升到 80 级」这样的短句。',
-    '用 GGScanner 扫角色和武器前，先回到大世界。补材料时再按 B 打开背包，用下方自带扫描。',
-    synced?'已同步 '+names.length+' 名角色，点选头像查看养成材料。':'点选头像，查看升到 90 级、天赋 1/8/8 需要的材料。'];
+  const good = wizardRoute==='good';
+  const titles = ['从哪里开始？','连接游戏并检查环境','设置指令解析','同步角色与背包','选择养成角色'];
+  const subtitles = ['随时可在「准备」中切换方式或重开引导。','先处理未通过的项目，也可以稍后再连接。',
+    '本地规则可以识别「香菱升到 80 级」。AI 模型可选。',
+    '扫描角色前回到大世界，扫描背包前按 B 打开背包。',
+    synced?'已同步 '+names.length+' 名角色，点头像查看升到 90 级的材料缺口。':'点头像查看从 1 级到 90 级、天赋 1/8/8 的材料缺口。'];
+  if (step===4 && good) {
+    titles[3] = '导入 GOOD 文件';
+    subtitles[3] = '选择扫描工具导出的 JSON 文件，或查找本机最新文件。';
+  }
+  const path = wizardPath(), position = path.indexOf(step)+1;
   $('wizard').dataset.step = step;
+  $('wizard').dataset.route = wizardRoute;
   $('wizardTitle').textContent = titles[step-1];
   $('wizardSubtitle').textContent = subtitles[step-1];
-  $('stepCount').textContent = step+' / '+titles.length;
-  all('.wizardSteps i').forEach((e,i)=>e.classList.toggle('filled',i<step));
+  $('stepCount').textContent = position+' / '+path.length;
+  all('.wizardSteps i').forEach((e,i)=>{
+    e.hidden = i>=path.length;
+    e.classList.toggle('filled',i<position);
+  });
+  $('wizardPaths').hidden = step!==1;
   $('wizardBack').hidden = step===1;
-  $('wizardRefresh').hidden = step>2;
-  const deferSync = step===4 && !synced;
-  const offline = step===1 && !connected, skipAI = step===3 && !info.ai.ready;
-  $('wizardNext').textContent = returnToSync ? '返回角色同步' : step===5 ? '进入主页' :
-    deferSync ? '稍后再同步' : skipAI ? '跳过这一步' : offline ? '先离线规划' : '继续';
-  $('wizardNext').className = offline || skipAI || deferSync ? 'soft':'primary';
+  $('wizardRefresh').hidden = step!==2;
+  const next = $('wizardNext');
+  next.className = 'primary';
+  next.textContent = [
+    {offline:'选择角色',good:'导入 GOOD',game:'检查游戏环境'}[wizardRoute],
+    returnToSync?'返回角色同步':connected?'继续':'稍后连接',
+    '继续', good && !wizardImported ? '选择 GOOD 文件' : synced?'选择角色':'先选角色',
+    '自定义养成目标'
+  ][step-1];
   if (step===4) {
     $('account').classList.toggle('synced',synced);
+    for (const id of ['accountNext','ggAction','generateGood']) $(id).classList.replace('primary','soft');
+    $('accountGood').hidden = good && !wizardImported;
     if (body.firstElementChild!==$('account')) body.replaceChildren($('account'));
     return;
   }
   body.replaceChildren();
-  if (step===1) {
+  if (step===1) return;
+  if (step===2) {
     if (!setup) {
       body.append(el('p','wizardSummary',env?.reason || '正在检测 BetterGI-MCP…'));
       return;
     }
-    const box = el('div','wizardBox',
-      wizardRow(setup.installed,'BetterGI-MCP',setup.target || '未检测到增强版',setup.installed?'已安装':'待安装'),
-      wizardRow(connected,'控制连接',connected?'已核验增强版进程与连接。':connectionHint(),connected?'已连接':'未连接'));
-    wizardChecks(box);
+    const box = el('div','wizardBox',wizardRow(connected,'BetterGI-MCP',
+      connected?'':connectionHint(),connected?'已连接':setup.installed?'待启动':'待安装'));
     body.append(box);
     const action = connectionAction();
-    if (action) { action.id = 'wizardLaunch'; body.append(action); }
+    if (action) {
+      action.id = 'wizardLaunch';
+      body.append(action);
+      next.className = 'soft';
+    }
     if (get('.NET 8 桌面运行时')?.state==='warn')
       body.append(el('div','runtimeTip',small('缺少 .NET 8 桌面运行时'),externalLink('微软官方下载 ↗',info.dotnetUrl)));
     if (setup.canImport) {
@@ -1963,14 +2211,13 @@ function renderWizard() {
       b.title = '预览来自 '+(setup.source || '其他 BetterGI')+' 的路线与策略';
       body.append(el('div','wizardImport',b,small('来自 '+(setup.source || '其他 BetterGI')+' · 仅新增缺少的文件')));
     }
-  } else if (step===2) {
-    const box = el('div','wizardBox');
+    if (!connected) return;
     wizardChecks(box);
     for (const item of ['游戏客户区','游戏语言','战斗策略']) {
       const row = get(item), ok = row?.state==='ok';
       const tip = item==='游戏语言'?'请将游戏语言设为简体中文。':row?.tip || '请重新检测。';
       const line = wizardRow(ok,item,ok?'':tip,row?.value || '未检测');
-      if (!ok && item==='战斗策略') line.lastChild.replaceWith(setup?.target?subscribeButton():strategyAction());
+      if (!ok && item==='战斗策略') line.lastChild.replaceWith(subscribeButton());
       box.append(line);
     }
     if (goalList().length) {
@@ -1982,28 +2229,37 @@ function renderWizard() {
         box.append(row);
       }
     }
-    body.append(box);
   } else if (step===3) {
     body.append($('aiSettings'));
+    wizardModelAction(false);
   } else {
-    const summary = [connected?'BetterGI-MCP 已连接':'BetterGI-MCP 未连接',
-      size?.state==='ok'?size.value?.split('（')[0] || '窗口已就绪':size?.value?.includes('上次设置')?'游戏未打开':'窗口待确认',info.ai.ready?'AI 已启用':'AI 已关闭'];
-    body.append(el('p','wizardSummary',summary.join('　·　')),el('div','wizardPicks',...(synced?names:topPicks).map(name=>{
-      const b = button(portrait(name),()=>work(()=>finishWizard(name)),'popular');
-      return pickLabel(b,name);
-    })),button('选择其他角色',async()=>{
-      await work(()=>finishWizard());
-      if (!wizardStep && !ended) picker();
-    },'soft'));
+    const picks = el('div','wizardPicks');
+    const search = el('input');
+    search.type = 'search';
+    search.placeholder = '搜索角色';
+    search.setAttribute('aria-label','搜索养成角色');
+    const show = ()=>{
+      const text = search.value.trim();
+      const choices = text ? info.names.filter(n=>n.includes(text)) : synced ? names : topPicks;
+      picks.replaceChildren(...choices.map(name=>pickLabel(
+        button(portrait(name),()=>work(()=>finishWizard(name)),'popular'),name)));
+      if (!choices.length) picks.append(el('p','emptyNote','没有匹配的角色'));
+    };
+    search.oninput = show;
+    show();
+    body.append(search,picks);
   }
 }
 function leaveWizardStep() {
   if (wizardStep===3) {
     $('aiHome').append($('aiSettings'));
     aiFields(info.ai.provider);
+    $('aiSave').className = 'primary';
   } else if (wizardStep===4) {
     loginOpen(false);
     $('accountHome').append($('account'));
+    $('accountGood').hidden = false;
+    for (const id of ['accountNext','ggAction','generateGood']) $(id).classList.replace('soft','primary');
     $('account').classList.remove('synced');
   }
 }
@@ -2015,8 +2271,10 @@ function goToStep(step) {
   document.querySelector('main').scrollTo(0,0);
   focusAfterWork = $('wizardTitle');
 }
-async function beginWizard() {
-  returnToSync = false;
+function beginWizard() {
+  returnToSync = wizardImported = false;
+  wizardRoute = info.workspace.onboardingDone ? 'game' : 'offline';
+  $('wizardPaths').querySelector('[value="'+wizardRoute+'"]').checked = true;
   loginOpen(false);
   stopWatching();
   document.querySelector('header').hidden = $('dock').hidden = true;
@@ -2025,7 +2283,6 @@ async function beginWizard() {
   $('wizard').hidden = false;
   aiFields(info.ai.provider);
   goToStep(1);
-  await refresh();
 }
 function showHome() {
   wizardStep = 0;
@@ -2053,21 +2310,35 @@ function bindWizard() {
   window.addEventListener('focus',()=>{
     // A native file chooser returns focus before dispatching the file change.
     if ($('account').contains(document.activeElement)) return;
-    if ((wizardStep===1 || wizardStep===2 || !$('setup').hidden) && !connectionWatch && !document.querySelector('dialog[open]')) work(refresh);
+    if ((wizardStep===2 || !$('setup').hidden) && !connectionWatch && !document.querySelector('dialog[open]')) work(refresh);
   });
   $('skipWizard').onclick = ()=>work(()=>finishWizard());
   $('reopenWizard').onclick = ()=>work(beginWizard);
-  $('wizardBack').onclick = ()=>work(()=>goToStep(wizardStep-1));
-  $('wizardRefresh').onclick = ()=>work(refresh);
-  $('wizardNext').onclick = ()=>work(async()=>{
-    if (returnToSync) {
-      returnToSync = false;
-      return goToStep(4);
-    }
-    if (wizardStep===5) return finishWizard();
-    goToStep(wizardStep+1);
-    if (wizardStep===2) await refresh();
+  $('wizardPaths').onchange = e=>{
+    wizardRoute = e.target.value;
+    wizardImported = false;
+    renderWizard();
+  };
+  $('wizardBack').onclick = ()=>work(()=>{
+    const previous = returnToSync ? 4 : wizardPath()[wizardPath().indexOf(wizardStep)-1];
+    returnToSync = false;
+    goToStep(previous);
   });
+  $('wizardRefresh').onclick = ()=>work(refresh);
+  $('wizardNext').onclick = async()=>{
+    if (wizardStep===4 && wizardRoute==='good' && !wizardImported) return $('accountFile').click();
+    if (wizardStep===5) {
+      await work(()=>finishWizard());
+      if (!wizardStep && !ended) picker();
+      return;
+    }
+    work(async()=>{
+      const next = returnToSync ? 4 : wizardPath()[wizardPath().indexOf(wizardStep)+1];
+      returnToSync = false;
+      goToStep(next);
+      if (next===2) await refresh();
+    });
+  };
   $('cancelSwitch').onclick = ()=>$('switchDialog').close();
   $('retrySwitch').onclick = ()=>{
     $('switchDialog').close();
@@ -2185,7 +2456,7 @@ function strategyAction() {
   if (env?.setup?.runningTarget) return button('切到 BetterGI',()=>work(()=>api('mcp_focus')),'primary');
   if (env?.setup?.canImport) return button('导入已有策略',()=>work(previewResources),'primary');
   return button('去连接 BetterGI',()=>{
-    if (wizardStep) work(async()=>{ goToStep(1); await refresh(); });
+    if (wizardStep) work(async()=>{ goToStep(2); await refresh(); });
     else openPage('setup','connection');
   },'primary');
 }
@@ -2254,6 +2525,10 @@ function showDiagnosis(d) {
     const head = el('div','fightHead',strong(title),small('第 '+d.step+' / '+d.total+' 步 · '+
       (d.safe_to_retry?'可恢复':'已停止')));
     card.replaceChildren(head,el('p','',d.summary),small(d.user_action));
+    if (id==='runResult') {
+      card.tabIndex = -1;
+      head.append(button('查看准备',()=>openPage('setup'),'soft'));
+    }
     card.dataset.kind = d.kind;
   }
   if (d) $('runResult').scrollIntoView({block:'nearest'});
@@ -2269,10 +2544,12 @@ function renderChecks() {
   $('count').textContent = '必做检查已通过 '+count+' / '+required.length+
     (routes?'　·　另有 '+routes+' 项可选路线未配置':'');
   $('progress').replaceChildren(ring(Math.round(count*100/Math.max(1,required.length))));
-  const steps = ['BetterGI-MCP 与权限','游戏窗口与语言','路线与战斗策略'];
-  const cards = steps.map((name,i)=>el('article','card',el('div','heading',el('h3','',span('num',i+1),name))));
+  const open = $('checks').querySelector('.passed')?.open;
+  const blocked = el('article','card blockers',el('div','heading',el('h3','','需要处理')));
+  const optional = el('article','card optional',el('div','heading',el('h3','','可选设置')));
+  const passed = el('details','card passed',el('summary',''));
+  passed.open = !!open;
   for (const r of rows) {
-    const group = /路线|战斗策略/.test(r.item)?2:/游戏/.test(r.item)?1:0;
     const ok = r.state==='ok';
     const label = el('div','checkLabel',span('',r.item));
     const line = el('div','check',span(ok?'ok':'warn',ok?'✓':r.state==='block'?'!':'–'),label,
@@ -2286,7 +2563,13 @@ function renderChecks() {
       const tip = r.tip || info.errorHints?.[r.code] || '请重新检查';
       line.dataset.state = r.state;
       line.tabIndex = -1;
-      label.append(small(action?connectionHint():instructions[r.item] || tip));
+      const detail = action?connectionHint():instructions[r.item] || tip;
+      const split = detail.indexOf('可点「自动备齐」');
+      if (split>0) {
+        const help = el('details','routeHelp',el('summary','',detail.slice(0,split)),small(detail.slice(split)));
+        help.querySelector('summary').title = '展开手动配置说明';
+        label.append(help);
+      } else label.append(small(detail));
       if (instructions[r.item]) line.append(focusButton());
       if (r.item==='战斗策略') line.append(subscribeButton());
     }
@@ -2295,17 +2578,30 @@ function renderChecks() {
       line.append(fillButton(category));
     }
     if (!ok && r.item==='.NET 8 桌面运行时') line.append(externalLink('微软官方下载 ↗',info.dotnetUrl));
-    cards[group].append(line);
+    if (ok) passed.append(line);
+    else if (r.state==='block' || r.required) blocked.append(line);
+    else optional.append(line);
   }
+  const tools = el('div','checkTools');
   if (env.setup) {
-    cards[0].firstChild.append(button('查看画面核对树脂',()=>work(async()=>{
+    tools.append(button('查看画面核对树脂',()=>work(async()=>{
       const frame = await api('mcp_frame');
       $('gameFrame').src = 'data:'+frame.mimeType+';base64,'+frame.image;
       try { await $('gameFrame').decode(); } catch { throw Error('未能读取游戏画面。'); }
       $('frameDialog').showModal(); focusAfterWork = $('closeFrame');
     }),'soft'));
-    if (env.setup.canImport) cards[2].firstChild.append(
+    if (env.setup.canImport) tools.append(
       button('从其他 BetterGI 导入',()=>work(previewResources),'soft'));
+  }
+  const cards = [blocked,optional].filter(card=>card.childElementCount>1);
+  if (passed.childElementCount>1) {
+    passed.firstChild.textContent = '已通过 '+(passed.childElementCount-1)+' 项检查';
+    cards.push(passed);
+  }
+  if (tools.childElementCount) {
+    const head = cards[0]?.querySelector('.heading');
+    if (head) head.append(tools);
+    else cards.push(tools);
   }
   $('checks').replaceChildren(...cards);
   observeSetup();
@@ -2330,11 +2626,12 @@ async function previewResources() {
   $('resourceDialog').showModal(); focusAfterWork = $('cancelImport');
 }
 function locateCheck() {
-  const line = document.querySelector('.check[data-state=block]') || document.querySelector('.check[data-state=warn]');
+  const line = document.querySelector('#checks .blockers .check');
   if (!line) return;
   if (busy) focusAfterWork = line;
   else line.focus({preventScroll:true});
-  line.scrollIntoView({block:'nearest',behavior:reducedMotion.matches?'instant':'smooth'});
+  if (line.getBoundingClientRect().bottom>document.querySelector('main').getBoundingClientRect().bottom)
+    line.scrollIntoView({block:'nearest',behavior:reducedMotion.matches?'instant':'smooth'});
 }
 function stopWatching() {
   if (!connectionWatch) return;
@@ -2350,7 +2647,7 @@ function stopWatching() {
 function watchConnection() {
   stopWatching();
   stopObserving();
-  if (ended || ($('setup').hidden && wizardStep!==1)) return;
+  if (ended || ($('setup').hidden && wizardStep!==2)) return;
   const watch = connectionWatch = {checking:false,controller:new AbortController(),deadline:Date.now()+30000};
   for (const launch of all('.mcpStart')) {
     launch.disabled = true;
@@ -2363,7 +2660,7 @@ function watchConnection() {
   };
   watch.interval = setInterval(async()=>{
     if (watch!==connectionWatch) return;
-    if (ended || ($('setup').hidden && wizardStep!==1)) return stopWatching();
+    if (ended || ($('setup').hidden && wizardStep!==2)) return stopWatching();
     if (Date.now()>=watch.deadline) return expire();
     if (watch.checking || busy || document.querySelector('dialog[open]')) return;
     watch.checking = true;
@@ -2455,6 +2752,7 @@ function bindUpdate() {
     work(()=>requestUpdate('install',{confirmed:true}));
   };
   $('updateRestart').onclick = ()=>work(async()=>{
+    if (!canLeaveScans()) return;
     await api('update_restart');
     stopBackground();
     sessionStorage.removeItem('desk');
@@ -2506,21 +2804,60 @@ async function template() {
   $('export').disabled = false;
 }
 
+// A prepared token is single-use. Only a fresh preview + prepare can re-arm execution.
+let reviewTimer, reviewDeadline = 0, reviewStarted = 0, submitting = false;
+function invalidateReview(message) {
+  clearInterval(reviewTimer);
+  reviewDeadline = 0;
+  $('reviewClock').textContent = '需核验';
+  $('reviewClock').classList.add('warn');
+  $('reviewStatus').textContent = message;
+  $('agree').disabled = $('approve').disabled = true;
+  $('recheck').hidden = false;
+  $('approve').hidden = true;
+  if (busy) focusAfterWork = $('recheck');
+  else $('recheck').focus({preventScroll:true});
+}
+function tickReview() {
+  if (!reviewDeadline || submitting || !$('review').open) return false;
+  // Use wall time across sleep and monotonic time across system clock adjustments.
+  const remaining = Math.ceil(Math.min(reviewDeadline-Date.now(),60000-(performance.now()-reviewStarted))/1000);
+  if (remaining<=0) {
+    invalidateReview('确认已过期，请重新核验');
+    return false;
+  }
+  if (current.plan.mode==='stygian' && !stygianStatus().canRun) {
+    invalidateReview('幽境已停止排入，请返回活动查看排期。');
+    return false;
+  }
+  $('reviewClock').textContent = '剩余 '+remaining+' 秒';
+  $('reviewClock').classList.toggle('warn',remaining<=10);
+  $('approve').disabled = !$('agree').checked;
+  return true;
+}
 async function prepare() {
   const expected = selection;
+  const dialog = $('review');
+  if (dialog.open) $('reviewStatus').textContent = '正在重新核验任务、策略与树脂…';
   await preview(command,true);
-  if (env?.reason) { openPage('setup'); await refresh(); locateCheck(); return; }
+  if (env?.reason) {
+    if (dialog.open) dialog.close();
+    openPage('setup'); await refresh(); locateCheck(); return;
+  }
   if (current.reason || !$('task').value || selection!==expected) throw Error('今日任务有变化，请重新选择。');
   const index = current.tasks.indexOf(expected);
   if (index<0) throw Error('今日任务有变化，请重新选择。');
   const collect = $('collect').checked;
-  approval = await api('prepare',{ticket,index,rounds,collect});
+  const started = performance.now(), deadline = Date.now()+60000;
+  const verified = await api('prepare',{ticket,index,rounds,collect});
   const task = current.plan.tasks[index];
   const cost = originalCost(task.kind);
-  if (approval.rounds!==rounds || approval.collect!==collect ||
-      approval.equivalent!==(condensed?60:cost*rounds) || current.plan.budget.round?.resin*rounds!==approval.equivalent ||
-      approval.resin!==(condensed?'condensed':'original') || approval.limit!==(condensed?1:cost*rounds))
+  if (verified.rounds!==rounds || verified.collect!==collect ||
+      verified.equivalent!==(condensed?60:cost*rounds) || current.plan.budget.round?.resin*rounds!==verified.equivalent ||
+      verified.resin!==(condensed?'condensed':'original') || verified.limit!==(condensed?1:cost*rounds))
     throw Error('本次上限已变化，请重新核对。');
+  if (verified.task!==expected) throw Error('今日任务有变化，请重新选择。');
+  approval = verified;
   if (task.kind==='domain') {
     if (approval.task!==task.domain+' · '+task.group) throw Error('今日任务有变化，请重新选择。');
     $('reviewTask').replaceChildren(domainLabel(task));
@@ -2537,31 +2874,53 @@ async function prepare() {
   $('reviewCost').replaceChildren(art(resinIcon(approval.resin),label),label);
   $('reviewCost').title = '本次上限按自然恢复折合约 '+
     number(Math.round(approval.equivalent*100/current.plan.budget.dailyResin)/100)+' 天';
-  $('agree').checked = false; $('approve').disabled = true;
-  $('review').showModal();
+  $('agree').checked = $('agree').disabled = false;
+  $('approve').disabled = $('recheck').hidden = true;
+  $('approve').hidden = false;
+  $('reviewStatus').textContent = '';
+  if (!dialog.open) dialog.showModal();
+  else focusAfterWork = $('agree');
+  clearInterval(reviewTimer);
+  reviewStarted = started;
+  reviewDeadline = deadline;
+  if (tickReview()) reviewTimer = setInterval(tickReview,250);
 }
 function execute() {
-  if (!approval || !$('agree').checked || !$('review').open || busy) return;
+  if (!approval || !$('agree').checked || busy || !tickReview()) return;
   const {task,...review} = approval;
   const body = {ticket,...review,confirmed:true};
-  $('review').close();
-  approval = ticket = null;
-  condensed = false; rounds = 1; $('collect').checked = false; env = null; controls();
-  $('budget').removeAttribute('title');
   work(async()=>{
+    if (!tickReview()) return;
+    submitting = true;
+    clearInterval(reviewTimer);
+    $('agree').disabled = $('approve').disabled = $('cancel').disabled = true;
+    $('reviewClock').textContent = '执行中';
+    $('reviewStatus').textContent = '正在等待执行结果，请勿重复提交。按 F12 可急停。';
     try {
       showDiagnosis(null);
       const result = await api('execute',body);
+      $('review').close();
+      approval = ticket = null;
+      condensed = false; rounds = 1; $('collect').checked = false; env = null;
+      $('budget').removeAttribute('title');
+      focusAfterWork = $('setupLink');
       toast(result.message);
     } catch (err) {
-      if (err.diagnosis) {
+      ticket = null;
+      if (['APPROVAL_INVALID','STALE_PREVIEW'].includes(err.code)) {
+        invalidateReview('确认已过期，请重新核验');
+      } else if (err.diagnosis) {
+        $('review').close();
         showDiagnosis(err.diagnosis);
+        focusAfterWork = $('runResult');
         toast('第 '+err.diagnosis.step+'/'+err.diagnosis.total+' 步暂停');
-      } else report(err,'请先核对游戏状态。');
+      } else invalidateReview(explain(err)+' 请先核对游戏状态，再重新核验。');
     } finally {
-      queueProgress(0);
+      submitting = false;
+      $('cancel').disabled = false;
+      if (!$('review').open) queueProgress(0);
     }
-  });
+  },'',true);
 }
 function importSchedule(files) {
   work(async()=>{
@@ -2779,13 +3138,15 @@ async function submitCommand(text, answer = '') {
     if (followUp) focusAfterWork = $('answer');
   }
 }
+function wizardModelAction(modified) {
+  $('aiSave').className = modified?'primary':'soft';
+  $('wizardNext').textContent = modified?'跳过设置':'继续';
+  $('wizardNext').className = modified?'soft':'primary';
+}
 function aiStatus(message,error=false) {
   $('aiStatus').textContent = message;
   $('aiStatus').dataset.error = error;
-  if (wizardStep===3 && message==='保存后生效') {
-    $('wizardNext').textContent = '跳过这一步';
-    $('wizardNext').className = 'soft';
-  }
+  if (wizardStep===3 && message==='保存后生效') wizardModelAction(true);
 }
 function modelChoices(names) {
   const menu = $('modelList');
@@ -2833,6 +3194,7 @@ function aiFields(provider) {
   $('aiClear').hidden = !cfg.hasKey;
   $('aiActions').hidden = off && same && !cfg.hasKey;
   $('aiSave').hidden = off && same;
+  if (wizardStep===3) wizardModelAction(!same);
   aiStatus(!same ? '保存后生效' : off ? '已关闭，仍保留本机 Key' :
     cfg.ready ? '已启用' : '设置未完成，暂用规则解析');
 }
@@ -2848,10 +3210,6 @@ async function saveAI() {
   info.aiRevision++;
   if (followUp) dismissAI();
   aiFields(info.ai.provider);
-  if (wizardStep===3) {
-    $('wizardNext').textContent = '继续';
-    $('wizardNext').className = 'primary';
-  }
 }
 function bindAI() {
   $('modelList').onchange = ()=>{
@@ -2933,6 +3291,7 @@ function bindAI() {
   },'预览中…');
 }
 function cancelReview() {
+  if (busy || submitting) return;
   $('review').close();
   $('run').focus({preventScroll:true});
 }
@@ -2942,15 +3301,16 @@ function dialogButtons(dialog) {
       (x.matches('summary') || !x.closest('details:not([open])')));
 }
 function dialogKeys(e) {
-  const dialog = document.querySelector('dialog[open]');
+  const dialog = document.activeElement.closest('dialog[open]') || all('dialog[open]').at(-1);
   if (!dialog) return;
   if (e.key==='Enter' && dialog===$('review')) {
     e.preventDefault();
     if (!busy && !e.isComposing && e.target===$('cancel')) cancelReview();
+    if (!busy && !e.isComposing && !e.repeat && e.target===$('recheck')) $('recheck').click();
     return;
   }
   if (e.isComposing) return;
-  if (e.key==='Escape' || (e.key==='F12' && dialog===$('scanner') && scanSession?.auto)) {
+  if (e.key==='Escape' || (e.key==='F12' && dialog===$('scanner') && scanSession?.running)) {
     e.preventDefault();
     if (busy) return;
     if (dialog===$('review')) cancelReview();
@@ -3009,6 +3369,7 @@ function bind() {
   $('poolAdd').onclick = ()=>picker(true);
   $('find').oninput = grid;
   $('artifacts').querySelector('.close').onclick = ()=>$('artifacts').close();
+  $('artifactDone').onclick = ()=>$('artifacts').close();
   $('picker').querySelector('.close').onclick = ()=>$('picker').close();
   bindAccount(); bindInstall();
   $('goal').oninput = ()=>{
@@ -3050,12 +3411,16 @@ function bind() {
     toast('报告已保存至 '+result.path);
   });
   $('run').onclick = ()=>work(prepare);
+  $('recheck').onclick = ()=>work(prepare);
+  $('review').oncancel = event=>{ event.preventDefault(); cancelReview(); };
   $('cancel').onclick = cancelReview;
   $('review').onclose = ()=>{
     if ($('review').open) return;
+    clearInterval(reviewTimer);
+    reviewDeadline = 0;
     approval = null; $('agree').checked = false; $('approve').disabled = true;
   };
-  $('agree').onchange = ()=>$('approve').disabled = !$('agree').checked;
+  $('agree').onchange = tickReview;
   $('approve').onclick = execute;
   $('refresh').onclick = ()=>work(refresh);
   $('cancelImport').onclick = ()=>$('resourceDialog').close();
@@ -3112,13 +3477,16 @@ function bind() {
   });
   media.onchange = theme;
   $('exit').onclick = ()=>work(async()=>{
+    if (!canLeaveScans()) return;
     await api('exit'); stopBackground();
     sessionStorage.removeItem('desk'); toast('已退出 BGI Compass'); window.close();
   });
 }
 function stopBackground() {
   ended = true;
+  keepScan(scanSession);
   clearInterval(heartbeat);
+  clearInterval(reviewTimer);
   for (const id of [timer,scanTimer,labelTimer,dateTimer,poolTimer,installTimer,ggTimer,updateTimer,scanSession?.timer])
     clearTimeout(id);
   scanSession = null;
@@ -3154,12 +3522,12 @@ async function start() {
     catch (err) { report(err,'草稿恢复失败。'); }
   }
   if (!current) { renderPlan(); activities(); }
-  if (info.workspace.onboardingDone!==true) await beginWizard();
+  if (info.workspace.onboardingDone!==true) beginWizard();
   else showHome();
   queueProgress(0);
   window.addEventListener('focus',()=>queueProgress());
   document.addEventListener('visibilitychange',()=>{
-    if (!document.hidden) queueProgress();
+    if (!document.hidden) { tickReview(); queueProgress(); }
     // Opening the verification tab hides this page before the API can reply.
     else if ($('login').open && !qrSession?.verification && $('login').dataset.phase!=='syncing') loginOpen(false);
   });

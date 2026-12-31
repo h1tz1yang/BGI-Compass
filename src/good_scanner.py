@@ -2,7 +2,8 @@
 import base64
 import hashlib
 from functools import lru_cache
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
+from copy import deepcopy
 import json
 import os
 import math
@@ -12,10 +13,12 @@ from pathlib import Path
 import re
 import subprocess
 import unicodedata
+import weakref
 
 from src import good
 from src import good_import
 from src.good_import import CAPS
+from src.offline import unique_keys
 from src import service
 
 
@@ -105,12 +108,66 @@ $rows = foreach ($line in $result.Lines) {
 _session = threading.local()
 
 
+def _terminate(proc):
+    # TerminateProcess can race with normal exit (including a broken pipe).
+    try:
+        proc.kill()
+    except OSError:
+        with suppress(OSError):
+            proc.terminate()
+
+
+def _reap(proc):
+    """Also used at interpreter exit. One broken pipe must not strand the other."""
+    try:
+        try:
+            if proc.poll() is None:
+                _terminate(proc)
+            proc.wait(timeout=2)
+        except (OSError, subprocess.SubprocessError):
+            _terminate(proc)
+            with suppress(OSError, subprocess.SubprocessError):
+                proc.wait(timeout=2)
+    finally:
+        for pipe in (proc.stdin, proc.stdout):
+            if pipe is not None:
+                with suppress(OSError, ValueError):
+                    pipe.close()
+
+
+def _decode_reply(line, mode):
+    if mode == 'grid':
+        raw = base64.b64decode(line.strip(), validate=True)
+        if len(raw) != 480*270*4:
+            raise ValueError('OCR grid')
+        return raw
+    data = json.loads(line, object_pairs_hook=unique_keys)
+    rows = data['rows'] if mode == 'frame' else data
+    sides = ('left', 'right') if mode == 'frame' else ('left', 'right', 'card', 'mora', 'capacity')
+    if type(rows) is not list or any(type(r) is not dict or r.get('side') not in sides or
+            type(r.get('text')) is not str or type(r.get('y')) is not int for r in rows):
+        raise ValueError('OCR rows')
+    if mode == 'frame' and ('strip' in data or any('命之座' in clean(r['text']) for r in rows if r['side']=='left')):
+        strip = data.get('strip')
+        pixels = base64.b64decode(strip, validate=True) if type(strip) is str else b''
+        if len(pixels) != 280*425*4:
+            raise ValueError('OCR strip')
+        data['strip'] = pixels
+    return data
+
+
+class _OCRSetupError(RuntimeError):
+    """Known, non-retryable configuration reported by the fixed script."""
+
+
 class OCRWorker:
     """Single caller under scan_lock. A watchdog covers both pipe reads and writes."""
     def __init__(self, stop=None, timeout=14):
         self.stop = stop or threading.Event()
         self.timeout = timeout
         self.proc = None
+        self._cleanup = None
+        self._closing = threading.Event()
         self.lock = threading.Lock()
 
     @contextmanager
@@ -122,35 +179,42 @@ class OCRWorker:
             del _session.worker
 
     def close(self):
-        with self.lock:
-            self._discard()
+        self._closing.set()
+        try:
+            with self.lock:
+                self._discard()
+        finally:
+            self._closing.clear()
 
     def _discard(self):
-        proc, self.proc = self.proc, None
-        if proc is not None:
-            if proc.poll() is None:
-                proc.kill()
-            proc.wait(timeout=2)
-            proc.stdin.close()
-            proc.stdout.close()
+        cleanup, self._cleanup, self.proc = self._cleanup, None, None
+        if cleanup:
+            cleanup()
 
-    def _watch(self, proc, done):
+    def _cancelled(self):
+        return self.stop.is_set() or self._closing.is_set()
+
+    def _watch(self, proc, done, interrupted):
         deadline = time.monotonic() + self.timeout
         while not done.wait(.05):
-            if self.stop.is_set() or time.monotonic() >= deadline:
-                proc.kill()
+            if self._cancelled() or time.monotonic() >= deadline:
+                interrupted.set()
+                _terminate(proc)
                 return
 
     def _exchange(self, packet, mode):
+        if self.proc is not None and self.proc.poll() is not None:
+            self._discard()
         if self.proc is None:
             exe = Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
             encoded = base64.b64encode(_OCR.encode('utf-16-le')).decode('ascii')
             self.proc = subprocess.Popen([exe, '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
                                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                          creationflags=subprocess.CREATE_NO_WINDOW)
+            self._cleanup = weakref.finalize(self, _reap, self.proc)
         proc = self.proc
-        done = threading.Event()
-        watchdog = threading.Thread(target=self._watch, args=(proc, done), daemon=True)
+        done, interrupted = threading.Event(), threading.Event()
+        watchdog = threading.Thread(target=self._watch, args=(proc, done, interrupted), daemon=True)
         watchdog.start()
         try:
             try:
@@ -159,44 +223,38 @@ class OCRWorker:
                 line = proc.stdout.readline(2*1024*1024)
             except OSError:
                 line = b''
-            if not line.endswith(b'\n'):
-                code = proc.wait(timeout=1)
-                if code == 3:
-                    raise RuntimeError('未安装 Windows 简体中文 OCR，请在语言选项中添加中文光学字符识别。')
-                if code == 4:
-                    raise RuntimeError('请将游戏客户区设为 16∶9。')
-                raise OSError('OCR worker stopped')
-            if mode == 'grid':
-                return base64.b64decode(line.strip(), validate=True)
-            data = json.loads(line)
-            rows = data['rows'] if mode == 'frame' else data
-            if not isinstance(rows, list) or any(not isinstance(r, dict) or
-                    not {'side','text','y'} <= r.keys() for r in rows):
-                raise ValueError('OCR protocol')
-            return data
         finally:
             done.set()
             watchdog.join()
+        if interrupted.is_set():
+            raise TimeoutError
+        if not line.endswith(b'\n'):
+            code = proc.wait(timeout=1)
+            if code == 3:
+                raise _OCRSetupError('未安装 Windows 简体中文 OCR，请在语言选项中添加中文光学字符识别。')
+            if code == 4:
+                raise _OCRSetupError('请将游戏客户区设为 16∶9。')
+            raise OSError('OCR worker stopped')
+        return _decode_reply(line, mode)
 
     def request(self, image, mode='frame', point=(0,0)):
         packet = f'{mode}|{point[0]}|{point[1]}|{image}\n'.encode('ascii')
         with self.lock:
             for attempt in range(2):
-                if self.stop.is_set():
+                if self._cancelled():
                     self._discard()
                     raise ValueError('已停止扫描。')
                 try:
                     data = self._exchange(packet, mode)
-                    if self.stop.is_set():
+                    if self._cancelled():
                         raise OSError('cancelled')
                     return data
-                except RuntimeError as exc:
+                except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as exc:
                     self._discard()
-                    raise ValueError(str(exc)) from None
-                except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
-                    self._discard()
-                    if self.stop.is_set():
+                    if self._cancelled():
                         raise ValueError('已停止扫描。') from None
+                    if isinstance(exc, _OCRSetupError):
+                        raise ValueError(str(exc)) from None
                     if attempt:
                         raise ValueError('文字识别中断或超时，已重试。请检查 Windows OCR 和 PowerShell。') from None
 
@@ -215,7 +273,7 @@ def recognize(image):
     if any('命之座' in clean(r['text']) for r in rows if r['side']=='left') and not any(
             re.search(r'等级|普通攻击|精炼|[Ll][Vv]|生命值|圣遗物|[0-9]级', r['text'])
             for r in rows if r['side']=='right'):
-        nodes = detect_nodes(base64.b64decode(data['strip']))
+        nodes = detect_nodes(data['strip'])
         if sum(v is not None for v in nodes) >= 4:
             rows.append(dict(side='nodes', y=0, text='', states=nodes))
     return rows
@@ -539,15 +597,24 @@ class AutoScan:
         with self.lock:
             if not self.stop.is_set():
                 self.message = message
+                if self.items:
+                    self.message += ' 已保留本次读取的条目，可继续手动翻页或核对后导入。'
                 self.can_relaunch_admin = can_relaunch_admin
                 self.stop.set()
+
+    def remember(self, item):
+        # Cancellation and the final offset read must see the same immutable prefix.
+        with self.lock:
+            if not self.stop.is_set():
+                self.name = item['name']
+                self.items.append(item)
 
     def status(self, offset=0):
         with self.lock:
             self.deadline = time.monotonic()+12
             return dict(done=self.stop.is_set(), message=self.message, name=self.name,
                         canRelaunchAdmin=self.can_relaunch_admin,
-                        tab=self.tab, observations=self.items[offset:])
+                        tab=self.tab, observations=deepcopy(self.items[offset:]))
 
     def guard(self):
         while not self.stop.wait(.03):
@@ -591,6 +658,10 @@ class AutoScan:
     def collect(self):
         seen = set()
         item = self.preflight(self.frame)
+        if item and item['kind'] in TABS[1:] and 'name' not in item.get('review', []):
+            # A scan can resume on the weapon/talent page. Keep this frame even
+            # if navigating back to attributes is subsequently interrupted.
+            self.remember(item)
         for _ in range(AUTO_LIMIT):
             if self.stop.is_set():
                 return
@@ -605,9 +676,8 @@ class AutoScan:
             if item['name'] in seen:
                 self.finish('角色已重复，已停止扫描。请核对是否已扫完，若未翻页请检查权限。')
                 return
-            self.name = item['name']
-            seen.add(self.name)
-            self.items.append(item)
+            self.remember(item)
+            seen.add(item['name'])
             empty = 0
             for tab in TABS[1:]:
                 if not self.move(tab):
@@ -617,6 +687,8 @@ class AutoScan:
                     return
                 if item and (item['name']!=self.name or item['kind']!=tab):
                     raise ValueError('角色或页签未按预期切换，请检查游戏窗口和输入权限。')
+                if item:
+                    self.remember(item)
                 if (not item or (tab=='constellation' and item.get('constellation') is None)
                         or (tab=='talent' and not any(item.get('talents', [])))):
                     empty += 1
@@ -625,8 +697,6 @@ class AutoScan:
                         return
                 else:
                     empty = 0
-                if item:
-                    self.items.append(item)
             if len(seen)>=AUTO_LIMIT:
                 self.finish('已达到扫描人数上限。')
                 return
@@ -952,7 +1022,8 @@ class BagScan(AutoScan):
     def __init__(self, targets=None, *, force=False):
         super().__init__(force=force)
         self.tab = 'mora'
-        self.targets = targets
+        # A cancelled job must not consume the caller's target list for a retry.
+        self.targets = None if targets is None else {tab:set(names) for tab,names in targets.items()}
         self.page = 0
         self.found = {}
         self.unread = 0
@@ -968,20 +1039,21 @@ class BagScan(AutoScan):
 
     def remember(self, item):
         name = item['name']
-        if self.targets is not None and name not in self.targets[self.tab]:
-            return
-        old = self.found.get(name)
-        def confirmed(row):
-            return row['quantity'] is not None and not row.get('review')
-        if old and (confirmed(old) or not confirmed(item)):
-            return
+        def quality(row):
+            if row['quantity'] is None:
+                return 0
+            return 1 if row.get('review') else 2
+
         with self.lock:
-            if self.stop.is_set():
+            if self.stop.is_set() or (self.targets is not None and name not in self.targets[self.tab]):
+                return
+            old = self.found.get(name)
+            if old and quality(old) >= quality(item):
                 return
             self.name = name
             self.found[name] = item
             self.items.append(item)
-            if self.targets is not None and confirmed(item):
+            if self.targets is not None and quality(item) == 2:
                 self.targets[self.tab].discard(name)
 
     def grid(self, reader):
@@ -1123,6 +1195,56 @@ class BagScan(AutoScan):
         self.finish(message)
 
 
+def _merge_reviewed(rows):
+    """Join complementary review rows without treating a blank as a correction.
+
+    Keep one reviewed value per field. Conflicting fragments need human review.
+    Never combine fields from different weapons or infer missing values from defaults.
+    """
+    merged = {}
+    weapon_fields = {'weaponLevel','weaponCap','refinement','lock'}
+    char_fields = {'name','level','cap','talents','constellation','weapon'} | weapon_fields
+    for row in rows:
+        if type(row) is not dict or type(row.get('name')) is not str:
+            raise ValueError('扫描条目无效，请重新核对。')
+        material = 'quantity' in row
+        if not row.keys() <= ({'name','quantity'} if material else char_fields):
+            raise ValueError('扫描条目含未核对的字段，请重新核对。')
+        if row.keys() & weapon_fields and type(row.get('weapon')) is not str:
+            raise ValueError('武器信息缺少名称，请核对后再导入。')
+        key = (material, row['name'])
+        if key not in merged:
+            merged[key] = row.copy()
+            continue
+        old = merged[key]
+        if material:
+            if None in (row['quantity'], old['quantity']):
+                if old['quantity'] is None:
+                    old['quantity'] = row['quantity']
+                continue
+            raise ValueError('材料数量重复，请核对后只保留一项。')
+        if old.get('weapon') != row.get('weapon') and old.get('weapon') and row.get('weapon'):
+            raise ValueError('同一角色有不同武器，请核对后只保留一件。')
+        if row == old:
+            raise ValueError('角色条目重复，请核对后只保留一项。')
+        for field, value in row.items():
+            if value is None:
+                continue
+            prior = old.get(field)
+            if prior is None:
+                old[field] = value
+            elif field == 'talents' and type(prior) is list and type(value) is list and len(prior)==len(value)==3:
+                combined = []
+                for a,b in zip(prior,value):
+                    if a is not None and b is not None and (type(a) is not type(b) or a != b):
+                        raise ValueError('同一角色的天赋结果有冲突，请手动核对。')
+                    combined.append(a if a is not None else b)
+                old[field] = combined
+            elif type(prior) is not type(value) or prior != value:
+                raise ValueError('同一角色的扫描结果有冲突，请手动核对。')
+    return list(merged.values())
+
+
 def generate(rows, workspace):
     """Build a partial GOOD v1 snapshot only from reviewed values."""
     def check(ok):
@@ -1134,10 +1256,10 @@ def generate(rows, workspace):
         return good_import.check_stage(level, CAPS.index(cap))
 
     check(type(rows) is list and 0 < len(rows) <= 600)
+    rows = _merge_reviewed(rows)
     keys = {group:{v:k for k,v in table.items()} for group,table in good_import.KEYS.items()}
     chars, weapons, materials = [], [], {}
     for row in rows:
-        check(type(row) is dict and type(row.get('name')) is str)
         name = row['name']
         if 'quantity' in row:
             key = good.display_keys().get(name)

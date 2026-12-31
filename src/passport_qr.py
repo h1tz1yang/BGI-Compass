@@ -114,7 +114,11 @@ class Login:
 
     def _ensure_verification_time(self, seconds):
         state = self.current
-        deadline = time.monotonic() + min(seconds, VERIFY_TTL)
+        now = time.monotonic()
+        # Allow a full attempt near expiry, but repeated clicks must not keep a
+        # confirmed login alive indefinitely.
+        limit = state.setdefault('verify_limit', now + VERIFY_TTL + min(MIN_PAGE_TTL, VERIFY_TTL))
+        deadline = min(now + min(seconds, VERIFY_TTL), limit)
         if state.get('deadline', 0) >= deadline:
             return
         if self.timer:
@@ -131,22 +135,35 @@ class Login:
             self.cancel(state['id'])
             return dict(status='expired')
         if state['phase'] == 'verifying':
-            return dict(status='verifying', expiresIn=remaining)
+            page = state.get('page')
+            if page and page.available():
+                return dict(status='verifying', expiresIn=remaining)
+            if page:
+                state.pop('page').close()
+            state['phase'] = 'verification_required'
+            message = '验证页已失效，请重新打开并手动完成验证。'
         return dict(status='verification_required', code='CAPTCHA_1034', step=state['step'],
                     expiresIn=remaining, message=message or '米游社需要安全验证（1034），请本人在浏览器中手动完成验证后继续同步。')
 
     def begin_verification(self, qr_id: str) -> dict:
         """Called only by the user's explicit verification action, never by a poll."""
         with self.lock:
-            if self.phase(qr_id) not in ('verification_required', 'verifying'):
-                return dict(status='expired')
-            if self._verification_status()['status'] == 'expired':
+            phase = self.phase(qr_id)
+            if phase in ('opening', 'syncing'):
+                return dict(status=phase)
+            if phase not in ('verification_required', 'verifying'):
                 return dict(status='expired')
             state = self.current
-            self._ensure_verification_time(MIN_PAGE_TTL)
-            old_page = state.pop('page', None)
+            old_page = state.get('page')
             if old_page:
-                old_page.close()
+                # Atomically retire the old callback, or let the next poll take
+                # an already accepted result. Never open a second challenge for it.
+                if not old_page.close(unless_submitted=True):
+                    return self._verification_status()
+                state.pop('page')
+            if self.phase(qr_id) == 'expired':
+                return dict(status='expired')
+            self._ensure_verification_time(MIN_PAGE_TTL)
             state['phase'] = 'opening'
         try:
             gt, challenge = mhy_verify.create_challenge(state['cookie'], state['device'])
@@ -154,7 +171,7 @@ class Login:
                 if self.current is not state or time.monotonic() >= state['deadline']:
                     self.cancel(qr_id)
                     return dict(status='expired')
-                state['page'] = page = mhy_verify.VerifyPage(gt, challenge)
+                state['page'] = page = mhy_verify.VerifyPage(gt, challenge, deadline=state['deadline'])
             if not webbrowser.open_new_tab(page.url):
                 raise OSError
             with self.lock:
@@ -162,9 +179,10 @@ class Login:
                     self.cancel(qr_id)
                     return dict(status='expired')
                 self._ensure_verification_time(MIN_PAGE_TTL)
+                page.extend(state['deadline'])
                 state['phase'] = 'verifying'
                 return self._verification_status()
-        except Exception:
+        except Exception as exc:
             with self.lock:
                 if self.current is not state:
                     return dict(status='expired')
@@ -172,11 +190,16 @@ class Login:
                 if page:
                     page.close()
                 state['phase'] = 'verification_required'
+                if isinstance(exc, mhy_verify.VerificationError):
+                    return self._verification_status('未能获取安全验证，请检查网络后重新打开验证页并手动完成。')
                 return self._verification_status('无法打开验证页面，请检查网络及默认浏览器后重试。')
 
     def phase(self, qr_id: str) -> str:
         with self.lock:
             if self.current and self.current['id'] == qr_id:
+                if time.monotonic() >= self.current.get('deadline', math.inf):
+                    self.cancel(qr_id)
+                    return 'expired'
                 return self.current['phase']
             return 'expired'
 
@@ -213,13 +236,13 @@ class Login:
             phase = self.phase(qr_id)
             if phase in ('opening', 'syncing'):
                 return dict(status=phase)
-            if phase == 'expired' or time.monotonic() >= self.current['deadline']:
-                self.cancel(qr_id)
+            if phase == 'expired':
                 return dict(status='expired')
             if phase == 'verification_required':
                 return self._verification_status()
             if phase == 'verifying':
-                values = self.current['page'].take()
+                page = self.current.get('page')
+                values = page.take() if page else None
                 if not values:
                     return self._verification_status()
                 self.current.pop('page').close()
@@ -274,7 +297,8 @@ class Login:
         qr_id, cookie, device = state['id'], state['cookie'], state['device']
 
         def active():
-            return self.phase(qr_id) == 'syncing' and time.monotonic() < state.get('deadline', math.inf)
+            with self.lock:
+                return self.current is state and self.phase(qr_id) == 'syncing'
 
         try:
             header = None
@@ -283,6 +307,8 @@ class Login:
                     self.cancel(qr_id)
                     return dict(status='expired')
                 header = mhy_verify.submit_verification(cookie, device, *values)
+                if not active():
+                    return dict(status='expired')
             chars, masked = mhy_sync.collect(cookie, desk.workspace, device=device, active=active,
                                              progress=state['progress'], challenge_header=header)
             with self.lock:
@@ -299,14 +325,23 @@ class Login:
                     return dict(status='expired')
                 if isinstance(exc, mhy_verify.VerificationError):
                     state['phase'] = 'verification_required'
-                    return self._verification_status(str(exc))
+                    return self._verification_status(mhy_verify.FAILURE)
                 if exc.code != 'CAPTCHA_1034' or not exc.step:
                     self.cancel(qr_id)
+                    if values and exc.code not in ('ACCOUNT_SAVE_FAILED', 'ACCOUNT_RECOVERY_REQUIRED'):
+                        # A post-verification failure may originate in transport
+                        # code with access to all three callback fields.
+                        return dict(status='error', code='SYNC_FAILED',
+                                    message='手动验证后同步未完成，请检查网络和角色展示设置后重新扫码。')
                     return dict(status='error', code=exc.code or 'SYNC_FAILED', message=str(exc))
                 state.update(phase='verification_required', step=exc.step)
                 if 'deadline' not in state:
                     self._ensure_verification_time(VERIFY_TTL)
-                return self._verification_status()
+                return self._verification_status('米游社再次要求安全验证（1034），请重新打开验证页并手动完成。'
+                                                 if values else None)
         except Exception:
-            self.cancel(qr_id)
+            with self.lock:
+                if not active():
+                    return dict(status='expired')
+                self.cancel(qr_id)
             return dict(status='error', message='登录成功，但同步或保存角色数据失败，请重试。')

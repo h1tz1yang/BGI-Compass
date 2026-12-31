@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import http.client
+from itertools import islice
 import json
 import re
 import secrets
@@ -72,12 +73,15 @@ def request_data(url: str, cookie: str, device: str, payload: dict | None = None
     if len(raw) > LIMIT:
         raise SyncError(f'{label}响应过大。')
     try:
-        result = json.loads(raw.decode('utf8'), object_pairs_hook=offline.unique_keys)
+        # An absurdly long integer in an optional relic property must not make
+        # Python reject the entire detail batch. Required values still fail validation.
+        result = json.loads(raw.decode('utf8'), object_pairs_hook=offline.unique_keys,
+                            parse_int=(lambda s: int(s) if len(s) <= 64 else None) if step == 'detail' else int)
     except (ValueError, RecursionError):
         raise SyncError(f'{label}返回格式异常，请稍后重试。') from None
     if type(result) is not dict:
         raise SyncError(f'{label}返回格式异常，请稍后重试。')
-    if result.get('retcode') == 1034 and not verification:
+    if type(result.get('retcode')) is int and result['retcode'] == 1034 and not verification:
         if step in ('list', 'detail'):
             message = f'米游社登录已确认，但查询角色战绩（{step}）时触发了安全验证（1034）。'
         else:
@@ -104,13 +108,16 @@ def read_list(url: str, cookie: str, device: str, payload: dict | None = None, *
 
 
 def equipped_relics(rows: object, properties: dict | None = None) -> list[dict]:
+    """Sanitize each optional field independently. Only canonical pieces reach the workspace."""
     def obj(value):
         return value if type(value) is dict else {}
 
     def stat(raw):
         prop = obj(raw)
         key = prop.get('property_type')
-        meta = obj(obj(properties).get(str(key))) if type(key) in (str,int) else {}
+        if type(key) is int and 0 <= key <= 2**31-1:
+            key = str(key)
+        meta = obj(obj(properties).get(key)) if type(key) is str and len(key) <= 64 else {}
         name = next((label for label in (
             offline.artifact_label(source.get(k)) for source in (prop, obj(prop.get('info')), meta)
             for k in ('name','property_name','filter_name')) if label), '')
@@ -120,20 +127,25 @@ def equipped_relics(rows: object, properties: dict | None = None) -> list[dict]:
     for row in rows if type(rows) is list else ():
         row = obj(row)
         slot = row.get('pos_name')
-        if slot not in offline.ARTIFACT_SLOTS:
+        if type(slot) is not str or slot not in offline.ARTIFACT_SLOTS:
             pos = offline.artifact_number(row.get('pos'), 1, 5)
             if not pos:
                 continue
             slot = offline.ARTIFACT_SLOTS[pos-1]
-        subs = row.get('sub_property_list', row.get('sub_properties'))
+        subs = row.get('sub_property_list')
+        if type(subs) is not list:
+            subs = row.get('sub_properties')
+        valid_subs = (s for p in subs if (s:=stat(p))) if type(subs) is list else ()
         piece = dict(slot=slot, name=offline.artifact_label(row.get('name')),
-                     set=offline.artifact_label(obj(row.get('set')).get('name') or row.get('set_name')),
+                     set=offline.artifact_label(obj(row.get('set')).get('name')) or
+                         offline.artifact_label(row.get('set_name')),
                      rarity=offline.artifact_number(row.get('rarity'),1,5),
                      level=offline.artifact_number(row.get('level'),0,20),
                      main=stat(row.get('main_property')),
-                     subs=[s for p in subs if (s:=stat(p))][:4] if type(subs) is list else [])
+                     subs=list(islice(valid_subs, 4)))
         if piece['name'] or piece['set'] or piece['main'] or piece['subs']:
-            by_slot.setdefault(slot, piece)
+            if offline.valid_artifacts([piece]):
+                by_slot.setdefault(slot, piece)
     return [by_slot[s] for s in offline.ARTIFACT_SLOTS if s in by_slot]
 
 

@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const {url,good,target,cookie,shots} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
 
 async function run() {
-  const browser = await chromium.launch({channel:process.env.BROWSER_CHANNEL || undefined,headless:true});
+  const browser = await chromium.launch({channel:process.env.BROWSER_CHANNEL || 'chrome',headless:true});
   const page = await browser.newPage({viewport:{width:1280,height:900},colorScheme:'dark',reducedMotion:'reduce'});
   const errors = [];
   let qrPolls = 0;
@@ -19,7 +19,12 @@ async function run() {
     }
   });
   page.on('pageerror',e=>errors.push(e.message));
-  page.on('console',m=>{ if (m.type()==='error' && !m.text().startsWith('Failed to load resource:')) errors.push(m.text()); });
+  page.on('console',m=>{
+    if (m.type()!=='error') return;
+    const url=m.location().url;
+    if (/\/api\/(good_scan|good_latest)$/.test(url) && m.text().includes('400 (Bad Request)')) return;
+    errors.push(url+' '+m.text());
+  });
   page.setDefaultTimeout(7000);
   const $ = selector=>page.locator(selector);
   const ready = ()=>page.waitForSelector('main:not([inert])');
@@ -68,6 +73,8 @@ async function run() {
   };
   try {
     await page.goto(url); await ready();
+    await click('#wizardPaths input[value=game]');
+    await click('#wizardNext');
     assert.match(await $('#wizardLaunch').innerText(),/一键安装 BetterGI-MCP/);
     assert.match(await $('#wizardLaunch').innerText(),/BetterGI-MCP.*|安装位置/);
     await shot('wizard_install_dark');
@@ -94,7 +101,7 @@ async function run() {
     await click('#generateGood');
     await $('#scanStatus:has-text("未连接")').waitFor();
     assert(await $('#scanFile').isVisible() && await $('#scanLatest').isVisible());
-    await cycle('#scanCancel','#scanFile');
+    await cycle('#scanClose','#scanFile');
     await click('#scanConnect');
     assert(await focused('#checks .installBox button'));
     assert.equal(await $('#planNext').innerText(),'返回角色同步');
@@ -116,10 +123,82 @@ async function run() {
     await click('#generateGood');
     await $('#scanReview:enabled').waitFor();
     await click('#scanReview');
-    await cycle('#scanRows button','#scanFile');
+    await cycle('#scanClose','#scanFile');
     await page.keyboard.press('Escape');
     assert(await page.evaluate(()=>scanSession===null));
     assert(await focused('#generateGood'));
+    assert.match(await $('#scanDraft').innerText(),/1 项待核对/);
+    await click('#resumeScan');
+    const held = $('#scanRows label:has-text("持有数量") input');
+    assert.equal(await held.inputValue(),'3');
+    await held.fill('31');
+    await click('#scanClose');
+    const refused = page.waitForEvent('dialog').then(async d=>{
+      assert.match(d.message(),/未导入的扫描结果/);
+      await d.dismiss();
+    });
+    await click('#exit'); await refused;
+    await page.route('**/api/good_scan',r=>r.fulfill({json:{observation:{kind:'material',name:'摩拉',quantity:42}}}),{times:1});
+    await click('#generateGood');
+    await $('#scanReview:enabled').waitFor();
+    await click('#scanCancel');
+    assert.equal(await $('#draftChoice option').count(),2);
+    await $('#draftChoice').selectOption('1');
+    await click('#resumeScan');
+    assert.equal(await held.inputValue(),'31');
+    await click('#scanRows .scanHeading button');
+    await click('#scanCancel');
+    assert.equal(await $('#draftChoice option').count(),1);
+    await click('#resumeScan');
+    assert.equal(await held.inputValue(),'42');
+    await click('#scanRows .scanHeading button');
+    await click('#scanCancel');
+    assert(await $('#scanDraft').isHidden());
+    const autoRow = (name,quantity,review=[])=>({kind:'material',name,quantity,review});
+    const autoBatch = [autoRow('摩拉',160),autoRow('大英雄的经验',null,['quantity'])];
+    for (const key of ['F12','Escape','close','statusError']) {
+      await page.route('**/api/auto_start',r=>r.fulfill({json:{observations:autoBatch,done:false,tab:'mora',tabs:['development']}}),{times:1});
+      await page.route('**/api/auto_cancel',r=>r.fulfill({json:{observations:[autoRow('绝云椒椒',40,['quantity'])],done:true,message:'已停止扫描'}}),{times:1});
+      if (key==='statusError') await page.evaluate(()=>{
+        const original=window.fetch;
+        window.fetch=function(url,...args) {
+          if (url!=='/api/auto_status') return original.call(window,url,...args);
+          window.fetch=original;
+          return Promise.resolve(new Response(JSON.stringify({error:'状态读取失败'}),{status:400}));
+        };
+      });
+      await click('#autoBag');
+      if (key!=='statusError') await $('#scanCount:has-text("2 项材料")').waitFor();
+      if (key==='close') {
+        await click('#scanClose');
+        await $('#scanDraft').waitFor();
+        assert(await focused('#autoBag'));
+        await click('#resumeScan');
+      } else if (key!=='statusError') await page.keyboard.press(key);
+      await $('#scanImport').waitFor();
+      if (key==='statusError') assert.match(await $('#scanGuide').innerText(),/状态读取失败/);
+      assert.equal(await $('#scanRows section').count(),3);
+      assert.match(await $('#scanIssues').innerText(),/2 \/ 3 项异常/);
+      await click('#scanOnly');
+      assert.equal(await $('#scanRows section:visible').count(),2);
+      await click('#scanNext');
+      assert(await focused('#scanRows [aria-label="大英雄的经验"] input'));
+      await click('#scanNext');
+      assert(await focused('#scanRows [aria-label="绝云椒椒"] input'));
+      await click('#scanNext');
+      assert(await focused('#scanRows [aria-label="大英雄的经验"] input'));
+      await $('#scanRows [aria-label="大英雄的经验"] input').fill('19');
+      await click('#scanNext');
+      assert.equal(await $('#scanRows section:visible').count(),1);
+      await click('#scanCancel');
+      assert.match(await $('#scanDraft').innerText(),/3 项待核对/);
+      await click('#resumeScan');
+      assert.equal(await $('#scanRows [aria-label="大英雄的经验"] input').inputValue(),'19');
+      for (let i=0;i<3;i++) await click('#scanRows section:first-child button');
+      await click('#scanCancel');
+      assert(await $('#scanDraft').isHidden());
+    }
+    console.log('OK  关闭与急停保留结果，异常筛选与循环定位，恢复已修改的数量');
     const frames = [
       {kind:'level',name:'芙宁娜',level:80,cap:90},
       {kind:'talent',name:'芙宁娜',talents:[6,8,9]},
@@ -260,14 +339,14 @@ async function run() {
     assert.equal(await $('#stepCount').innerText(),'4 / 5');
     await click('#generateGood');
     await click('#scanConnect');
-    assert.equal(await $('#stepCount').innerText(),'1 / 5');
+    assert.equal(await $('#stepCount').innerText(),'2 / 5');
     assert.equal(await $('#wizardNext').innerText(),'返回角色同步');
     await click('#wizardNext');
     assert.equal(await $('#stepCount').innerText(),'4 / 5');
     assert.match(await $('#wizard #accountHint').innerText(),/已同步 6 名角色/);
     assert.equal(await $('#accountMhy').innerText(),'米游社同步');
-    assert(await $('#wizard #generateGood.primary').isVisible());
-    assert.equal(await $('#wizardNext').innerText(),'继续');
+    assert(await $('#wizard #generateGood.soft').isVisible());
+    assert.equal(await $('#wizardNext').innerText(),'选择角色');
     const subset = {format:'GOOD',characters:good.characters.slice(-2)};
     await $('#wizard #accountFile').setInputFiles({name:'subset.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(subset))});
     await ready();
@@ -301,6 +380,7 @@ async function run() {
     await page.keyboard.press('Escape');
     assert(await $('#picker').isVisible());
     assert(await $('#artifacts').isHidden());
+    assert(await focused('#editor .artifactButton'));
     await click('#editor .primary');
     assert(await $('#picker').isHidden());
     assert.match(await $('#heroes').innerText(),/雷电将军/);
@@ -312,14 +392,15 @@ async function run() {
     assert.equal(await $('.artifactSub').count(),20);
     assert.match(await $('.artifactMain').nth(2).innerText(),/51.8%/);
     await page.mouse.move(0,0);
-    await page.screenshot({path:'_preview/v130_artifacts_dark.png',animations:'disabled'});
+    await shot('v130_artifacts_dark');
     for (const width of [760,960,1280]) {
       await page.setViewportSize({width,height:900});
       assert(await $('#artifacts').evaluate(d=>d.scrollWidth<=d.clientWidth));
     }
     await $('#artifactBody select').selectOption('芙宁娜');
     assert.match(await $('#artifactBody').innerText(),/未同步圣遗物/);
-    await click('#artifacts .close');
+    await click('#artifactDone');
+    assert(await focused('#heroes .artifactButton'));
     for(const text of ['查看圣遗物','看雷电将军圣遗物']) {
       await $('#goal').fill(text);
       await click('#preview');

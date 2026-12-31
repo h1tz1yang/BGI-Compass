@@ -2,6 +2,7 @@
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import threading
@@ -154,6 +155,93 @@ class Scanner(unittest.TestCase):
         self.assertEqual(set(restored['accountChars']),{'琴'})
         imported = desk.action('good_latest',dict(scope='account',baseRevision=restored['revision']))
         self.assertEqual(imported['accountChars'],sync['accountChars'])
+
+    def test_watch_retries_corrupt_and_incomplete_export_in_place(self):
+        watch = gg.Watch(self.root)
+        path = self.root/'good_export_2026-12-29_00-00-01.json'
+        damaged = json.loads(export())
+        del damaged['characters'][0]['talent']['skill']
+        for raw in (b'', b'\xff', export()[:75], b'{"format":"GOOD","format":"GOOD"}',
+                    b'['*1200+b']'*1200, json.dumps(damaged).encode()):
+            path.write_bytes(raw)
+            self.assertFalse(watch.poll())
+            self.assertIn('重试', watch.warning)
+            self.assertIsNone(watch.pending)
+        path.write_bytes(export())
+        self.assertTrue(watch.poll())
+        self.assertEqual(watch.pending[1],export())
+        self.assertFalse(watch.warning)
+        path.write_bytes(b'corrupt')
+        self.assertTrue(watch.poll())
+        self.assertEqual(watch.pending[1],export())
+
+    def test_watch_wrong_version_source_size_and_timeout(self):
+        session = gg.Session()
+        self.assertIn(gg.VERSION,session.launch(1)['message'])
+        self.launch.assert_not_called()
+        session.watch = watch = gg.Watch(self.root)
+        path = self.root/'good_export_2026-12-29_00-00-02.json'
+        for raw, hint in [(export(True),'版本'), (export(4),'版本'), (export('3'),'版本'),
+                          (export().replace(b'yas-GOODScanner',b'untrusted'),'来源'),
+                          (bytes(gg.good.MAX_BYTES+1),'2 MiB')]:
+            path.write_bytes(raw)
+            status = session.status()
+            self.assertEqual(status['phase'],'watch')
+            self.assertIn(hint,status['message'])
+            self.assertIsNone(watch.pending)
+        with patch.object(gg.time,'monotonic',return_value=watch.deadline):
+            status = session.status()
+        self.assertEqual(status['phase'],'idle')
+        self.assertIn('超时',status['message'])
+        self.assertIn('30 分钟',status['message'])
+        self.assertIsNone(session.watch)
+
+    def test_watch_directory_replacement_and_unsafe_files(self):
+        folder = self.root/'exports'
+        folder.mkdir()
+        watch = gg.Watch(folder)
+        name = 'good_export_2026-12-29_00-00-01.json'
+        (folder/name).mkdir()
+        self.assertFalse(watch.poll())
+        original = self.root/'elsewhere.json'
+        original.write_bytes(export())
+        os.link(original,folder/'good_export_2026-12-29_00-00-02.json')
+        self.assertFalse(watch.poll())
+        folder.rename(self.root/'old')
+        folder.mkdir()
+        (folder/name).write_bytes(export())
+        with self.assertRaisesRegex(ValueError,'目录已被替换'):
+            watch.poll()
+        self.assertIsNone(watch.pending)
+
+    def test_watch_file_swapped_after_read_and_bad_sibling_do_not_win(self):
+        watch = gg.Watch(self.root)
+        path = self.root/'good_export_2026-12-29_00-00-02.json'
+        path.write_bytes(export())
+        regular = gg.regular
+        def swap(candidate):
+            if candidate == path and check.call_count == 2:
+                candidate.rename(self.root/'old.json')
+                candidate.write_bytes(export(3,90))
+            return regular(candidate)
+        with patch.object(gg,'regular',side_effect=swap) as check:
+            self.assertFalse(watch.poll())
+        self.assertIsNone(watch.pending)
+        (self.root/'good_export_2026-12-29_00-00-03.json').write_bytes(b'{')
+        self.assertTrue(watch.poll())
+        self.assertEqual(watch.pending[1],export(3,90))
+
+    def test_cancel_during_poll_never_publishes_ready(self):
+        session = gg.Session()
+        session.watch = watch = gg.Watch(self.root)
+        def cancel():
+            session.cancel()
+            return True
+        with patch.object(watch,'poll',side_effect=cancel):
+            status = session.status()
+        self.assertEqual(status['phase'],'idle')
+        self.assertIn('已停止监听',status['message'])
+        self.assertIsNone(session.watch)
 
     def test_cancel_and_changed_revision(self):
         desk = desktop.Desk(state_dir=self.root/'draft')

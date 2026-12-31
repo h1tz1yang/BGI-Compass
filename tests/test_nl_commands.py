@@ -28,6 +28,12 @@ def budget(n=1, collect=False, condensed=False):
     return dict(rounds=n, condensed=condensed, includeCollect=collect)
 
 
+def team_account():
+    rows = {n:dict(level=70,talents=[1,6,6]) for n in TEAM}
+    rows['雷电将军']['weapon'] = dict(name='渔获',level=60)
+    return rows
+
+
 def choices():
     return dict(summary='今天想先提升哪一部分？', questions=['选一套直接加入今日计划，也可以告诉我你的偏好。'],
                 quickReplies=['先练输出','优先补辅助','只刷一轮'],
@@ -58,7 +64,7 @@ class Integration(unittest.TestCase):
         return self.desk.action('parse_nl',dict(text=text))
 
     def test_compound_question_selection_and_relative_edits(self):
-        self.desk.workspace.update(accountChars={n:dict(level=70,talents=[1,6,6]) for n in TEAM})
+        self.desk.workspace.update(accountChars=team_account())
         first = self.parse('最近不知道练谁',choices())
         self.assertEqual(first['quickReplies'][0],'先练输出')
         self.assertFalse(self.desk.workspace.data['goals'])
@@ -68,7 +74,8 @@ class Integration(unittest.TestCase):
         result = self.parse('选第一个，再把体力改成120',dict(summary='三轮秘境。',resinPlan=budget(3)))
         self.assertEqual(result['resinPlan'],budget(3))
         self.assertTrue(result['plan']['goals'][0]['weapon'])
-        self.assertEqual(len(json.loads(self.chat.call_args.args[0][1]['content'])['choices']),3)
+        self.assertEqual(self.chat.call_count,1)
+        self.assertIsNone(self.desk.choices)
         result = self.parse('用雷国，去掉武器，加上采集',dict(summary='优先天赋。',goals=[{k:v for k,v in GOALS[0].items()
                                     if k!='weapon'}],resinPlan=budget(3,True),teamStrategy='雷国'))
         payload = json.loads(self.chat.call_args.args[0][1]['content'])
@@ -91,6 +98,73 @@ class Integration(unittest.TestCase):
         self.assertTrue(self.desk.parse_nl('别刷雷电将军了')['cleared'])
         self.assertFalse(self.desk.workspace.data['goals'])
         self.chat.assert_not_called()
+
+    def test_selection_consumes_exact_card_without_asking_model_again(self):
+        self.desk.workspace.update(accountChars=team_account())
+        for text,index,rounds in [('选第1个',0,2),('选第 1 个',0,2),('选择第二个',1,3),
+                                  ('选第３个，再把体力改为８０',2,2)]:
+            with self.subTest(text=text):
+                first=self.parse('最近不知道练谁',choices())
+                card=first['options'][index]['patch']
+                self.chat.reset_mock()
+                result=self.desk.parse_nl(text)
+                self.chat.assert_not_called()
+                self.assertEqual(self.desk.workspace.data['goals'],card['goals'])
+                self.assertEqual(result['resinPlan'],budget(rounds))
+                self.assertTrue(result['ticket'])
+                self.assertNotIn('options',result)
+                self.assertIsNone(self.desk.choices)
+                with self.assertRaises(ai_planner.PlannerError):
+                    self.desk.parse_nl('选第1个')
+                self.chat.assert_not_called()
+        first=self.parse('最近不知道练谁',choices())
+        self.chat.reset_mock()
+        result=self.desk.parse_nl('最近不知道练谁',[dict(questions=first['questions'],answer='选第 2 个')])
+        self.assertEqual(self.desk.workspace.data['goals'],GOALS[1:3])
+        self.assertEqual(result['resinPlan'],budget(3))
+        self.chat.assert_not_called()
+        for text in ('选第0个','选第12个','选第四个'):
+            self.parse('最近不知道练谁',choices())
+            self.chat.reset_mock()
+            with self.assertRaises(ai_planner.PlannerError):
+                self.desk.parse_nl(text)
+            self.chat.assert_not_called()
+        self.single.assert_not_called()
+
+    def test_engine_budget_positive_forms_and_collect_negation(self):
+        self.desk.ai.options['provider']='off'
+        for text,expected in [('雷神90，刷两次，用80体力',budget(2)),('雷神90，预算120',budget(3)),
+                              ('雷神90，２００原粹，刷５轮',budget(5)),('雷神90，用1个浓缩',budget(1,False,True)),
+                              ('雷神90，加上采集，40原粹',budget(1,True)),
+                              ('雷神90，不用采集，40原粹',budget()),('幽境困难20原粹',budget())]:
+            with self.subTest(text=text):
+                result=self.desk.parse_nl(text)
+                self.assertEqual(result['resinPlan'],expected)
+                self.assertEqual(result['plan']['mode'],'stygian' if '幽境' in text else 'grow')
+        self.chat.assert_not_called()
+        self.single.assert_not_called()
+
+    def test_c12_checks_each_card_and_preserves_existing_budget(self):
+        self.desk.workspace.update(accountChars=team_account(),goals=GOALS[:1])
+        for text,change,reason in [('雷神90级，40原粹',dict(resinPlan=budget(5)),'树脂'),
+                                   ('雷神90级，不采集',dict(resinPlan=budget(1,True)),'采集'),
+                                   ('雷神90级',dict(goals=GOALS[1:2]),'雷电将军'),
+                                   ('雷神90级',dict(goals=[dict(GOALS[0],**{'from':20})]),'多少级')]:
+            cards=choices()
+            for card in cards['options']:
+                card['patch']=dict(goals=GOALS[:1],resinPlan=budget())
+            cards['options'][-1]['patch'].update(change)
+            result=self.parse(text,cards)
+            self.assertIn(reason,result['questions'][0])
+            self.assertFalse(result['options'])
+            self.assertIsNone(self.desk.choices)
+            self.assertIsNone(self.desk.ticket)
+        self.desk.parse_nl('只刷两轮')
+        result=self.parse('安排雷神90级',dict(summary='加到五轮。',goals=GOALS[:1],resinPlan=budget(5)))
+        self.assertIn('树脂',result['questions'][0])
+        self.assertEqual(self.desk.intent['resinPlan'],budget(2))
+        self.assertEqual(self.desk.workspace.data['goals'],GOALS[:1])
+        self.single.assert_not_called()
 
     def test_cards_one_use_and_offline_starters(self):
         self.desk.ai.options['provider']='off'
@@ -135,6 +209,11 @@ class Integration(unittest.TestCase):
     def test_starters_use_only_known_roles_and_open_days(self):
         self.desk.workspace.update(accountChars={'行秋':dict(level=66,talents=[1,4,4])})
         result=self.parse('帮我规划下这周体力',choices())
+        self.assertTrue(result['questions'])
+        self.assertIn('本地规则',result['summary'])
+        self.assertEqual(len(result['options']),2)
+        self.chat.assert_not_called()
+        result=self.parse('最近不知道练谁',choices())
         self.assertTrue(result['fallback'])
         self.assertEqual(len(result['options']),2)
         self.assertTrue(all(c['patch']['goals'][0]['name']=='行秋' for c in result['options']))
@@ -302,7 +381,7 @@ def browser():
         server=stack.enter_context(desktop.Server())
         server.desk.ai.save(dict(provider='ollama',baseUrl=f'http://127.0.0.1:{mock.server_port}',model='local'))
         server.desk.workspace.update(onboardingDone=True,theme='dark',goals=GOALS[:1],
-            accountChars={name:dict(level=70,talents=[1,6,6]) for name in TEAM},
+            accountChars=team_account(),
             owned={'摩拉':800000,'天光·紫色':16,'雷霆数珠':18,'天云草实':108,'大英雄的经验':115})
         thread=threading.Thread(target=server.run)
         thread.start()

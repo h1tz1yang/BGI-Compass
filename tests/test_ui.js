@@ -5,7 +5,7 @@ const {chromium} = require('playwright');
 const {url,pair:[first,second],schedule,scheduleUrl,guest,hasUpdates} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
 
 async function test() {
-  const browser = await chromium.launch({headless:true});
+  const browser = await chromium.launch({channel:process.env.BROWSER_CHANNEL || 'chrome',headless:true});
   const page = await browser.newPage({viewport:{width:1280,height:850}});
   await page.addInitScript(()=>{
     Object.defineProperty(navigator,'clipboard',{value:{
@@ -301,11 +301,21 @@ async function test() {
     await click($('#condensed'));
     assert.equal(await $('#condensed').getAttribute('aria-pressed'),'true');
     assert.match(await $('#budget').getAttribute('title'),/本轮折合 60 原粹/);
+    const mora = $('#rows .line[data-name="摩拉"] input');
+    const originalMora = await mora.inputValue();
+    await mora.fill('1');
+    await $('#budget:not([aria-busy])').waitFor();
+    assert.equal(await $('#condensed').getAttribute('aria-pressed'),'true');
+    assert.match(await $('#budget').getAttribute('title'),/本轮折合 60 原粹/);
+    assert(await page.evaluate(()=>ticket===null));
+    await mora.fill(originalMora);
+    await $('#budget:not([aria-busy])').waitFor();
     const selectedImage = await $('.domain.selected .domainArt').getAttribute('title');
     await click($('#run'));
     assert.match(await $('#reviewCost').innerText(),/1 浓缩（等值 60 原粹）/);
     assert.match(await $('#reviewSteps').innerText(),/1 浓缩（60）/);
     assert.equal(await $('#reviewTask .domainArt').getAttribute('title'),selectedImage);
+    assert.match(await $('#reviewClock').innerText(),/剩余 (59|60) 秒/);
     assert(await focus($('#cancel')));
     await page.keyboard.press('Shift+Tab'); assert(await focus($('#agree')));
     await page.keyboard.press('Space'); await page.keyboard.press('Shift+Tab');
@@ -316,6 +326,59 @@ async function test() {
     assert(!calls.includes('execute'));
     assert(!await $('#review').isVisible());
     console.log('OK  排期拖放与文件选择、剧诗加入、确认焦点循环与回车防误触');
+
+    const reviewOptions = async()=>page.evaluate(()=>[$('goal').value,selection,rounds,condensed,$('collect').checked]);
+    const options = await reviewOptions();
+    await click($('#run'));
+    await click($('#agree'));
+    const originalApproval = await page.evaluate(()=>approval.approval);
+    await $('#reviewClock:has-text("剩余 59 秒")').waitFor();
+    // A suspended window may wake after the deadline, before the next interval.
+    await page.evaluate(()=>{
+      const now = Date.now;
+      Date.now = ()=>now()+61000;
+      try { $('approve').click(); } finally { Date.now = now; }
+    });
+    assert.equal(await $('#reviewStatus').innerText(),'确认已过期，请重新核验');
+    assert(await $('#agree').isDisabled());
+    assert(!calls.includes('execute'));
+    await click($('#recheck'));
+    assert.notEqual(await page.evaluate(()=>approval.approval),originalApproval);
+    assert(!await $('#agree').isChecked() && await $('#approve').isDisabled());
+    assert.deepEqual(await reviewOptions(),options);
+    for (const code of ['APPROVAL_INVALID','STALE_PREVIEW','NETWORK']) {
+      await click($('#agree'));
+      const held = await page.evaluate(()=>[approval.approval,ticket]);
+      await page.evaluate(code=>{
+        const original = window.fetch;
+        window.attempts = 0;
+        window.fetch = function(url,...args) {
+          if (url!=='/api/execute') return original.call(window,url,...args);
+          window.attempts++;
+          return new Promise(resolve=>{
+            window.rejectRun = ()=>{
+              window.fetch = original;
+              resolve(new Response(JSON.stringify({code,error:'模拟本地服务失败'}),{status:400}));
+            };
+          });
+        };
+        $('approve').click(); $('approve').click();
+      },code);
+      await page.waitForFunction(()=>window.attempts===1);
+      assert.deepEqual(await page.evaluate(()=>[approval.approval,ticket]),held);
+      assert(await $('#review').isVisible() && await $('#approve').isDisabled());
+      await page.keyboard.press('Escape');
+      assert(await $('#review').isVisible());
+      await page.evaluate(()=>window.rejectRun()); await ready();
+      assert.match(await $('#reviewStatus').innerText(),code==='NETWORK'?/模拟本地服务失败/:/确认已过期，请重新核验/);
+      assert(await $('#agree').isChecked());
+      assert.deepEqual(await reviewOptions(),options);
+      await click($('#recheck'));
+      assert(!await $('#agree').isChecked() && await $('#approve').isDisabled());
+    }
+    await click($('#cancel'));
+    assert(!calls.includes('execute'));
+    console.log('OK  60 秒倒计时、后台过期拦截、一次性确认、防重复提交、原地重验与浓缩档保留');
 
     await page.reload(); await ready(); await $('#heroes .hero').first().waitFor();
     assert.deepEqual(await names(),[first,second,guest]);
