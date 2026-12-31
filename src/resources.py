@@ -18,7 +18,7 @@ BUNDLED_PUBLIC = DATA_DIR / 'public.json'
 GOOD_KEYS = DATA_DIR / 'good_keys.json'
 DEFAULTS = DATA_DIR / 'defaults.json'
 ROUTE_PINS = DATA_DIR / 'route_pins.json'
-VERSION = '1.4.1'
+VERSION = '2.0.0'
 MANIFEST = dict(name='BGI Compass', version=VERSION, description='单次授权任务',
                 main='manager.js', authors=[dict(name='BGI Compass')],
                 saved_files=[], http_allowed_urls=[])

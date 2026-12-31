@@ -16,7 +16,19 @@ const button = (label, action, cls = '') => {
   return b;
 };
 const pressed = (b, yes) => b.setAttribute('aria-pressed', String(yes));
-const symbol = i => $('symbols').content.children[i].cloneNode(true);
+const symbols = new Map([...$('symbols').content.children].map(svg=>[svg.dataset.icon,svg]));
+function symbol(name) {
+  const svg = symbols.get(name).cloneNode(true);
+  svg.setAttribute('aria-hidden','true');
+  return svg;
+}
+function statusMark(state) {
+  const ok = state==='ok', optional = state==='warn';
+  const mark = span(ok?'ok':'warn',symbol(ok?'pass':optional?'optional':'attention'));
+  mark.setAttribute('role','img');
+  mark.setAttribute('aria-label',ok?'已通过':optional?'需留意':'需处理');
+  return mark;
+}
 const number = n => n.toLocaleString('zh-CN');
 const asset = path => '/asset/' + path;
 const icon = data => data?.file ? '/icon/' + data.file : '';
@@ -74,7 +86,7 @@ function toast(text, action, label='撤回', error=false) {
   const item = el('div','notice'+(!action && !long?' brief':''));
   if (long) {
     item.append(el('details','',el('summary','',text.slice(0,32)+'…'),span('',text)));
-    const close = button('×',()=>item.remove(),'round');
+    const close = button(symbol('close'),()=>item.remove(),'round');
     close.setAttribute('aria-label','关闭提示'); item.append(close);
   } else {
     item.append(span('',text));
@@ -124,7 +136,7 @@ async function work(fn, commandStatus = '', quiet = false) {
     if (commandStatus) {
       $('goal').removeAttribute('aria-busy');
       $('preview').disabled = $('reply').disabled = false;
-      $('preview').textContent = '↵';
+      $('preview').replaceChildren(symbol('enter'));
     }
     busy = false;
     for (const e of all('main,header,footer,dialog')) e.inert = ended;
@@ -140,7 +152,7 @@ async function work(fn, commandStatus = '', quiet = false) {
 function theme() {
   document.documentElement.dataset.theme = mode === 'system' ? (media.matches ? 'dark' : 'light') : mode;
   const pos = themes.indexOf(mode);
-  $('theme').replaceChildren(symbol(pos));
+  $('theme').replaceChildren(symbol(mode));
   $('theme').title = ['跟随系统','浅色','深色'][pos] + ' · 切换到' + ['浅色','深色','跟随系统'][pos];
   $('theme').setAttribute('aria-label',$('theme').title);
 }
@@ -203,8 +215,8 @@ function step(label, initial, min, max, update) {
     if (event.key!=='ArrowUp' && event.key!=='ArrowDown') return;
     event.preventDefault(); adjust(event,event.key==='ArrowUp'?1:-1);
   };
-  const minus = button('−',e=>adjust(e,-1));
-  const plus = button('+',e=>adjust(e,1));
+  const minus = button(symbol('minus'),e=>adjust(e,-1));
+  const plus = button(symbol('plus'),e=>adjust(e,1));
   minus.title = plus.title = input.title = '按住 Shift 每次调整 10';
   minus.setAttribute('aria-label','减少'+label); plus.setAttribute('aria-label','增加'+label);
   return span('step',minus,input,plus);
@@ -261,7 +273,8 @@ function hero(g, i) {
   if (w) meta.append(span('equipment',art(icon(weapon),w.weaponName,null,'weapon'),w.weaponName+' '+w.levelTo));
   else meta.append(info.profiles[name].weapon);
   const identity = el('div','identity',el('h2','',name),span('stars','★'.repeat(a.rank)),meta);
-  const stat = (label,from,to,cls) => el('div','stat '+cls,small(label),el('b','',from,span('arrow','→'),to));
+  const stat = (label,from,to,cls) => el('div','stat '+cls,small(label),
+    el('b','',span('from',from),span('arrow','→'),span('to',to)));
   const tools = el('div','heroTools',button('编辑',()=>picker(false,i)),button('移除',()=>removeGoal(i),'remove'));
   if (goalList().length > 1) {
     const move = (label,offset) => {
@@ -327,8 +340,13 @@ function reorder(from,to) {
     resume(await api('reorder',{order}));
     for (const c of all('#heroes .hero')) {
       const offset = before.get(c.dataset.name)-c.getBoundingClientRect().top;
-      if (offset && !reducedMotion.matches)
-        c.animate([{transform:'translateY('+offset+'px)'},{transform:'none'}],{duration:190,easing:'cubic-bezier(.2,.8,.2,1)'});
+      if (offset && !reducedMotion.matches) {
+        c.style.setProperty('--reorder-offset',offset+'px');
+        c.classList.add('reordering');
+        const finish = ()=>c.classList.remove('reordering');
+        c.addEventListener('animationend',finish,{once:true});
+        c.addEventListener('animationcancel',finish,{once:true});
+      }
       if (c.dataset.name===name) {
         const moves = c.querySelectorAll('.move');
         const next = moves[to>from?1:0];
@@ -754,7 +772,7 @@ function qrPhase(phase, text) {
   $('qrRetry').hidden = !retry;
   $('qrGood').hidden = !retry && !verify;
   $('qrMark').hidden = showCode || retry;
-  $('qrMark').textContent = phase==='scanned' || phase==='confirmed' ? '✓' : '';
+  $('qrMark').replaceChildren(...(phase==='scanned' || phase==='confirmed' ? [symbol('pass')] : []));
   if (!showCode) $('qrImage').removeAttribute('src');
   if (!showCode && phase!=='scanned') $('qrTime').textContent = '';
 }
@@ -920,9 +938,14 @@ function resumeScan() {
   $('scanner').showModal();
   reviewScan(state);
 }
+let leaveScanStamp = 0;
 function canLeaveScans() {
-  return (!scanSession?.rows.size && !scanDrafts.length) ||
-    window.confirm('还有未导入的扫描结果，退出窗口后将丢失。确定放弃这些结果并退出吗？');
+  if (!scanSession?.rows.size && !scanDrafts.length) return true;
+  const now = Date.now();
+  if (now - leaveScanStamp < 6000) { leaveScanStamp = 0; return true; }
+  leaveScanStamp = now;
+  toast('还有未导入的扫描结果，退出窗口后将丢失；6 秒内再点一次确认放弃。');
+  return false;
 }
 function recordFrame(state, item) {
   const key = (item.kind==='material'?'material:':'character:')+item.name;
@@ -1628,6 +1651,17 @@ function planStatus(closed) {
   $('blockReason').textContent = reason;
   fix.textContent = action;
 }
+// The first two resin options include artwork. Their widths and rows vary with the viewport.
+function alignResinIndicator() {
+  const track = $('resins'), active = track.querySelector('[aria-pressed=true]');
+  if (!active || $('dock').hidden) return;
+  const parent = track.getBoundingClientRect(), rect = active.getBoundingClientRect();
+  track.style.setProperty('--resin-x',(rect.left-parent.left)+'px');
+  track.style.setProperty('--resin-y',(rect.top-parent.top)+'px');
+  track.style.setProperty('--resin-width',rect.width+'px');
+  track.style.setProperty('--resin-height',rect.height+'px');
+  track.classList.add('positioned');
+}
 function controls() {
   const ready = env && !env.reason;
   $('live').classList.toggle('ok',!!ready);
@@ -1649,11 +1683,13 @@ function controls() {
   if (!changed && !refreshStock && $('collect').disabled) $('collect').checked = false;
   $('collect').parentNode.title = gaps.length?'仅采集 '+gaps.map(x=>x.name).join('、'):'当前没有采集缺口';
   $('originalLabel').textContent = '1 次 · '+originalCost(current?.plan.mode)+' 原粹';
+  const previousResin = $('resins').querySelector('[aria-pressed=true]');
   pressed($('original'),!condensed && rounds===1); pressed($('condensed'),condensed);
   for (const b of all('#resins [data-rounds]')) {
     b.disabled = !grow;
     pressed(b,!condensed && Number(b.dataset.rounds)===rounds);
   }
+  if (previousResin?.getAttribute('aria-pressed')!=='true') alignResinIndicator();
   $('run').textContent = rounds>1 || $('collect').checked?'核对计划':'核对后开刷';
   $('planNext').textContent = returnToSync ? '返回角色同步' : !$('run').disabled ? '核对今日计划' : current ? '返回养成' : '选择养成角色';
   $('planNext').className = !$('run').disabled ? 'primary' : 'soft';
@@ -1943,7 +1979,7 @@ function activities(updatePool=true) {
   $('dates').replaceChildren(...dates.map((d,i)=>{
     const urgent = i>0 && active(d,now) && (!live || d===limiting) && Date.parse(d.end)-now<=86400000;
     const range = d.end?dateLabel(d.begin)+' – '+dateLabel(d.end):'请刷新或导入排期';
-    const card = el('article','date',el('h3','',['幻想真境剧诗','幽境赛季','紊乱爆发期'][i]),symbol(i+3),
+    const card = el('article','date',el('h3','',['幻想真境剧诗','幽境赛季','紊乱爆发期'][i]),symbol(['theater','battle','bolt'][i]),
       strong(countdown(d,now)),small(range));
     if (urgent) card.classList.add('urgent');
     card.dataset.el = ['雷','水','岩'][i];
@@ -1965,7 +2001,7 @@ function activities(updatePool=true) {
       heading.append(span('windowTime',countdown({begin:new Date(begin).toISOString(),end:limiting.end},now)));
   }
   $('hard').classList.toggle('urgent',live && end-now<=86400000);
-  $('hard').replaceChildren(canRun?bossArt():symbol(4),el('div','',heading,small(desc),
+  $('hard').replaceChildren(canRun?bossArt():symbol('battle'),el('div','',heading,small(desc),
     small('单次领取 · 20 原粹或 1 浓缩（等值 60 原粹）')),hardButton);
   if (updatePool) renderPool();
 }
@@ -1973,7 +2009,7 @@ function renderPool() {
   const d = dates[0], valid = active(d);
   const list = Object.entries(roster);
   $('pool').replaceChildren(...list.map(([name,level])=>{
-    const del = button('×',()=>{ delete roster[name]; persist(); renderPool(); },'round');
+    const del = button(symbol('close'),()=>{ delete roster[name]; persist(); renderPool(); },'round');
     del.setAttribute('aria-label','移除'+name);
     return el('div','poolRow',portrait(name),span('',name),step(name+'等级',level,1,90,n=>{roster[name]=n; persist(); groups();}),del);
   }));
@@ -2033,7 +2069,8 @@ function renderBudget({period:d,count,target,gap,shortage,candidates,ready,level
   if (picks.length) header.append(button('一键将推荐 '+picks.length+' 人加入养成',()=>addTraining(picks,offer),'primary'));
   const host = $('groups');
   const entry = count<minimum ? '入场还差 '+(minimum-count)+' 人' : '入场已达标';
-  const summary = el('div','theaterCount',el('strong','','当前 '+count+' / '+target+' 人 · '+(gap?'还差 '+gap+' 人':'已达标')),
+  const summary = el('div','theaterCount',el('strong','','当前 ',strong(count),' / ',strong(target),' 人 · ',
+    gap ? span('warn','还差 ',strong(gap),' 人') : span('ok','已达标')),
     small((target===minimum?'入场需 '+minimum+' 人':entry)+' · '+level+' 级 · 开幕试用 '+d.opening.length+' 人 + 自有达标 '+ready.length+' 人'));
   if (extra!==minimum) summary.append(button(target===minimum?'备战 '+extra+' 人':'按入场人数',()=>{
     tier=target===minimum?extra:minimum; groups();
@@ -2075,7 +2112,7 @@ function connectionHint() {
   return env.setup.runningTarget ? '请在增强版中确认控制服务已开启。' : '启动增强版后会自动检测连接。';
 }
 function wizardRow(ok,title,detail,value) {
-  return el('div','wizardRow',span(ok?'ok':'warn',ok?'✓':'!'),
+  return el('div','wizardRow',statusMark(ok?'ok':'block'),
     el('div','',strong(title),small(detail)),span(ok?'ok':'muted',value));
 }
 const instructions = {
@@ -2552,7 +2589,7 @@ function renderChecks() {
   for (const r of rows) {
     const ok = r.state==='ok';
     const label = el('div','checkLabel',span('',r.item));
-    const line = el('div','check',span(ok?'ok':'warn',ok?'✓':r.state==='block'?'!':'–'),label,
+    const line = el('div','check',statusMark(r.state),label,
       span('value',r.value || (ok?'已通过':'待检查')));
     const action = r.item==='BetterGI-MCP' && connectionAction();
     if (action) {
@@ -2830,8 +2867,10 @@ function tickReview() {
     invalidateReview('幽境已停止排入，请返回活动查看排期。');
     return false;
   }
-  $('reviewClock').textContent = '剩余 '+remaining+' 秒';
-  $('reviewClock').classList.toggle('warn',remaining<=10);
+  const clock = $('reviewClock'), seconds = clock.querySelector('b');
+  if (!seconds) clock.replaceChildren(symbol('timer'),'剩余 ',strong(remaining),' 秒');
+  else if (seconds.textContent!==String(remaining)) seconds.textContent = remaining;
+  clock.classList.toggle('warn',remaining<=10);
   $('approve').disabled = !$('agree').checked;
   return true;
 }
@@ -3345,6 +3384,9 @@ function shortcuts(e) {
   }
 }
 function bind() {
+  for (const b of all('[data-glyph]')) b.prepend(symbol(b.dataset.glyph));
+  const resinLayout = new ResizeObserver(alignResinIndicator);
+  for (const e of all('#resins,#resins button')) resinLayout.observe(e);
   document.addEventListener('keydown',dialogKeys);
   document.addEventListener('keydown',shortcuts);
   for (const b of all('nav button')) b.onclick = ()=>openPage(b.dataset.page,b.classList.contains('hasUpdate')?'update':undefined);

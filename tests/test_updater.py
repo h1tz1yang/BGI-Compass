@@ -17,7 +17,7 @@ from src import service
 from src import updater as u
 
 
-TAG = 'v1.10.0'
+TAG = 'v2.1.0'
 PREFIX = 'BGI-Compass-' + TAG[1:] + '/'
 
 

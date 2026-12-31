@@ -23,7 +23,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.resources import BUNDLED_PUBLIC, ICONS_DIR, ROOT, SCRIPTS_DIR, VERSION, load
-from src.updater import ALLOWED, VERSION_FILE, RecoveryRequired, publish, safe_target
+from src.updater import ALLOWED, VERSION_FILE, RecoveryRequired, UpdateError, safe_target
 from scripts import fetch_icons
 
 CACHE = ROOT / "_portable_cache"
@@ -230,7 +230,40 @@ def sync_install(target, stage, allowed):
             if not current.exists() or sha(current) != sha(stage / name):
                 changed.append(name)
         stage.rename(work / "new")
-        publish(target, work, changed, remove=sorted(LEGACY_FILES))
+        remove = sorted(LEGACY_FILES)
+        paths = changed + remove
+        backups, written = {}, []
+        for name in paths:
+            dest = safe_target(target, name)
+            if dest.exists():
+                backup = safe_target(work, "backup/" + name)
+                backup.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(dest, backup)
+                backups[name] = backup
+        try:
+            for name in changed:
+                dest = safe_target(target, name)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(safe_target(work, "new/" + name), dest)
+                written.append(name)
+            for name in remove:
+                if name in backups:
+                    safe_target(target, name).unlink()
+                    written.append(name)
+        except Exception:
+            failed = False
+            for name in reversed(written):
+                try:
+                    dest = safe_target(target, name)
+                    if name in backups:
+                        os.replace(safe_target(work, "backup/" + name), dest)
+                    else:
+                        dest.unlink()
+                except (OSError, UpdateError):
+                    failed = True
+            if failed:
+                raise RecoveryRequired("同步失败且回滚未完成，已保留备份目录。")
+            raise UpdateError("同步失败，已回滚到原有文件。", "UPDATE_ROLLED_BACK")
     except RecoveryRequired:
         keep = True
         raise

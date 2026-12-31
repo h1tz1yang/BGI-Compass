@@ -4,7 +4,7 @@
 <h1 align="center">BGI Compass</h1>
 <p align="center"><strong>面向《原神》的桌面养成规划与自动刷取助手 · Apple 液态玻璃双色界面</strong></p>
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-v1.4.1-0a84ff?style=flat-square">
+  <img alt="Version" src="https://img.shields.io/badge/version-v2.0.0-0a84ff?style=flat-square">
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20x64-1c1c1e?style=flat-square">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-30d158?style=flat-square">
   <img alt="Standalone" src="https://img.shields.io/badge/dependencies-Python%203.11%2B%20%7C%20Node.js%2022%2B-5e5ce6?style=flat-square">
@@ -54,7 +54,7 @@
 
 | 圣遗物五部位详情（只读） | 自动战斗挂机配队推荐 |
 | :---: | :---: |
-| ![雷电将军圣遗物详情](docs/assets/artifacts-dark.png) | ![挂机配队推荐](docs/assets/afk-team-dark.png) |
+| ![雷电将军圣遗物详情](docs/assets/artifacts-dark.png) | ![挂机配队推荐](docs/assets/afk-team-light.png) |
 
 ### 3. 自动扫描全角色 & 自动扫描背包（含提速模式）
 

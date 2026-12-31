@@ -30,11 +30,11 @@
     </svg>BGI Compass
   </div>
   <nav class="segment" aria-label="主导航">
-    <button data-page="planner" aria-pressed="true" aria-controls="planner">养成</button>
-    <button data-page="activity" aria-pressed="false" aria-controls="activity">活动</button>
-    <button data-page="setup" aria-pressed="false" aria-controls="setup">准备</button>
+    <button data-page="planner" data-glyph="sprout" aria-keyshortcuts="Control+1" aria-pressed="true" aria-controls="planner">养成</button>
+    <button data-page="activity" data-glyph="calendar" aria-keyshortcuts="Control+2" aria-pressed="false" aria-controls="activity">活动</button>
+    <button data-page="setup" data-glyph="sliders" aria-keyshortcuts="Control+3" aria-pressed="false" aria-controls="setup">准备</button>
   </nav>
-  <div class="actions"><button id="theme" class="round" aria-label="切换主题"></button><button id="live" title="查看准备进度"><i></i><span>检查中</span></button><button id="exit">退出</button></div>
+  <div class="actions"><button id="theme" class="round" aria-label="切换主题"></button><button id="live" title="查看准备进度"><i></i><span>检查中</span></button><button id="exit" data-glyph="exit">退出</button></div>
 </div></header>
 <main><div class="wrap">
 <section id="wizard" class="card" aria-labelledby="wizardTitle" hidden>
@@ -45,11 +45,11 @@
   </div>
   <div class="wizardIntro">
     <div class="wizardMark" aria-hidden="true">
-      <svg viewBox="0 0 48 48"><path d="M6 23h10l5-7M27 32l5-7h10M18 30l12-12"/><circle cx="6" cy="23" r="3"/><circle cx="42" cy="25" r="3"/><rect x="7" y="24" width="20" height="11" rx="5.5" transform="rotate(-45 17 29.5)"/><rect x="21" y="13" width="20" height="11" rx="5.5" transform="rotate(-45 31 18.5)"/></svg>
+      <svg viewBox="0 0 48 48"><circle cx="19" cy="15" r="9"/><path d="M4 41a15 13 0 0 1 27-8m0 4 4 4 9-11"/></svg>
       <svg viewBox="0 0 48 48"><rect x="5" y="8" width="38" height="26" rx="4"/><path d="M24 34v6m-8 0h16M16 21l5 5 11-11"/></svg>
       <svg viewBox="0 0 48 48"><path d="M21 8Q23 25 38 26Q23 28 21 43Q19 28 5 26Q19 24 21 8ZM36 4Q37 12 44 13Q37 14 36 21Q35 14 28 13Q35 12 36 4Z"/></svg>
       <svg viewBox="0 0 48 48"><path d="M7 20a18 18 0 0 1 31-8l3 4m0-10v10H31M41 28A18 18 0 0 1 10 36l-3-4m0 10V32h10"/><circle cx="24" cy="20" r="4.5"/><path d="M15.5 32c1.5-8 15.5-8 17 0"/></svg>
-      <svg viewBox="0 0 48 48"><path d="M24 3l5 14 14 7-14 6-5 15-6-15-13-6 13-7Z"/><path d="M24 15l3 9-3 9-3-9Z"/></svg>
+      <svg viewBox="0 0 48 48"><path d="m24 3 6 15 13 6-13 6-6 15-6-15-13-6 13-6Z"/><path d="M24 15l3 9-3 9-3-9Z"/></svg>
     </div>
     <h1 id="wizardTitle" tabindex="-1"></h1><p id="wizardSubtitle"></p>
   </div>
@@ -70,14 +70,15 @@
   <div id="wizardBody" aria-live="polite"></div>
   <div class="wizardFoot">
     <button id="wizardBack" class="soft">上一步</button>
-    <button id="wizardRefresh" class="link">重新检测</button>
+    <button id="wizardRefresh" data-glyph="refresh" class="link">重新检测</button>
     <button id="wizardNext" class="primary">继续</button>
   </div>
 </section>
   <div class="command" role="group" aria-label="指令与养成目标">
     <div class="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
       <input id="goal" maxlength="2048" placeholder="输入指令，如「我想打最新的剧诗」「自动扫描全角色」「香菱升到 90 级」" aria-label="全软件指令中心" aria-keyshortcuts="Control+k /">
-      <button id="preview" title="提交指令或预览养成目标" aria-label="提交指令">↵</button>
+      <kbd aria-hidden="true">Ctrl K</kbd>
+      <button id="preview" data-glyph="enter" title="提交指令或预览养成目标" aria-label="提交指令"></button>
     </div>
     <button id="add" class="primary" aria-haspopup="dialog" aria-controls="picker">＋ 添加角色</button>
   </div>
@@ -86,7 +87,7 @@
     <strong id="targetTitle" hidden>当前目标</strong>
     <div id="planBlock" hidden><span id="blockReason" role="status"></span><button id="planFix" class="link"></button></div>
     <small id="syncTime" role="status"></small>
-    <button id="refreshProgress" class="link">刷新进度</button>
+    <button id="refreshProgress" data-glyph="refresh" class="link">刷新进度</button>
   </div>
   <article class="card diagnosis" id="runResult" role="status" hidden></article>
   <div id="interpretation" hidden>
@@ -96,7 +97,7 @@
       <div id="quickReplies"></div>
       <div id="followUp" hidden>
         <input id="answer" maxlength="500" aria-label="补充回答" aria-describedby="aiQuestions" placeholder="补充后按回车" autocomplete="off">
-        <button id="reply" class="link" aria-label="提交补充">↵</button>
+        <button id="reply" data-glyph="enter" class="link" aria-label="提交补充"></button>
       </div>
     </div>
     <button class="link" id="aiEdit">修改原话</button><button class="link" id="aiFallback">用本地规则重试</button>
@@ -124,7 +125,7 @@
   </div>
 </section>
 <section id="activity" hidden>
-  <div class="title"><h1>活动</h1><div class="importTools"><small>北京时间 · 每日 04:00 换日 · 可拖入 JSON</small><button class="link" id="refreshDates">刷新排期</button><button class="soft import">导入排期</button></div><input type="file" id="file" accept=".json" hidden></div>
+  <div class="title"><h1>活动</h1><div class="importTools"><small>北京时间 · 每日 04:00 换日 · 可拖入 JSON</small><button class="link" id="refreshDates" data-glyph="refresh">刷新排期</button><button class="soft import">导入排期</button></div><input type="file" id="file" accept=".json" hidden></div>
   <div id="dates"></div>
   <article class="card" id="hard"></article>
   <div class="title"><h2>剧诗备战</h2><small id="period"></small></div>
@@ -135,7 +136,7 @@
 </section>
 <section id="setup" hidden>
   <div class="title"><h1>准备</h1><button id="planNext" class="soft">返回养成</button></div>
-  <article class="card overview"><div class="meter" id="progress"></div><div><h2 id="ready">正在检查环境…</h2><small id="count"></small></div><button id="refresh" class="soft">重新检查</button></article>
+  <article class="card overview"><div class="meter" id="progress"></div><div><h2 id="ready">正在检查环境…</h2><small id="count"></small></div><button id="refresh" data-glyph="refresh" class="soft">重新检查</button></article>
   <article class="card diagnosis" id="lastResult" hidden></article>
   <div id="checks"></div>
   <article class="card" id="fight" tabindex="-1" hidden>
@@ -176,7 +177,7 @@
       <label><input type="checkbox" id="bagMissing">仅扫当前目标缺的材料</label>
       <small id="bagGuide">按 B 打开背包，选择「养成道具」或「材料」 · 仅支持简体中文八列布局，结果需核对</small>
       <label><input type="checkbox" id="forceScan" autocomplete="off">我已在目标页面，强制开始翻页</label>
-      <small>仅本次跳过菜单文字检查 · Esc / F12 急停</small>
+      <small>仅本次跳过菜单文字检查 · <kbd>Esc</kbd> / <kbd>F12</kbd> 急停</small>
     </div>
     <div class="goodFiles">
       <button id="latestAccount" class="link" title="查找下载、桌面、文档和 GGScanner 导出">导入最新 GOOD</button>
@@ -223,7 +224,7 @@
   <article class="card" id="updater" tabindex="-1" aria-labelledby="updateTitle">
     <div class="fightHead">
       <div class="updateHeading">
-        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M20 10a8 8 0 1 0-1.6 7M20 4v6h-6M12 9v7m-3-3 3 3 3-3"/>
         </svg>
         <div><h2 id="updateTitle">检查更新</h2><small>BGI Compass · 当前版本 <span id="updateCurrent"></span></small></div>
@@ -253,7 +254,7 @@
 </dialog>
 <dialog id="scanner" class="detailDialog" aria-labelledby="scanTitle">
   <div class="heading"><h2 id="scanTitle">扫描游戏画面，生成 GOOD 文件</h2>
-    <button class="round close" id="scanClose" aria-label="停止扫描并关闭">×</button>
+    <button class="round close" data-glyph="close" id="scanClose" aria-label="停止扫描并关闭"></button>
   </div>
   <div id="scanBody">
   <p id="scanGuide">请依次打开角色属性、天赋和武器页，再到背包点选材料。<br>每页停留约 3 秒，可连续扫描多名角色。</p>
@@ -291,12 +292,12 @@
   <button id="resumeScan" class="link">继续核对</button>
 </div>
 <dialog id="login" aria-labelledby="qrTitle">
-  <button class="round close" id="qrClose" aria-label="关闭扫码登录" autofocus>×</button>
+  <button class="round close" data-glyph="close" id="qrClose" aria-label="关闭扫码登录" autofocus></button>
   <h2 id="qrTitle">扫码登录</h2>
   <p id="qrGuide">打开米游社 App 扫一扫</p>
   <div id="qrFrame">
     <img id="qrImage" class="loaded" alt="米游社登录二维码" hidden>
-    <button class="soft" id="qrRetry" hidden>刷新二维码</button>
+    <button class="soft" id="qrRetry" data-glyph="refresh" hidden>刷新二维码</button>
     <span id="qrMark" aria-hidden="true"></span>
   </div>
   <div id="qrStatus" role="status"></div>
@@ -350,7 +351,7 @@
   <div class="dialogActions"><button id="cancelDates">取消</button><button class="link" id="chooseLocal">导入排期</button><button class="primary" id="fetchDates">刷新</button></div>
 </dialog>
 <dialog id="frameDialog" aria-labelledby="frameTitle">
-  <div class="heading"><h2 id="frameTitle">游戏画面 · 核对树脂</h2><button class="round close" id="closeFrame" aria-label="关闭画面">×</button></div>
+  <div class="heading"><h2 id="frameTitle">游戏画面 · 核对树脂</h2><button class="round close" data-glyph="close" id="closeFrame" aria-label="关闭画面"></button></div>
   <img id="gameFrame" alt="本次读取的游戏画面">
 </dialog>
 <dialog id="installDialog" aria-labelledby="installTitle">
@@ -362,13 +363,13 @@
 <dialog id="artifacts" class="detailDialog" aria-labelledby="artifactTitle">
   <div class="heading">
     <h2 id="artifactTitle">圣遗物</h2>
-    <button class="round close" autofocus aria-label="关闭圣遗物详情">×</button>
+    <button class="round close" data-glyph="close" autofocus aria-label="关闭圣遗物详情"></button>
   </div>
   <div id="artifactBody"></div>
-  <div class="dialogActions"><small>只读快照 · × 表示强化次数</small><button id="artifactDone" class="soft">完成</button></div>
+  <div class="dialogActions"><small>只读快照 · <b>×</b> 表示强化次数</small><button id="artifactDone" class="soft">完成</button></div>
 </dialog>
 <dialog id="picker" aria-labelledby="pickerTitle">
-  <div class="heading"><h2 id="pickerTitle">添加角色</h2><button class="round close" aria-label="关闭">×</button></div>
+  <div class="heading"><h2 id="pickerTitle">添加角色</h2><button class="round close" data-glyph="close" aria-label="关闭"></button></div>
   <div id="browse">
     <input id="find" type="search" placeholder="搜索角色" aria-label="搜索角色">
     <div id="filters"></div><div id="grid"></div>
@@ -379,18 +380,31 @@
 <dialog id="review" aria-labelledby="reviewTitle">
   <div class="heading"><h2 id="reviewTitle">确认今日计划</h2><span id="reviewClock" role="timer"></span></div>
   <div id="reviewTask"></div><div id="reviewCost"></div><div id="reviewFight"></div>
-  <ol id="reviewSteps"></ol><small id="missingRoutes"></small><p>每步核验树脂变化，失败即暂停。按 F12 随时急停。</p>
+  <ol id="reviewSteps"></ol><small id="missingRoutes"></small><p>每步核验树脂变化，失败即暂停。按 <kbd>F12</kbd> 随时急停。</p>
   <label><input id="agree" type="checkbox"> 已核对任务、战斗策略和树脂用量</label>
   <div id="reviewStatus" role="status"></div>
   <div class="dialogActions"><button id="cancel" autofocus>取消</button><button id="recheck" class="primary" hidden>重新核验</button><button id="approve" class="primary" disabled>确认执行</button></div>
 </dialog>
-<template id="ring"><span class="ring"><svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="21"/><circle cx="24" cy="24" r="21" pathLength="100"/></svg><b></b></span></template>
+<template id="ring"><span class="ring"><svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="21"/><circle cx="24" cy="24" r="21" pathLength="100"/></svg><b></b></span></template>
 <template id="symbols">
-  <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="3"/><path d="M8 21h8M12 18v3"/></svg>
-  <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.5 1.5m13 13L20 20M4 20l1.5-1.5m13-13L20 4"/></svg>
-  <svg viewBox="0 0 24 24"><path d="M21 14A9.6 9.6 0 0 1 10 3a9.4 9.4 0 1 0 11 11Z"/></svg>
-  <svg viewBox="0 0 24 24"><path d="M3 5q9-5 18 0c0 9-4 15-9 16C7 20 3 14 3 5ZM7 10l3 1m4 0 3-1M9 15q3 3 6 0"/></svg>
-  <svg viewBox="0 0 24 24"><path d="m4 3 4 1 12 14-2 2L4 7zM13 19l6-6M4 20l5-5M15 8l5-5-1 5-2 2M5 13l6 6"/></svg>
-  <svg viewBox="0 0 24 24"><path d="m14 2-11 12h8l-1 8 11-13h-8z"/></svg>
+  <svg data-icon="system" viewBox="0 0 24 24"><rect x="2" y="3.5" width="20" height="14" rx="3"/><path d="M8 20.5h8M12 17.5v3"/></svg>
+  <svg data-icon="light" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
+  <svg data-icon="dark" viewBox="0 0 24 24"><path d="M21 14A9.6 9.6 0 0 1 10 3a9.4 9.4 0 1 0 11 11Z"/></svg>
+  <svg data-icon="theater" viewBox="0 0 24 24"><path d="M3 5q9-5 18 0c0 9-4 15-9 16C7 20 3 14 3 5ZM7 10l3 1m4 0 3-1M9 15q3 3 6 0"/></svg>
+  <svg data-icon="battle" viewBox="0 0 24 24"><path d="m3 3 5 1 10 10-4 4L4 8Zm9 17 8-8m-4 4 5 5M15 7l1-3 5-1-1 5-3 3M4 12l8 8m-4-4-5 5"/></svg>
+  <svg data-icon="bolt" viewBox="0 0 24 24"><path d="m14 2-11 12h8l-1 8 11-13h-8z"/></svg>
+  <svg data-icon="sprout" viewBox="0 0 24 24"><path d="M12 21v-5c-6 0-9-3-9-8 6 0 9 3 9 8Zm0-4v-5c0-6 3-9 9-9 0 6-3 9-9 9Z"/></svg>
+  <svg data-icon="calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7.5 3v4m9-4v4M3 10h18m-13 5h3"/></svg>
+  <svg data-icon="sliders" viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg>
+  <svg data-icon="refresh" viewBox="0 0 24 24"><path d="M4 9a8.5 8.5 0 0 1 14-3l2.5 3m0-5v5h-5M20 15a8.5 8.5 0 0 1-14 3l-2.5-3m0 5v-5h5"/></svg>
+  <svg data-icon="enter" viewBox="0 0 24 24"><path d="M20 5v7a2 2 0 0 1-2 2H4m5-5-5 5 5 5"/></svg>
+  <svg data-icon="close" viewBox="0 0 24 24"><path d="m5.5 5.5 13 13m0-13-13 13"/></svg>
+  <svg data-icon="exit" viewBox="0 0 24 24"><path d="M11 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5m-1-8h11m-4-4 4 4-4 4"/></svg>
+  <svg data-icon="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>
+  <svg data-icon="minus" viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
+  <svg data-icon="timer" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>
+  <svg data-icon="pass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>
+  <svg data-icon="attention" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5m0 4v-.25"/></svg>
+  <svg data-icon="optional" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 12h7"/></svg>
 </template>
 </body></html>
