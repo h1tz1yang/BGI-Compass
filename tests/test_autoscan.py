@@ -512,7 +512,7 @@ def browser(interactive=False):
                 print(url,flush=True)
                 thread.join(150)
             else:
-                subprocess.run(['node',str(TESTS_DIR/'test_v08.js')],input=json.dumps(dict(url=url)),text=True,check=True,timeout=75)
+                subprocess.run(['node',str(TESTS_DIR/'test_autoscan.js')],input=json.dumps(dict(url=url)),text=True,check=True,timeout=75)
             dispatch.assert_not_called()
         finally:
             server.stop=True

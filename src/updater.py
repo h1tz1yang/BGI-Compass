@@ -33,7 +33,9 @@ RUNTIME_FILES = frozenset({
     'data/route_pins.json', 'ui/index.html', 'ui/desk.js', 'ui/desk.css',
     'ui/original_resin.svg', 'ui/condensed_resin.svg',
 })
+# Older archives may omit project metadata. Never expand this to a root-level glob.
 ALLOWED = RUNTIME_FILES | {
+    '.editorconfig', 'pyproject.toml', 'package.json',
     'README.md', 'docs/CHANGELOG.md', 'docs/使用说明.md', 'docs/功能总览.md',
     'docs/assets/compass.svg', 'docs/assets/afk-team-dark.png', 'docs/assets/afk-team-light.png',
     'docs/assets/artifacts-dark.png', 'docs/assets/autoscan-dark.png', 'docs/assets/bag-scan-dark.png',

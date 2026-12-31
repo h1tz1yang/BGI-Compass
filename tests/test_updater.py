@@ -38,13 +38,13 @@ def release(tag=TAG):
                                     zipball_url='https://invalid.example/evil')).encode())
 
 
-def archive(extra=(), missing=None, version=TAG):
+def archive(extra=(), missing=None, version=TAG, files=u.ALLOWED):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z:
         z.writestr(PREFIX, '')
-        for name in sorted(u.ALLOWED - {missing}):
+        for name in sorted(files - {missing}):
             content = (u.ROOT/name).read_bytes()
-            if name == 'src/resources.py':
+            if name == u.VERSION_FILE:
                 content = content.replace(u.VERSION.encode(), version[1:].encode())
             z.writestr(PREFIX + name, content)
         for name in extra:
@@ -97,12 +97,21 @@ class Updates(unittest.TestCase):
             self.assertIn(hint,result['message'])
         self.assertIsNone(u.DirectOnly().redirect_request(None,None,302,'',{},'https://evil.example/'))
 
+    def test_project_metadata_is_optional(self):
+        metadata = {'.editorconfig', 'pyproject.toml', 'package.json'}
+        self.assertLessEqual(metadata, u.ALLOWED - u.RUNTIME_FILES)
+        self.run_job(release())
+        result = self.run_job(archive(files=u.RUNTIME_FILES), install=True)
+        self.assertEqual(result['phase'], 'ready', result)
+        self.assertTrue(all(not (self.root/name).exists() for name in metadata))
+
     def test_exact_allowlist_and_development_confirmation(self):
         (self.root/'.git').mkdir()
         protected = ['state/draft.json','state/mhy_secret.dpapi','state/ai_secret.py','runtime/python.exe',
                      'runtime/bootstrap.py','tools/test.js','ui/icons/icon.svg','ui/icons/a.js','.git/config',
                      'dist/a.py','_preview/a.js','_portable_cache/a.py','Pro/a.js','data/draft.json',
                      'data/ai_secret.json','data/mhy_secret.json','ui/draft.json','draft.json',
+                     '.github/workflows/ci.yml','.gitignore','.npmrc','local.toml','package-lock.json',
                      'defaults.json','scripts/update_data.py','src/extra.py','docs/notes.md',
                      'src/engine/unlisted.js','tools/ggscanner/tool.exe','mhy_secret.py','ai_secret.js','BGI Compass.exe','启动.cmd','ui/run.exe']
         def signature(path):

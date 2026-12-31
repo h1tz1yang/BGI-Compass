@@ -21,7 +21,7 @@ const {url}=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
   async function capture(name){
     await page.mouse.move(10,10);
     await page.evaluate(()=>Promise.all([...document.images].map(i=>i.decode().catch(()=>{}))));
-    await page.screenshot({path:'_preview/v04_'+name+'.png',animations:'disabled'});
+    await page.screenshot({path:'_preview/nl_commands_'+name+'.png',animations:'disabled'});
   }
   try {
     await page.goto(url); await ready();

@@ -10,7 +10,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from src.resources import TESTS_DIR
+from src.resources import TESTS_DIR, load
 from src import desktop_app as desktop
 from src import offline
 from src import service
@@ -138,7 +138,7 @@ class Web(unittest.TestCase):
         self.api('theme', {'value':'dark'})
         path = self.root/'state/workspace.json'
         self.assertEqual(self.srv.desk.workspace.path,path)
-        saved = desktop.load(path)
+        saved = load(path)
         self.assertEqual(set(saved),{'version','goals','owned','roster','theme','onboardingDone','accountChars','lastSync','goodStamp'})
         self.assertEqual(saved['goals'][0]['weapon']['name'],'渔获')
         for key in ('condensed','approval','ticket','session','sid','cfg','text'):
@@ -160,18 +160,18 @@ class Web(unittest.TestCase):
         self.assertEqual([g['priority'] for g in result['plan']['goals']],[0,1])
         rows = json.loads(self.srv.desk.data['cfg']['plannerCharacters'])
         self.assertEqual([r['characterName'] for r in rows],order)
-        self.assertEqual([g['name'] for g in desktop.load(path)['goals']],order)
+        self.assertEqual([g['name'] for g in load(path)['goals']],order)
         self.api('clear')
-        self.assertEqual(desktop.load(path)['goals'],[])
-        self.assertEqual(desktop.load(path)['owned'],{'天云草实':18})
-        self.assertEqual(desktop.load(path)['roster'],{'行秋':76})
+        self.assertEqual(load(path)['goals'],[])
+        self.assertEqual(load(path)['owned'],{'天云草实':18})
+        self.assertEqual(load(path)['roster'],{'行秋':76})
         self.single.assert_not_called()
 
     def test_onboarding_legacy_and_strict_boolean(self):
         self.assertIs(self.api('info')['workspace']['onboardingDone'], False)
         self.api('workspace',dict(owned={'摩拉':123}))
         path = self.srv.desk.workspace.path
-        saved = desktop.load(path)
+        saved = load(path)
         del saved['onboardingDone']
         path.write_text(json.dumps(saved), encoding='utf8')
         self.srv.desk = desktop.Desk()
@@ -186,7 +186,7 @@ class Web(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.srv.desk.workspace.validate(dict(saved,onboardingDone=value))
         self.api('workspace',dict(onboardingDone=True,owned={}),400)
-        self.assertIs(desktop.load(path)['onboardingDone'],True)
+        self.assertIs(load(path)['onboardingDone'],True)
 
     def test_workspace_corruption_and_atomic_write(self):
         self.preview(inspect=False)
@@ -218,7 +218,7 @@ class Web(unittest.TestCase):
             self.assertEqual(info['workspace'],dict(version=1,goals=[],owned={},roster={},accountChars={},theme='system',onboardingDone=False,lastSync=0,goodStamp=0))
             self.assertEqual(path.read_bytes(),bad)
         self.api('theme',{'value':'dark'})
-        self.assertEqual(desktop.load(path)['theme'],'dark')
+        self.assertEqual(load(path)['theme'],'dark')
         self.assertFalse(self.api('info')['recovered'])
 
     def test_smoke_uses_its_own_temporary_workspace(self):
@@ -303,7 +303,8 @@ class Web(unittest.TestCase):
         self.assertTrue(result['reason'])
         row = next(x for x in result['plan']['gaps'] if x['name']=='天云草实')
         self.assertEqual(row['gap'],row['need']-20)
-        self.api('save',dict(ticket=result['ticket']))
+        saved = self.api('save', dict(ticket=result['ticket']))
+        self.assertEqual(saved['path'], str(self.root/'reports'))
         self.record.assert_called_once()
         self.api('prepare',dict(ticket=result['ticket'],index=0),400)
         for bad in [dict(condensed=1),dict(op='ipc'),dict(input={}),dict(owned={'天云草实':-1}),
@@ -413,7 +414,7 @@ class Web(unittest.TestCase):
 
     def test_import_strict_and_theater(self):
         now = datetime.now(timezone.utc).replace(microsecond=0)
-        source = desktop.load(TESTS_DIR/'test_schedule.json')
+        source = load(TESTS_DIR/'test_schedule.json')
         row = dict(source,Begin=(now-timedelta(hours=1)).isoformat(),End=(now+timedelta(hours=1)).isoformat())
         data = self.api('import',dict(content=json.dumps([row])))
         self.assertEqual(data['schedules'][0]['state'],'有效')
@@ -478,7 +479,7 @@ class Web(unittest.TestCase):
         self.api('export',dict(template={}),400)
         path = Path(self.api('export')['path'])
         self.assertEqual(path.parent,self.root/'output')
-        self.assertEqual(desktop.load(path),template)
+        self.assertEqual(load(path),template)
         self.assertEqual(template['projects'][0]['status'],'Disabled')
 
     def test_latest_draft_waits_for_recalculation_and_rejects_stale_overwrite(self):
@@ -502,7 +503,7 @@ class Web(unittest.TestCase):
         self.api('workspace',draft(4,-1),400)
         info = self.api('info')
         self.assertEqual(info['workspaceRevision'],3)
-        self.assertEqual(desktop.load(self.srv.desk.workspace.path)['owned'],{'摩拉':300})
+        self.assertEqual(load(self.srv.desk.workspace.path)['owned'],{'摩拉':300})
         self.single.assert_not_called()
 
     def test_operation_lock(self):
@@ -535,7 +536,7 @@ class Web(unittest.TestCase):
         self.api('workspace', draft(writer, 11, 1100), 400)
         self.assertLess(self.srv.deadline-time.monotonic(),11)
         self.assertEqual(self.api('info')['workspaceRevision'], 5)
-        self.assertEqual(desktop.load(self.srv.desk.workspace.path)['owned'], {'摩拉':700})
+        self.assertEqual(load(self.srv.desk.workspace.path)['owned'], {'摩拉':700})
 
     def test_concurrent_writers_and_failed_replace_do_not_advance_revision(self):
         writers = [self.api('info')['writer'] for _ in range(2)]
@@ -559,7 +560,7 @@ class Web(unittest.TestCase):
         self.assertEqual(info['workspaceRevision'],winner['revision'])
         self.assertEqual(info['workspace']['owned'],winner['owned'])
         self.api('workspace',update)
-        self.assertEqual(desktop.load(self.srv.desk.workspace.path)['owned'],update['owned'])
+        self.assertEqual(load(self.srv.desk.workspace.path)['owned'],update['owned'])
 
     def test_corrupt_settings_and_workspace_warn_once_without_overwriting(self):
         folder = self.root/'state'
@@ -606,11 +607,11 @@ class Web(unittest.TestCase):
         first.workspace.update(theme='dark')
         with self.assertRaises(ValueError):
             second.workspace.update(theme='light')
-        self.assertEqual(desktop.load(first.workspace.path)['owned'],{'摩拉':700})
+        self.assertEqual(load(first.workspace.path)['owned'],{'摩拉':700})
         first.ai.save(dict(provider='ollama',model='latest'))
         with self.assertRaises(ValueError):
             second.ai.save(dict(provider='off'))
-        self.assertEqual(desktop.load(first.ai.settings)['model'],'latest')
+        self.assertEqual(load(first.ai.settings)['model'],'latest')
         self.assertFalse(list(first.workspace.path.parent.glob('*.lock')))
         self.assertFalse(list(first.workspace.path.parent.glob('*.tmp')))
 

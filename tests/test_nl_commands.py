@@ -1,4 +1,4 @@
-"""v0.4 isolated end-to-end fixtures. No real game, credentials, or remote model."""
+"""Natural language commands and plan confirmation. No real game, credentials, or remote model."""
 from contextlib import ExitStack
 from http.server import ThreadingHTTPServer
 import json
@@ -307,7 +307,7 @@ def browser():
         thread=threading.Thread(target=server.run)
         thread.start()
         try:
-            subprocess.run(['node',str(TESTS_DIR/'test_v04.js')],input=json.dumps(dict(url=server.origin+'/?token='+server.start_token)),
+            subprocess.run(['node',str(TESTS_DIR/'test_nl_commands.js')],input=json.dumps(dict(url=server.origin+'/?token='+server.start_token)),
                            text=True,check=True,timeout=90)
             assert single.call_count==1
             assert [p.name for p in folder.iterdir()]==['双人协同.txt']

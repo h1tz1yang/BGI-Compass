@@ -1,5 +1,5 @@
 ﻿"""Windows checks, one-shot deployment and corroborated reports."""
-import ctypes, json, os, re, shutil, subprocess, threading, time, uuid, winreg
+import ctypes, json, re, shutil, subprocess, threading, time, uuid, winreg
 from ctypes import wintypes
 from datetime import datetime, timezone
 from pathlib import Path
@@ -68,9 +68,9 @@ def command(args, text=None, timeout=8):
 def engine(**request):
     if not shutil.which('node'):
         raise Failure('ENGINE_FAILURE','未找到 Node.js，请安装 22 或更新版本再启动。')
-    if request.get('op')!='ipc':
-        request['schedules']=offline.overrides()
     ipc = request.get('op') == 'ipc'
+    if not ipc:
+        request['schedules'] = offline.overrides()
     try:
         raw = command(['node', str(ENGINE_DIR/'engine.js')], json.dumps(request,ensure_ascii=False))
         result = json.loads(raw, object_pairs_hook=offline.unique_keys)

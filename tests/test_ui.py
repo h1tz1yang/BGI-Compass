@@ -9,7 +9,7 @@ import tempfile
 import threading
 from unittest.mock import patch
 
-from src.resources import TESTS_DIR
+from src.resources import TESTS_DIR, load
 from src import ai_planner
 from src import desktop_app as desktop
 from src import mhy_sync
@@ -28,7 +28,7 @@ def fixture():
     assert len(pair) == 2, 'Need two open domains for browser tests'
     db = desktop.offline.catalog()
     now = datetime.now(timezone.utc).replace(microsecond=0)
-    row = dict(desktop.load(TESTS_DIR/'test_schedule.json'), Begin=(now-timedelta(hours=1)).isoformat(),
+    row = dict(load(TESTS_DIR/'test_schedule.json'), Begin=(now-timedelta(hours=1)).isoformat(),
                End=(now+timedelta(hours=1)).isoformat())
     guest = next(n for n,c in db['chars'].items() if c['id'] in row['SpecialAvatars'] and n not in pair)
     return dict(pair=pair, schedule=[row], guest=guest)
@@ -103,7 +103,7 @@ def run():
             single.assert_not_called()
             assert launch.call_count == 2 and pipe.call_count == 2
             assert (target/'User/AutoPathing/地方特产/a.json').exists()
-            saved = desktop.load(Path(tmp)/'state/workspace.json')
+            saved = load(Path(tmp)/'state/workspace.json')
             assert set(saved) == {'version','goals','theme','roster','owned','onboardingDone','accountChars','lastSync','goodStamp'}
             assert saved['roster'][data['guest']] == 60 and saved['theme'] == 'light'
         finally:
@@ -159,7 +159,7 @@ def wizard(preview=False):
             data = dict(url=server.origin+'/?token='+server.start_token,preview=preview)
             subprocess.run(['node',str(TESTS_DIR/'test_wizard.js')],cwd=desktop.ROOT,input=json.dumps(data),
                            text=True,check=True,timeout=70)
-            saved = desktop.load(Path(tmp)/'state/workspace.json')
+            saved = load(Path(tmp)/'state/workspace.json')
             assert saved['onboardingDone'] is True
             if not preview:
                 assert launch.call_count==2 and pipe.call_count==1

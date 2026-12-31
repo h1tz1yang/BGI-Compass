@@ -11,7 +11,7 @@ import threading
 import unittest
 from unittest.mock import patch, Mock
 
-from src.resources import TESTS_DIR
+from src.resources import TESTS_DIR, load
 from src import desktop_app as desktop
 from src import offline
 from src import onboarding
@@ -198,8 +198,8 @@ class Compass(unittest.TestCase):
             if 'script' in kw:
                 path=scripts/kw['script']
                 dispatched.append(path)
-                self.assertEqual(desktop.load(path/'collection.json')['positions'][0]['x'],2)
-                req=desktop.load(path/'request.json')
+                self.assertEqual(load(path/'collection.json')['positions'][0]['x'],2)
+                req=load(path/'request.json')
                 self.assertEqual(req['approvedResin'],'none')
                 self.assertFalse((path/'main.js').exists())
                 write(path/'report.json',dict(id=req['id'],action='single',status='verified-spend',task=req['task'],

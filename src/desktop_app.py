@@ -28,7 +28,7 @@ from src import offline
 from src import icon_assets
 from src import service
 from src import updater
-from src.resources import ROOT, UI_DIR, ICONS_DIR, REPORTS_DIR, load
+from src.resources import ROOT, UI_DIR, ICONS_DIR
 
 RELEASE_URL = 'https://github.com/Ibenlau/BetterGI-MCP/releases/latest'
 AI_PRESETS = {
@@ -47,7 +47,6 @@ FILES = {'/': ('index.html', 'text/html'), '/desk.css': ('desk.css', 'text/css')
 EXAMPLE = '雷神从70级升到90级，天赋166到199，武器渔获90级'
 
 
-# Compare canonical URL strings. Never join a request path to disk.
 BOSSES = {
     '奇械发条备件·歌裴莉娅': '「冰风组曲」歌裴莉娅',
     '奇械发条备件·科培琉司': '「冰风组曲」科培琉司',
@@ -1013,9 +1012,9 @@ class Desk:
         if not self.data or body.get('ticket') != self.ticket:
             raise service.Failure('STALE_PREVIEW', '预览已失效，请重新体检并预览。')
         if name == 'save' and body.keys() == {'ticket'}:
-            offline.local_dir('reports')
+            reports = offline.local_dir('reports')
             service.save_plan(self.data)
-            return dict(path=str(REPORTS_DIR))
+            return dict(path=str(reports))
         require(not self.reason, self.reason)
         plan = self.data['report']['plan']
         require(plan['mode'] in ('grow', 'stygian'))
@@ -1191,6 +1190,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.headers.get('Sec-Fetch-Site', 'none') in ('same-origin', 'none'))
 
     def do_GET(self):
+        # Match known URLs only. Never join a request path to disk.
         path = self.path.partition('?')[0]
         if not self.local():
             return self.send_data(404, {})

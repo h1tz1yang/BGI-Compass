@@ -22,7 +22,7 @@ import zipfile
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.resources import BUNDLED_PUBLIC, ICONS_DIR, MANIFEST, ROOT, SCRIPTS_DIR, load
+from src.resources import BUNDLED_PUBLIC, ICONS_DIR, ROOT, SCRIPTS_DIR, VERSION, load
 from src.updater import ALLOWED, VERSION_FILE, RecoveryRequired, publish, safe_target
 from scripts import fetch_icons
 
@@ -266,7 +266,7 @@ def main():
                 require(not (target/'state').exists(),'保留本地状态')
                 audit(target, allowed)
             except ValueError:
-                target = DEST.with_name(DEST.name+'-'+MANIFEST['version'])
+                target = DEST.with_name(f'{DEST.name}-{VERSION}')
                 require(not target.exists(), f'保留已有目录，请先另存 {target}')
         previous = work / 'previous'
         if target.exists():

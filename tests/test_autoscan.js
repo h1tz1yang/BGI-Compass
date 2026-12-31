@@ -16,7 +16,7 @@ const {url} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
   const shot=async name=>{
     await page.mouse.move(1,1);
     await page.evaluate(()=>Promise.all([...document.images].map(i=>i.decode().catch(()=>{}))));
-    await page.screenshot({path:'_preview/v08_'+name+'_dark.png', animations:'disabled'});
+    await page.screenshot({path:'_preview/autoscan_'+name+'_dark.png', animations:'disabled'});
   };
   page.setDefaultTimeout(9000);
   try {
@@ -68,7 +68,7 @@ const {url} = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
     await $('#scanPerson:has-text("大英雄的经验")').waitFor();
     assert.match(await $('#scanPerson').innerText(),/提速/);
     await page.mouse.move(1,1);
-    await page.screenshot({path:'_preview/v081_bag_scan_dark.png',animations:'disabled'});
+    await page.screenshot({path:'_preview/bag_scan_dark.png',animations:'disabled'});
     await page.keyboard.press('F12');
     await $('#scanImport').waitFor();
     assert.match(await $('#scanRows').innerText(),/需核对/);

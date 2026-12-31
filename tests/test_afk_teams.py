@@ -17,10 +17,10 @@ from src import script_repo
 from src import service
 from tests.test_compass import sandbox, ROUTE
 from tests.test_ui import fixture
-from tests.test_v04 import TEAM_FIXTURE
-from tests.test_v08 import NAME, SAMPLE, response
+from tests.test_nl_commands import TEAM_FIXTURE
+from tests.test_autoscan import NAME, SAMPLE, response
 
-# Static parser fixtures from test_v04 / test_fight_config. Never sent to the game.
+# Static strategy fixtures. Never sent to the game.
 EXACT = TEAM_FIXTURE.encode()
 GENERIC = EXACT + SAMPLE + '\n胡桃 e()\n琴 q()'.encode()
 LEVELS = dict(雷电将军=90, 行秋=86, 香菱=82, 班尼特=80, 钟离=90, 胡桃=88, 琴=75)
@@ -185,7 +185,7 @@ def browser():
         thread.start()
         try:
             data = dict(url=server.origin+'/?token='+server.start_token, goal=goal, strategy=STRATEGY)
-            subprocess.run(['node',str(TESTS_DIR/'test_v09.js')], input=json.dumps(data), text=True, check=True, timeout=90)
+            subprocess.run(['node',str(TESTS_DIR/'test_afk_teams.js')], input=json.dumps(data), text=True, check=True, timeout=90)
             dispatch.assert_not_called()
         finally:
             server.stop = True

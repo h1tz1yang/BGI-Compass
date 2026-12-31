@@ -1,0 +1,12 @@
+[project]
+name = "bgi-compass"
+description = "Windows desktop planner for Genshin Impact and BetterGI-MCP"
+requires-python = ">=3.11"
+dependencies = []
+dynamic = ["version"]
+
+[tool.setuptools]
+packages = ["src"]
+
+[tool.setuptools.dynamic]
+version = { attr = "src.resources.VERSION" }

@@ -4,7 +4,7 @@
 <h1 align="center">BGI Compass</h1>
 <p align="center"><strong>面向《原神》的桌面养成规划与自动刷取助手 · Apple 液态玻璃双色界面</strong></p>
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-v1.4.0-0a84ff?style=flat-square">
+  <img alt="Version" src="https://img.shields.io/badge/version-v1.4.1-0a84ff?style=flat-square">
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20x64-1c1c1e?style=flat-square">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-30d158?style=flat-square">
   <img alt="Standalone" src="https://img.shields.io/badge/dependencies-Python%203.11%2B%20%7C%20Node.js%2022%2B-5e5ce6?style=flat-square">
@@ -116,21 +116,30 @@ python -B desktop.py
 
 ---
 
-## 项目结构
+## 目录与架构
 
-根目录保留 [Python 入口](desktop.py) 和 [Windows 启动脚本](启动%20BGI%20Compass.cmd)。下列命令均在仓库根目录运行。
+```text
+BGI-Compass/
+├─ desktop.py       桌面入口，也可运行「启动 BGI Compass.cmd」
+├─ ui/              本地网页与静态资源
+├─ src/             Python 服务，resources.py 统一管理版本与资源路径
+│  └─ engine/       JavaScript 规划引擎与单次任务宿主
+├─ data/            公开数据快照、默认配置和映射表
+├─ scripts/         数据维护与独立版构建
+├─ tests/           Python、Node.js 与浏览器回归测试
+└─ docs/            使用说明、更新记录与截图
+```
 
-| 目录 | 内容 |
-| --- | --- |
-| [src/](src/) | Python 桌面程序和业务模块，[resources.py](src/resources.py) 统一定位资源 |
-| [src/engine/](src/engine/) | Node.js 规划与执行引擎 |
-| [data/](data/) | 随版本发布的公开数据、默认配置与映射表 |
-| [ui/](ui/) | HTML、样式、交互脚本与自绘图标 |
-| [scripts/](scripts/) | 数据维护、图标下载、启动器与打包脚本 |
-| [tests/](tests/) | Python、Node.js、Chrome 回归测试和排期样例 |
-| [docs/](docs/) | 使用说明、功能总览、更新记录与截图 |
+```mermaid
+flowchart LR
+    UI["ui/"] -->|本机 HTTP| D["desktop_app.py"]
+    D -->|会话与授权| S["service.py"]
+    S -->|JSON| E["engine.js"]
+    E -->|离线规划| C["core.js"]
+    E -->|确认后下发任务| M["BetterGI-MCP"]
+```
 
-本地工作区保存在根目录的 `state/`。可选的 GGScanner 放在 `tools/ggscanner/`，与开发脚本分开。
+离线规划无需连接游戏。执行前，服务层复核计划和一次性授权，执行后核对回执。工作区保存在 `state/`，可选扫描工具放在 `tools/ggscanner/`，两者均不随应用更新覆盖。
 
 ## 构建、测试与数据更新
 

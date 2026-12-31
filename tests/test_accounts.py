@@ -16,7 +16,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from src.resources import TESTS_DIR
+from src.resources import TESTS_DIR, load
 from src import desktop_app as desktop
 from src import good_import
 from src import installer
@@ -464,7 +464,7 @@ class Isolated(AccountFixture):
             self.assertNotIn(COOKIE.encode(),path.read_bytes())
             self.assertNotIn(UID.encode(),path.read_bytes())
         saved = self.desk.account.path
-        self.assertEqual(set(desktop.load(saved)),{'dpapi'})
+        self.assertEqual(set(load(saved)),{'dpapi'})
         self.assertNotIn('Cookie',self.desk.workspace.path.read_text('utf8'))
         self.api('mhy_sync',dict(cookie=''))
         self.api('info')
@@ -532,7 +532,7 @@ class Isolated(AccountFixture):
             self.assertEqual(self.mock.sync_headers[path]['x-rpc-device_id'], self.mock.device)
         self.assertIsNone(self.desk.qr.current)
         self.assertEqual(self.api('mhy_qr_poll', body)['status'], 'expired')
-        self.assertEqual(set(desktop.load(self.desk.account.path)), {'dpapi'})
+        self.assertEqual(set(load(self.desk.account.path)), {'dpapi'})
         self.assertTrue(self.desk.account._read()['cookie'] == QR_COOKIE)
         self.api('mhy_sync', dict(cookie=''))
         for path in (self.root/'state').iterdir():

@@ -43,7 +43,7 @@ const {url,goal,strategy} = JSON.parse(require('node:fs').readFileSync(0,'utf8')
       await page.evaluate(()=>document.querySelector('main').scrollTo(0,0));
       await page.mouse.move(1,1);
       await page.evaluate(()=>Promise.all([...document.images].map(i=>i.decode().catch(()=>{}))));
-      await page.screenshot({path:'_preview/v09_afk_team_'+theme+'.png',animations:'disabled'});
+      await page.screenshot({path:'_preview/afk_team_'+theme+'.png',animations:'disabled'});
     }
     for (const width of [760,960,1280]) {
       await page.setViewportSize({width,height:940});
