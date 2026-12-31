@@ -13,7 +13,7 @@ exit /b %errorlevel%
 python.exe -X utf8 -B desktop.py
 exit /b %errorlevel%
 :tk
-python.exe -X utf8 -B app.py
+python.exe -X utf8 -B -m src.app %*
 exit /b %errorlevel%
 :smoke
 python.exe -X utf8 -B desktop.py --smoke

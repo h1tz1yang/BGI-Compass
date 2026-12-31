@@ -4,7 +4,7 @@
 <h1 align="center">BGI Compass</h1>
 <p align="center"><strong>面向《原神》的桌面养成规划与自动刷取助手 · Apple 液态玻璃双色界面</strong></p>
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-v1.3.0-0a84ff?style=flat-square">
+  <img alt="Version" src="https://img.shields.io/badge/version-v1.4.0-0a84ff?style=flat-square">
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20x64-1c1c1e?style=flat-square">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-30d158?style=flat-square">
   <img alt="Standalone" src="https://img.shields.io/badge/dependencies-Python%203.11%2B%20%7C%20Node.js%2022%2B-5e5ce6?style=flat-square">
@@ -12,9 +12,9 @@
 <p align="center">
   <a href="#功能展示">功能展示</a> ·
   <a href="#快速开始">快速开始</a> ·
-  <a href="功能总览.md">功能总览</a> ·
-  <a href="使用说明.md">使用说明</a> ·
-  <a href="CHANGELOG.md">更新记录</a> ·
+  <a href="docs/功能总览.md">功能总览</a> ·
+  <a href="docs/使用说明.md">使用说明</a> ·
+  <a href="docs/CHANGELOG.md">更新记录</a> ·
   <a href="https://github.com/h1tz1yang/BGI-Compass/releases/latest">下载最新版</a>
 </p>
 
@@ -98,12 +98,12 @@ python -B desktop.py --smoke
 python -B desktop.py
 ```
 
-- 缺失本地 `ui/icons/` 时自动显示美观的首字/元素色渐变徽章（零 404）；可选运行 `python -B fetch_icons.py` 拉取高清图标到 `.gitignore` 忽略的 `ui/icons/`。
+- 缺失本地 `ui/icons/` 时自动显示美观的首字/元素色渐变徽章（零 404）；可选运行 `python -B scripts/fetch_icons.py` 拉取高清图标到 `.gitignore` 忽略的 `ui/icons/`。
 - 首次打开可跳过五步引导，直接离线规划；需要自动刷取时再安装或连接 BetterGI-MCP。
 
 ### 方式二：Windows x64 独立版
 
-已有完整独立版文件夹时，解压到可写目录，双击 `BGI Compass.exe` 即可运行（内置 Python 与 Node.js，请保持整个文件夹结构完整）。后续更新可在「准备 → 检查更新」里一键从 GitHub 拉取并重启生效。
+已有完整独立版文件夹时，解压到可写目录，双击 `BGI Compass.exe` 即可运行（内置 Python 与 Node.js，请保持整个文件夹结构完整）。从 v1.3.x 或更早版本首次升级时，请先按[目录迁移说明](docs/使用说明.md#从旧版升级)操作。v1.4.0 起可在「准备 → 检查更新」里更新，重启后生效。
 
 ---
 
@@ -116,11 +116,27 @@ python -B desktop.py
 
 ---
 
+## 项目结构
+
+根目录保留 [Python 入口](desktop.py) 和 [Windows 启动脚本](启动%20BGI%20Compass.cmd)。下列命令均在仓库根目录运行。
+
+| 目录 | 内容 |
+| --- | --- |
+| [src/](src/) | Python 桌面程序和业务模块，[resources.py](src/resources.py) 统一定位资源 |
+| [src/engine/](src/engine/) | Node.js 规划与执行引擎 |
+| [data/](data/) | 随版本发布的公开数据、默认配置与映射表 |
+| [ui/](ui/) | HTML、样式、交互脚本与自绘图标 |
+| [scripts/](scripts/) | 数据维护、图标下载、启动器与打包脚本 |
+| [tests/](tests/) | Python、Node.js、Chrome 回归测试和排期样例 |
+| [docs/](docs/) | 使用说明、功能总览、更新记录与截图 |
+
+本地工作区保存在根目录的 `state/`。可选的 GGScanner 放在 `tools/ggscanner/`，与开发脚本分开。
+
 ## 构建、测试与数据更新
 
-- **测试**：`python -B -m unittest discover`、`node --test test_engine.js`、`python -B test_clean_clone.py`（浏览器回归需 Chrome 与 Node Playwright）。
-- **更新公开数据**：关闭应用后运行 `python -B -X utf8 update_data.py`（数据来自 Yatta、Genshin Optimizer、AnimeGameData 与原神官方公告）。
-- **构建独立版**：`python -B build_portable.py`（可选 `--with-icons` 带上本地已缓存图标）。
+- **测试**：`python -B -m unittest discover -s tests`、`node --test tests/test_engine.js`、`python -B tests/test_clean_clone.py`（浏览器回归需 Chrome 与 Node Playwright，请在没有本地图标和增量数据的全新克隆中运行）。
+- **更新公开数据**：关闭应用后运行 `python -B scripts/update_data.py`（数据来自 Yatta、Genshin Optimizer、AnimeGameData 与原神官方公告）。
+- **构建独立版**：`python -B scripts/build_portable.py`（可选 `--with-icons` 带上本地已缓存图标）。默认构建会避开已有工作区。关闭程序后，可运行 `python -B scripts/build_portable.py --sync` 同步到 `dist/BGI Compass/`，清理旧版根目录程序副本并保留本地状态和图标。
 
 ---
 
