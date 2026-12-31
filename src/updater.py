@@ -1,4 +1,6 @@
 """Fixed-source updater. The installed version alone decides which files may change."""
+import ast
+from collections.abc import Callable, Iterable
 import http.client
 import io
 import json
@@ -12,6 +14,7 @@ import time
 import urllib.error
 import urllib.request
 import zipfile
+from typing import BinaryIO
 
 from src.resources import ROOT, VERSION
 
@@ -47,7 +50,9 @@ DEV_WARNING = '当前为开发仓库，建议用 git pull 更新。仅更新运�
 
 
 class UpdateError(ValueError):
-    pass
+    def __init__(self, message: str, code: str = 'UPDATE_REJECTED') -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class Cancelled(Exception):
@@ -55,21 +60,23 @@ class Cancelled(Exception):
 
 
 class RecoveryRequired(UpdateError):
-    pass
+    def __init__(self, message: str) -> None:
+        super().__init__(message, 'UPDATE_RECOVERY_REQUIRED')
 
 
-def version(tag):
+def version(tag: str) -> tuple[int, ...]:
     if not isinstance(tag, str) or not re.fullmatch(r'v(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}', tag):
         raise UpdateError('GitHub 版本标签无效。')
     return tuple(map(int, tag[1:].split('.')))
 
 
 class DirectOnly(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
+    def redirect_request(self, req, fp, code, msg, headers, newurl) -> None:
         return None
 
 
-def transfer(url, out, limit, stop, progress):
+def transfer(url: str, out: BinaryIO, limit: int, stop: threading.Event,
+             progress: Callable[[int, int], None]) -> None:
     opener = urllib.request.build_opener(DirectOnly())
     req = urllib.request.Request(url, headers={'User-Agent': 'BGI-Compass/' + VERSION,
                                                'Accept': 'application/vnd.github+json' if url == LATEST else 'application/zip'})
@@ -111,14 +118,14 @@ def transfer(url, out, limit, stop, progress):
         raise UpdateError('无法完成 GitHub 下载，请检查网络连接和磁盘空间后重试。') from None
 
 
-def unique(pairs):
+def unique(pairs: list[tuple[str, object]]) -> dict:
     obj = dict(pairs)
     if len(obj) != len(pairs):
         raise ValueError
     return obj
 
 
-def latest(stop):
+def latest(stop: threading.Event) -> dict:
     data = io.BytesIO()
     transfer(LATEST, data, MIB, stop, lambda *_: None)
     try:
@@ -140,7 +147,37 @@ def latest(stop):
                 notes=notes[:240] + ('…' if len(notes) > 240 else ''))
 
 
-def stage(archive, folder, tag, stop):
+def check_runtime_layout(source: str) -> None:
+    """Read the candidate's static inventory as data only. It cannot grant write access."""
+    incompatible = UpdateError('新版运行文件结构已变化或无法确认，请下载完整版本后再更新。',
+                               'UPDATE_LAYOUT_INCOMPATIBLE')
+    if len(source) > 512 * 1024:
+        raise incompatible
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError):
+        raise incompatible from None
+    declarations = [node.value for node in tree.body if isinstance(node, ast.Assign)
+                    and any(isinstance(t, ast.Name) and t.id == 'RUNTIME_FILES' for t in node.targets)]
+    if len(declarations) != 1:
+        raise incompatible
+    expr = declarations[0]
+    if not (isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name) and expr.func.id == 'frozenset'
+            and not expr.keywords and len(expr.args) == 1 and isinstance(expr.args[0], (ast.Set, ast.List, ast.Tuple))):
+        raise incompatible
+    required = set()
+    for item in expr.args[0].elts:
+        if isinstance(item, ast.Name) and item.id == 'VERSION_FILE':
+            required.add(VERSION_FILE)
+        elif isinstance(item, ast.Constant) and type(item.value) is str:
+            required.add(item.value)
+        else:
+            raise incompatible
+    if required != RUNTIME_FILES:
+        raise incompatible
+
+
+def stage(archive: Path, folder: Path, tag: str, stop: threading.Event) -> list[str]:
     """Never use an archive-supplied path for extraction outside our fixed list."""
     prefix = 'BGI-Compass-' + tag[1:]
     names, selected, size = set(), {}, 0
@@ -158,7 +195,7 @@ def stage(archive, folder, tag, stop):
                     or item.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
                     or kind not in (0, stat.S_IFDIR if item.is_dir() else stat.S_IFREG)
                     or item.external_attr & stat.FILE_ATTRIBUTE_REPARSE_POINT):
-                raise UpdateError('更新包包含不安全的路径、链接或重复文件。')
+                raise UpdateError('更新包包含不安全的路径、链接或重复文件。', 'UPDATE_UNSAFE_ARCHIVE')
             names.add(raw.casefold())
             size += item.file_size
             if size > 128 * MIB or item.file_size > 16 * MIB:
@@ -167,9 +204,9 @@ def stage(archive, folder, tag, stop):
             if name in ALLOWED and not item.is_dir():
                 selected[name] = item
         if not RUNTIME_FILES <= selected.keys():
-            raise UpdateError('更新包缺少必要的运行文件。')
+            raise UpdateError('更新包缺少必要的运行文件，请下载完整版本。', 'UPDATE_RUNTIME_MISSING')
         for name, item in selected.items():
-            target = folder/name
+            target = safe_target(folder.parent, folder.name + '/' + name)
             target.parent.mkdir(parents=True, exist_ok=True)
             with bundle.open(item) as src, target.open('xb') as dst:
                 while block := src.read(65536):
@@ -184,6 +221,8 @@ def stage(archive, folder, tag, stop):
                         raise UpdateError('更新包图片格式无效。')
                 continue
             text = target.read_text('utf-8-sig')
+            if name == 'src/updater.py':
+                check_runtime_layout(text)
             if name.endswith('.json') and not isinstance(json.loads(text, object_pairs_hook=unique), dict):
                 raise UpdateError('更新包数据格式无效。')
             if name == VERSION_FILE and not re.search(
@@ -192,8 +231,10 @@ def stage(archive, folder, tag, stop):
     return sorted(selected, key=lambda name: (name == VERSION_FILE, name))
 
 
-def safe_target(root, name):
+def safe_target(root: Path, name: str) -> Path:
     # Check every ancestor, including src/ above src/engine/ and docs/ above assets/.
+    if not name or Path(name).anchor or '..' in Path(name).parts or ':' in name:
+        raise UpdateError('本地更新路径异常，已停止。', 'UPDATE_UNSAFE_TARGET')
     target = root/name
     path = root
     for part in Path(name).parts:
@@ -205,25 +246,31 @@ def safe_target(root, name):
         if (getattr(meta, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
                 or (path == target and (not stat.S_ISREG(meta.st_mode) or meta.st_nlink != 1))
                 or (path != target and not stat.S_ISDIR(meta.st_mode))):
-            raise UpdateError('本地更新路径存在链接或异常文件，已停止。')
+            raise UpdateError('本地更新路径存在链接或异常文件，已停止。', 'UPDATE_UNSAFE_TARGET')
     return target
 
 
-def publish(root, work, names, *, remove=()):
+def publish(root: Path, work: Path, names: Iterable[str], *, remove: Iterable[str] = ()) -> None:
     # All paths are on the installation volume. Save every original before the first swap.
+    names, remove = tuple(names), tuple(remove)
+    paths = names + remove
+    if (not set(paths) <= ALLOWED or len(paths) != len(set(paths)) or RUNTIME_FILES.intersection(remove)):
+        raise UpdateError('更新文件不在本机允许范围内，已停止。', 'UPDATE_NOT_ALLOWED')
     backups, written = {}, []
-    for name in (*names, *remove):
+    for name in paths:
         target = safe_target(root, name)
         if target.exists():
-            backup = work/'backup'/name
+            backup = safe_target(work, 'backup/' + name)
             backup.parent.mkdir(parents=True, exist_ok=True)
+            if backup.exists():
+                raise UpdateError('更新备份目录存在冲突，已停止。', 'UPDATE_UNSAFE_TARGET')
             shutil.copy2(target, backup)
             backups[name] = backup
     try:
         for name in names:
             target = safe_target(root, name)
             target.parent.mkdir(parents=True, exist_ok=True)
-            os.replace(work/'new'/name, target)
+            os.replace(safe_target(work, 'new/' + name), target)
             written.append(name)
         for name in remove:
             if name in backups:
@@ -235,14 +282,14 @@ def publish(root, work, names, *, remove=()):
             try:
                 target = safe_target(root, name)
                 if name in backups:
-                    os.replace(backups[name], target)
+                    os.replace(safe_target(work, 'backup/' + name), target)
                 else:
                     target.unlink()
             except (OSError, UpdateError):
                 failed = True
         if failed:
             raise RecoveryRequired('回滚未完成，请保留安装目录下的 .compass-update/backup 并手动恢复。') from None
-        raise UpdateError('写入失败，已回滚。请检查权限或文件占用。') from None
+        raise UpdateError('写入失败，已回滚。请检查权限或文件占用。', 'UPDATE_ROLLED_BACK') from None
 
 
 class Updater:
@@ -255,15 +302,15 @@ class Updater:
         self.state = dict(current=CURRENT, latest='', available=False, notes='',
                           phase='idle', message='从 GitHub 检查正式版本。')
 
-    def status(self):
+    def status(self) -> dict:
         with self.lock:
             return dict(self.state, development=os.path.lexists(self.root/'.git'))
 
-    def _set(self, phase, message, **fields):
+    def _set(self, phase: str, message: str, **fields) -> None:
         with self.lock:
             self.state.update(phase=phase, message=message, **fields)
 
-    def start(self, install=False, confirmed=False):
+    def start(self, install: bool = False, confirmed: bool = False) -> dict:
         with self.lock:
             if self.state['phase'] == 'ready':
                 return self.status()
@@ -277,23 +324,30 @@ class Updater:
                 self._set('downloading', '正在下载更新包…', received=0, total=0)
             else:
                 self._set('checking', '正在检查 GitHub 最新版本…', available=False, latest='', notes='')
+            self.state.pop('code', None)
+            self.state.pop('cleanupCode', None)
             self.stop.clear()
             self.thread = threading.Thread(target=self._run, args=(install,), daemon=not install)
-            self.thread.start()
+            try:
+                self.thread.start()
+            except RuntimeError:
+                self.thread = None
+                self._set('error', '无法启动更新线程，请稍后重试。', code='UPDATE_THREAD_FAILED')
             return self.status()
 
-    def cancel(self):
+    def cancel(self) -> dict:
         with self.lock:
             if self.state['phase'] in ('checking', 'downloading', 'verifying'):
                 self.stop.set()
                 self.state['message'] = '正在取消…'
             return self.status()
 
-    def _run(self, install):
+    def _run(self, install: bool) -> None:
         try:
             if install:
                 self._install()
-                self._set('ready', '更新完成，重启生效。', available=False)
+                warning = '临时文件未清理，请检查安装目录。' if self.state.get('cleanupCode') else ''
+                self._set('ready', '更新完成，重启生效。' + warning, available=False)
             else:
                 result = latest(self.stop)
                 with self.lock:
@@ -305,17 +359,19 @@ class Updater:
         except Cancelled:
             self._set('cancelled', '已取消，当前版本未更改。')
         except UpdateError as exc:
-            self._set('error', str(exc))
+            self._set('error', str(exc), code=exc.code)
         except OSError:
-            self._set('error', '无法读写更新文件，请检查安装目录权限和可用空间。')
+            self._set('error', '无法读写更新文件，请检查安装目录权限和可用空间。', code='UPDATE_IO')
+        except (zipfile.BadZipFile, ValueError, RecursionError):
+            self._set('error', '更新包校验失败，请重新检查更新。', code='UPDATE_INVALID_PACKAGE')
         except Exception:
-            self._set('error', '更新包校验失败，请重新检查更新。')
+            self._set('error', '更新中断，请检查安装目录或重新下载完整版本。', code='UPDATE_FAILED')
 
-    def _progress(self, received, total):
+    def _progress(self, received: int, total: int) -> None:
         with self.lock:
             self.state.update(received=received, total=total)
 
-    def _install(self):
+    def _install(self) -> None:
         tag = self.state['latest']
         if version(tag) <= version(CURRENT):
             raise UpdateError('目标版本无效。')
@@ -342,4 +398,8 @@ class Updater:
             raise
         finally:
             if not keep:
-                shutil.rmtree(work, ignore_errors=True)
+                try:
+                    shutil.rmtree(work)
+                except OSError:
+                    with self.lock:
+                        self.state['cleanupCode'] = 'UPDATE_CLEANUP_FAILED'

@@ -15,8 +15,69 @@ var Manager = (function () {
         check([20,40,50,60,70,80,90].includes(n) && number(from,n), '目标支持 20、40、50、60、70、80、90 级，当前等级不能超过目标');
         return (n-10)+'级';
     }
+    const DAILY_RESIN=180, NATURAL_CAP=200, DOMAIN_LIMIT=200;
+    function resinLedger(kind,condensed) {
+        check(['collection','domain','stygian'].includes(kind),'不支持该任务');
+        if(kind==='collection') return {original:0,condensed:0,resin:0,maxRounds:1};
+        const original=condensed?0:kind==='domain'?40:20;
+        return {original,condensed:condensed?1:0,resin:condensed?60:original,
+            maxRounds:kind==='domain'&&!condensed?DOMAIN_LIMIT/original:1};
+    }
+    // Inspect the complete utterance before any goal parser removes words.
+    // A suggestion is never a grant to spend. In particular, bounds and
+    // exclusions cannot be converted into a positive, exact number of claims.
+    function parseResin(text,mode) {
+        check(typeof text==='string' && text.length<=2048,'请输入简短需求');
+        const s=text.normalize('NFKC').replace(/\s+/g,'');
+        const ask=(code,question)=>({status:'needs-confirmation',code,questions:[question]});
+        const conflict=()=>ask('CONFLICTING_BUDGET','树脂类型、预算或次数有冲突，请确认只使用哪一种树脂、刷几次？');
+        const cue=/(?:体力|原粹|浓缩|树脂|预算\d|[\d零一二两三四五六七八九十百](?:轮|次))/;
+        if(!cue.test(s)) return {status:'none'};
+        const scope=s.replace(/(?:不要|别|取消|不用|不)采集(?:特产)?/g,'');
+        if(/不|别|勿|禁止|取消|最多|顶多|上限|封顶|控制在|以内|以下|至多|至少|少于|小于|大于|超过|[<>≤≥]/.test(scope))
+            return ask('NEGATED_OR_LIMITED_BUDGET','检测到否定或预算限制，未调整树脂。请确认允许的树脂类型和确切次数？');
+        if(/脆弱|须臾|耗尽|用完|全部体力|全部树脂|\d\.\d/.test(s))
+            return ask('UNSUPPORTED_BUDGET','请确认原粹预算或单次浓缩树脂，不能使用其他树脂或耗尽库存。');
+        const stygian=mode==='stygian'||s.includes('幽境');
+        const condensed=s.includes('浓缩');
+        if(mode==='theater'||s.includes('剧诗') || (stygian && mode==='grow') ||
+            (condensed && /原粹|体力/.test(s))) return conflict();
+        const amounts=new Set(), rounds=new Set();
+        const count=v=>/^\d+$/.test(v)?Number(v):({一:1,二:2,两:2,三:3,四:4,五:5})[v]??0;
+        for(const m of s.matchAll(/([\d零一二两三四五六七八九十百]+)(?:轮|次)/g)) rounds.add(count(m[1]));
+        for(const m of s.matchAll(/([\d零一二两三四五六七八九十百]+)点?(?:体力|原粹|树脂)/g)) amounts.add(Number(m[1]));
+        for(const m of s.matchAll(/(?:体力|原粹(?:树脂)?|预算|改用|改成?|改为)(?:改成|改为|为|:)?(\d+)(?![\d轮次级个浓])/g))
+            amounts.add(Number(m[1]));
+        // Shared units ("40 或 200 原粹") and alternatives are ambiguous
+        // even when only the right-hand number has a unit.
+        if(amounts.size>1 || rounds.size>1) return conflict();
+        const pair=/(\d+)点?(体力|原粹(?:树脂)?|树脂|轮|次)?(和|与|或者?|还是|到|至|[,;、/+~-])(?:再|先)?(?:用|刷|打|花)?(\d+)点?(体力|原粹|树脂|轮|次)?/g;
+        for(const m of s.matchAll(pair)) {
+            const prefix=s.slice(0,m.index);
+            const budgetPrefix=/(?:体力|原粹(?:树脂)?|预算)$/.test(prefix);
+            // A comma may simply separate a character target from its budget.
+            if(!m[2] && /[,;]/.test(m[3]) && prefix && !budgetPrefix && !/(?:今天|用|刷|打|花|[,;])$/.test(prefix)) continue;
+            if((!m[2] || !m[5]) && (m[2] || m[5] || budgetPrefix)) return conflict();
+        }
+        if(condensed) {
+            for(const m of s.matchAll(/([\d零一二两三四五六七八九十百]+)个?浓缩|浓缩(?:树脂)?([\d零一二两三四五六七八九十百]+)个?/g))
+                if(count(m[1]??m[2])!==1) return conflict();
+            if(amounts.size) return conflict();
+        } else if(!amounts.size && !rounds.size) return ask('MISSING_BUDGET','请确认具体使用多少原粹或刷几次？');
+        const ledger=resinLedger(stygian?'stygian':'domain',condensed);
+        const [amount]=amounts, [requested]=rounds;
+        const n=requested??(amount===undefined?1:amount/ledger.original);
+        if(!number(n,ledger.maxRounds) || (amount!==undefined && n*ledger.original!==amount)) return conflict();
+        return {status:'ok',condensed,rounds:n,resin:n*ledger.resin};
+    }
+    function checkResin(text,mode) {
+        const intent=parseResin(text,mode);
+        if(intent.questions) throw Object.assign(Error(intent.questions[0]),intent);
+        return intent;
+    }
     function parse(text,db,keepUnknown=false) {
         check(typeof text === 'string' && text.length <= 2048 && (text.length <= 500 || text.split(/[;；、]/).length>12),'请输入简短需求');
+        checkResin(text);
         const s=text.replace(/\s+/g,'').replace(/[。！!？?]$/,'');
         if (/^(?:今天)?(?:能|可以|帮我)?(?:刷|打)?幽境(?:危战)?(?:困难)?(?:刷取|一轮|一次|吗)?$/.test(s))
             return {mode:'stygian',goals:[]};
@@ -70,7 +131,10 @@ var Manager = (function () {
                 if(from||(!theater&&!keepUnknown)) g.from=Number(from||1);
                 if(before) g.currentTalents=talentRow(before);
                 if(target) g.talents=talentRow(target);
-                if(weapon) g.weapon={name:weapon.replace(/[「」]/g,''),from:Number(weaponFrom||1),to:Number(weaponTo)};
+                if(weapon) {
+                    g.weapon={name:weapon.replace(/[「」]/g,''),to:Number(weaponTo)};
+                    if(weaponFrom||!keepUnknown) g.weapon.from=Number(weaponFrom||1);
+                }
                 goals.push(g);
             }
         }
@@ -96,7 +160,41 @@ var Manager = (function () {
         }
         return days;
     }
+    // Resolve only the selected goals. Neither a full account nor unrelated equipment
+    // should travel with the single-use request. Manual starting levels take precedence.
+    function resolveAccount(input,db) {
+        if(!('accountChars' in input) && !('ascensions' in input)) return input;
+        const {accountChars={},ascensions={},...request}=input;
+        keys(accountChars,Object.keys(db.chars));
+        keys(ascensions,Object.keys(db.chars));
+        check(Array.isArray(input.goals) && input.goals.length<=32,'目标类型或角色数不符');
+        const apply=(goal,row,stage,rosterLevel)=>{
+            const result={...goal};
+            if(row!==undefined) check(number(row?.level,90),'账号当前等级须为 1–90');
+            if(goal.from===undefined && rosterLevel===undefined && row) result.from=row.level;
+            const from=result.from??rosterLevel;
+            if(goal.ascension===undefined && stage!==undefined && (!row || from===row.level))
+                result.ascension=stage;
+            return result;
+        };
+        request.goals=input.goals.map(g=>{
+            const row=accountChars[g.name];
+            const goal=apply(g,row,row?.ascension===undefined?ascensions[g.name]:row.ascension,input.roster?.[g.name]);
+            if(g.weapon && row?.weapon?.name===g.weapon.name) {
+                const w=row.weapon;
+                goal.weapon=apply(g.weapon,w,w.ascension);
+            }
+            return goal;
+        });
+        return request;
+    }
+    function checkAscension(from,stage) {
+        if(stage===undefined) return;
+        check(Number.isInteger(stage) && stage>=0 && stage<caps.length &&
+            from>=(stage?caps[stage-1]:1) && from<=caps[stage],'突破阶段须为 0–6 且与当前等级一致');
+    }
     function convert(input,db,defaults) {
+        input=resolveAccount(input,db);
         keys(input,['mode','goals','condensed','owned','roster']);
         check(['grow','theater','stygian'].includes(input.mode) && Array.isArray(input.goals)
             && input.goals.length<=32 && (input.mode!=='grow'||input.goals.length)
@@ -114,22 +212,26 @@ var Manager = (function () {
         }
         const used=new Set();
         const rows=input.goals.map(g=>{
-            keys(g,['name','from','to','currentTalents','talents','weapon']);
+            keys(g,['name','from','to','ascension','currentTalents','talents','weapon']);
             check(typeof g.name==='string'&&Object.hasOwnProperty.call(db.chars,g.name)&&!used.has(g.name),'角色未知或重复');
             used.add(g.name);
             const from=g.from??input.roster?.[g.name]??1, current=g.currentTalents??[1,1,1], target=g.talents??current;
             const row={characterName:g.name, characterLevel:String(from), bossRequireCounts:level(g.to,from),
                 talentLevel:talents(current),talentBookRequireCounts:talents(target)};
+            checkAscension(from,g.ascension);
+            if(g.ascension!==undefined) row.characterAscension=g.ascension;
             check(target.every((t,i)=>t>=current[i]),'目标天赋不能低于当前天赋');
             if (g.weapon!==undefined) {
                 const w=g.weapon;
-                keys(w,['name','from','to']);
+                keys(w,['name','from','to','ascension']);
                 const item=db.weapons[w.name];
                 check(typeof w.name==='string' && Object.hasOwnProperty.call(db.weapons,w.name) && item &&
                     item.type===db.chars[g.name].weapon && [3,4,5].includes(item.star) &&
                     Array.isArray(item.items) && [0,3].includes(item.items.length),'武器与角色不匹配或资料缺失');
                 Object.assign(row,{weaponName:item.name,weaponStar:['三星','四星','五星'][item.star-3],
                     weaponLevel:String(w.from??1),weaponMaterialRequireCounts:level(w.to,w.from??1)});
+                checkAscension(w.from??1,w.ascension);
+                if(w.ascension!==undefined) row.weaponAscension=w.ascension;
             }
             return row;
         });
@@ -149,6 +251,19 @@ var Manager = (function () {
         const beijing=s=>new Date(Date.parse(s)+8*3600000).toISOString().slice(0,16).replace('T',' ');
         return active?'进行中，截止 '+beijing(active.End):next?'下期 '+beijing(next.Begin):
             list.length?'已过期，请更新排期':'暂无排期';
+    }
+    // Advice is time-sensitive and belongs to the report, outside the plan
+    // compared on every confirmation. Only the boss task depends on this window.
+    function stygianStatus(db,now,mode) {
+        const outbreaks=db.windows.filter(w=>w.WindowKind==='stygian-disorder-outbreak');
+        const win=windowAt(outbreaks,now), season=windowAt(db.hard,now);
+        const end=win && season && (Date.parse(win.End)<Date.parse(season.End)?win.End:season.End);
+        const left=Date.parse(end)-now;
+        const canRun=left>15*60000;
+        const urgent=left>0 && left<=86400000 && mode!=='theater';
+        const reminder=!urgent?'':!canRun?'幽境爆发期或赛季剩余不超过 15 分钟，已停止排入任务。':
+            '幽境困难将在 24 小时内结束，建议先留出 20 原粹或 1 浓缩。';
+        return {outbreaks,end,canRun,reminder};
     }
     function theaterNotes(input,db,r,notes) {
         const elements={1:'火元素',2:'水元素',3:'草元素',4:'雷元素',5:'冰元素',7:'风元素',8:'岩元素'};
@@ -179,11 +294,38 @@ var Manager = (function () {
             '推荐补练（按差距从小到大）：'+(train.join('、')||'无'),
             '本期元素不符且非特邀：'+(excluded.join('、')||'无'));
     }
-    const DAILY_RESIN=180, NATURAL_CAP=200;
     // Each resource is priced once after aggregating outstanding quantities.
     const caps=[20,40,50,60,70,80,90];
     const phase=level=>caps.findIndex(cap=>level<=cap);
     const books=[['大英雄的经验',20000],['冒险家的经验',5000],['流浪者的经验',1000]];
+    // Each denomination divides the preceding one. Take a bounded floor at each
+    // tier, then use the smallest spare book that can cover an unfinished tail.
+    // Discarding the smaller picks in that tail minimizes this character's waste.
+    function allocateBooks(required,stock) {
+        let left=required, spare=-1;
+        const used=books.map(([,xp],j)=>{
+            const n=Math.min(stock[j],Math.floor(left/xp));
+            left-=n*xp;
+            if(left>0 && n<stock[j]) spare=j;
+            return n;
+        });
+        if(left>0 && spare>=0) {
+            used[spare]++;
+            used.fill(0,spare+1);
+        }
+        const available=used.reduce((sum,n,j)=>sum+n*books[j][1],0);
+        const missingXp=Math.max(0,required-available);
+        let missing=missingXp;
+        const need=books.map(([,xp],j)=>{
+            stock[j]-=used[j];
+            const extra=(j===books.length-1?Math.ceil:Math.floor)(missing/xp);
+            missing-=extra*xp;
+            return used[j]+extra;
+        });
+        const experience={requiredXp:required,appliedXp:required-missingXp,
+            wastedXp:Math.max(0,available-required),missingXp};
+        return {need,experience};
+    }
     const charStages=[
         // gem suffix, count, boss, local specialty, lowest-tier enemy units, mora
         ['碎屑',1,0,3,3,20000],['断片',3,2,10,15,40000],['断片',6,4,20,36,60000],
@@ -200,10 +342,12 @@ var Manager = (function () {
             const goal={priority,characterName:r.characterName,levelFrom:Number(r.characterLevel),
                 levelTo:parseInt(r.bossRequireCounts,10)+10,levelSource:'manual',
                 talentFrom:r.talentLevel.split('-').map(Number),talentTo:r.talentBookRequireCounts.split('-').map(Number)};
+            if(r.characterAscension!==undefined) goal.ascension=r.characterAscension;
             if(r.weaponName) {
                 const levelTo=parseInt(r.weaponMaterialRequireCounts,10)+10;
                 goal.weapon={weaponName:r.weaponName,levelFrom:Number(r.weaponLevel),levelTo,
                     promoteTo:phase(levelTo),starLevel:['三星','四星','五星'].indexOf(r.weaponStar)+3};
+                if(r.weaponAscension!==undefined) goal.weapon.ascension=r.weaponAscension;
             }
             return goal;
         });
@@ -255,6 +399,7 @@ var Manager = (function () {
         5:{mora:[10000,20000,30000,45000,55000,65000],elite:[5,18,27,54,126,243],common:[3,12,27,42,81,162]}
     };
     function plan(input,cfg,db,defaults,now) {
+        input=resolveAccount(input,db);
         check(same(cfg,convert(input,db,defaults)),'最终配置与授权不一致');
         const goals=readGoals(cfg);
         check(goals.length===input.goals.length,'目标数量不一致');
@@ -264,7 +409,7 @@ var Manager = (function () {
             Object.values(owned).every(n=>Number.isSafeInteger(n)&&n>=0),'库存请填非负整数');
 
         const stock=books.map(([name])=>owned[name]??0);
-        let expGap=0, credit=0, rounding=0;
+        let expGap=0;
         // One named weapon at the same current level is a shared upgrade, up to the highest target.
         const shared=new Map();
         for(const [i,g] of goals.entries()) if(g.weapon) {
@@ -272,16 +417,20 @@ var Manager = (function () {
             if(!shared.has(key)) shared.set(key,{...w,roles:[]});
             const joint=shared.get(key);
             check(joint.levelFrom===w.levelFrom,'同名武器的当前等级不一致，请核对共用武器');
+            if(w.ascension!==undefined) {
+                check(joint.ascension===undefined || joint.ascension===w.ascension,'同名武器的突破阶段不一致，请核对共用武器');
+                joint.ascension=w.ascension;
+            }
             joint.roles.push(i);
             joint.levelTo=Math.max(joint.levelTo,w.levelTo);
-            joint.promoteTo=Math.max(joint.promoteTo,w.promoteTo);
         }
         goals.forEach((g,i)=>{
             const wanted=input.goals[i], ch=db.chars[g.characterName];
             check(g.priority===i && g.characterName===wanted.name && g.levelTo===wanted.to && g.levelFrom===(wanted.from??input.roster?.[wanted.name]??1)
+                && g.ascension===wanted.ascension
                 && same(g.talentFrom,wanted.currentTalents??[1,1,1])
                 && same(g.talentTo,wanted.talents??g.talentFrom)
-                && (!wanted.weapon || (g.weapon && g.weapon.levelTo===wanted.weapon.to &&
+                && (!wanted.weapon || (g.weapon && g.weapon.levelTo===wanted.weapon.to && g.weapon.ascension===wanted.weapon.ascension &&
                     g.weapon.levelFrom===(wanted.weapon.from??1) && g.weapon.weaponName===db.weapons[wanted.weapon.name].name)),
                 '回读等级或天赋不一致');
             // A numeric fallback is not evidence of a manually entered theater level.
@@ -320,7 +469,7 @@ var Manager = (function () {
                 }
                 add('摩拉',phase.mora,'mora',undefined,roles);
             };
-            const first=phase(g.levelFrom), last=phase(g.levelTo);
+            const first=g.ascension??phase(g.levelFrom), last=phase(g.levelTo);
             if(ch.promote) {
                 check(ch.promote.length===6 && ch.talent?.length===9,'角色突破或天赋阶段不完整');
                 ch.promote.slice(first,last).forEach(p=>addStage(p));
@@ -347,29 +496,22 @@ var Manager = (function () {
             check(Number.isSafeInteger(required) && required>=0,'角色经验资料异常');
             let bookMora=0;
             if(required) {
-                // Spend pooled stock once, in character priority order. Carry excess XP
-                // across goals and round only the book mix, never the ley line budget.
-                let left=required-credit;
-                const used=books.map(([,xp],j)=>{
-                    const count=Math.min(stock[j],Math.ceil(Math.max(0,left)/xp));
-                    stock[j]-=count;
-                    left-=count*xp;
-                    return count;
-                });
-                credit=Math.max(0,-left);
-                expGap+=Math.max(0,left);
-                rounding+=Math.max(0,left);
+                const {need,experience}=allocateBooks(required,stock);
+                g.experience=experience;
+                expGap+=experience.missingXp;
                 books.forEach(([name,xp],j)=>{
-                    const count=Math.max(0,(j===books.length-1?Math.ceil:Math.floor)(rounding/xp));
-                    rounding-=count*xp;
-                    bookMora+=(used[j]+count)*(xp/5);
-                    add(name,used[j]+count,'character-exp');
+                    bookMora+=need[j]*(xp/5);
+                    add(name,need[j],'character-exp');
                 });
             }
             add('摩拉',bookMora,'mora');
             const w=g.weapon;
             if(!w) return;
             const joint=shared.get(w.weaponName);
+            if(joint.ascension!==undefined) {
+                w.ascension=joint.ascension;
+                w.promoteTo=Math.max(w.promoteTo,joint.ascension);
+            }
             if(joint.roles[0]===i && joint.roles.length>1)
                 notes.push(w.weaponName+' 按共用一把估算，计至 '+joint.levelTo+' 级');
             const from=joint.covered??w.levelFrom;
@@ -385,7 +527,7 @@ var Manager = (function () {
             const costs=weaponCosts[weapon.star];
             if(weapon.promote) check(weapon.promote.length===6,'武器突破阶段不完整');
             // Charge each phase to its first user, keeping all beneficiaries for ranking.
-            for(let p=phase(from)+1;p<=w.promoteTo;p++) {
+            for(let p=Math.max(phase(from),joint.ascension??0)+1;p<=w.promoteTo;p++) {
                 const roles=joint.roles.filter(j=>goals[j].weapon.promoteTo>=p);
                 if(weapon.promote) {
                     addStage(weapon.promote[p-1],roles);
@@ -401,9 +543,17 @@ var Manager = (function () {
             if(db.exp?.weapon) {
                 const xp=level=>db.exp.weapon.slice(joint.levelFrom-1,level-1)
                     .reduce((sum,tiers)=>sum+tiers[weapon.star-1],0);
-                const end=xp(w.levelTo), start=xp(from);
-                add('精锻用魔矿',Math.ceil(end/10000)-Math.ceil(start/10000),'weapon-exp');
-                add('摩拉',Math.ceil(end/10)-Math.ceil(start/10),'mora');
+                // A higher target may come first. Split at every beneficiary's cap,
+                // rounding cumulative costs so that the shared weapon is paid once.
+                const targets=joint.roles.map(j=>goals[j].weapon.levelTo);
+                const stops=[...new Set(targets.filter(n=>from<n && n<=w.levelTo))].sort((a,b)=>a-b);
+                let start=xp(from);
+                for(const stop of stops) {
+                    const end=xp(stop), roles=joint.roles.filter(j=>goals[j].weapon.levelTo>=stop);
+                    add('精锻用魔矿',Math.ceil(end/10000)-Math.ceil(start/10000),'weapon-exp',undefined,roles);
+                    add('摩拉',Math.ceil(end/10)-Math.ceil(start/10),'mora',undefined,roles);
+                    start=end;
+                }
                 return;
             }
             const message=w.weaponName+'升级经验与对应摩拉暂无公开消耗数据';
@@ -429,7 +579,7 @@ var Manager = (function () {
         });
         // China server reset is 04:00 UTC+8.
         const day=new Date(now+(8-4)*3600000).getUTCDay() || 7;
-        const domainCost=input.condensed?60:40;
+        const domainCost=resinLedger('domain',input.condensed).resin;
         const estimateData=estimate(gaps,expGap,domainCost);
         for(const x of estimateData.families.values()) {
             const entry=db.domains[x.group];
@@ -469,29 +619,22 @@ var Manager = (function () {
             } else notes.push('当前无有效名单，无法核对资格。请导入新排期或等待开放。');
         }
         // Time-limited bosses require a separate approval, even during a growth plan.
-        const outbreaks=db.windows.filter(w=>w.WindowKind==='stygian-disorder-outbreak');
-        const win=windowAt(outbreaks,now), season=windowAt(db.hard,now);
-        const end=win && season && (Date.parse(win.End)<Date.parse(season.End)?win.End:season.End);
-        const left=Date.parse(end)-now;
-        const urgent=left>0 && left<=86400000 && input.mode!=='theater';
-        const reminder=!urgent?'':left<=15*60000?'幽境爆发期或赛季剩余不超过 15 分钟，已停止排入任务。':
-            '幽境困难将在 24 小时内结束，建议先留出 20 原粹或 1 浓缩。';
-        if(reminder) notes.unshift(reminder);
         if(input.mode==='stygian') {
+            const {outbreaks,end,canRun}=stygianStatus(db,now,input.mode);
             notes.push('幽境赛季 · '+schedule(db.hard,now),'紊乱爆发期 · '+schedule(outbreaks,now), '仅领取一次，使用 20 原粹或 1 浓缩（等值 60 原粹）。');
-            if(left>15*60000) tasks.push({kind:'stygian',boss:1,end});
+            if(canRun) tasks.push({kind:'stygian',boss:1,end});
             else notes.push('缺少有效赛季与爆发期交集，或剩余不超过 15 分钟，已禁止执行。');
         }
-        const roundCost=input.mode==='stygian'&&!input.condensed?20:domainCost;
+        const roundCost=input.mode==='stygian'?resinLedger('stygian',input.condensed).resin:domainCost;
         notes.push(...unavailable);
         const budget={dailyResin:DAILY_RESIN,naturalCap:NATURAL_CAP,worldLevel:8,round:tasks.length?duration(roundCost):null,
             total:input.mode==='stygian'?null:duration(estimateData.resin),
             items:estimateData.items,excluded:[...estimateData.excluded,...unavailable],unavailable};
-        return {goals,gaps,tasks,notes,budget,day,reminder,mode:input.mode,resin:input.condensed?'condensed':'original'};
+        return {goals,gaps,tasks,notes,budget,day,mode:input.mode,resin:input.condensed?'condensed':'original'};
     }
     // Minimum cast (including trials), optional preparation goal and required level.
     const theaterTiers=[[8,10,60],[12,14,60],[16,18,70],[22,22,70]];
-    function theaterBudget(roster,inventory,period,target,db,defaults,now,goals=[],missing=0) {
+    function theaterBudget(roster,inventory,period,target,db,defaults,now,goals=[],missing=0,accountChars,ascensions) {
         const known=name=>Object.hasOwnProperty.call(db.chars,name);
         const opening=new Set(period.opening.filter(known));
         const special=new Set(period.special.filter(name=>known(name)&&!opening.has(name)));
@@ -514,7 +657,8 @@ var Manager = (function () {
         const planned=new Map(goals.map(g=>[g.name,g.to]));
         // Compare each candidate against the same stock. Only the merged plan allocates stock once.
         function estimateGrowth(list) {
-            const input={mode:'grow',goals:list}, cfg=convert(input,db,defaults);
+            const input=resolveAccount({mode:'grow',goals:list,accountChars,ascensions},db);
+            const cfg=convert(input,db,defaults);
             const base=plan(input,cfg,db,defaults,now);
             if(!Object.keys(inventory).length) return base;
             input.owned=Object.fromEntries(base.gaps.filter(x=>Object.hasOwnProperty.call(inventory,x.name))
@@ -548,6 +692,6 @@ var Manager = (function () {
         return {ready,candidates,count,target,gap,minimum,extra,level,covered,picks,
             shortage:Math.max(0,gap-candidates.length)};
     }
-    return {parse,convert,plan,check,same,schedule,theaterBudget,bookDays};
+    return {parse,parseResin,checkResin,resinLedger,resolveAccount,convert,plan,check,same,schedule,stygianStatus,theaterBudget,bookDays};
 })();
 

@@ -157,7 +157,7 @@ MAIN_VALUES = {
 }
 
 
-def good_artifact(row):
+def good_artifact(row: dict) -> dict | None:
     slot = row.get('slotKey')
     if slot not in SLOTS:
         return None
@@ -192,26 +192,25 @@ def good_artifact(row):
                 subs=[s for sub in subs if (s:=stat(sub))][:4] if type(subs) is list else [])
 
 
-def require(ok):
+def require(ok: object) -> None:
     if not ok:
         raise ValueError('请核对 GOOD 角色、武器与突破等级，等级须为 1–90，天赋为 1–10。')
 
 
-def number(n, low=1, high=90):
+def number(n: int, low: int = 1, high: int = 90) -> int:
     require(type(n) is int and low <= n <= high)
     return n
 
 
-CAPS = (20, 40, 50, 60, 70, 80, 90)
+CAPS = offline.LEVEL_CAPS
 
 
-def check_stage(level, stage):
-    number(stage, 0, len(CAPS)-1)
-    number(level, CAPS[stage-1] if stage else 1, CAPS[stage])
+def check_stage(level: int, stage: int) -> int:
+    require(offline.valid_ascension(level, stage))
     return stage
 
 
-def parse(raw, workspace):
+def parse(raw: bytes, workspace: offline.Workspace) -> dict:
     data = good.decode(raw)
     version = data.get('version', 1)  # Older GOOD files sometimes omit version.
     if type(version) is not int or version not in (1, 2, 3):
@@ -245,7 +244,8 @@ def parse(raw, workspace):
         if name:
             require(name in workspace.chars and name not in chars)
             chars[name] = dict(level=level, talents=talents)
-            # Preserve GOOD-only fields without changing the planner's account schema.
+            if 'ascension' in row:
+                chars[name]['ascension'] = ascension
             if partial:
                 review = reviewed[name] = dict(name=name, level=level, talents=talents)
                 if 'ascension' in row:
@@ -272,6 +272,8 @@ def parse(raw, workspace):
         if weapon:
             require(weapon in workspace.weapons and workspace.weapons[weapon]['type'] == workspace.chars[name]['weapon'])
             chars[name]['weapon'] = dict(name=weapon, level=level)
+            if 'ascension' in row:
+                chars[name]['weapon']['ascension'] = ascension
             if partial:
                 review = reviewed[name]
                 review.update(weapon=weapon, weaponLevel=level)

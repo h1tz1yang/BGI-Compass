@@ -179,6 +179,13 @@ class DiagnosisTests(unittest.TestCase):
             self.assert_policy(result, "env_blocked")
             self.assertIn(hint, result["user_action"])
 
+    def test_scan_and_task_contention_never_authorize_recovery(self):
+        for code in ("SCAN_BUSY", "TASK_BUSY"):
+            result = diagnose(code, "private_credential 路线卡住", step={"kind":"collection","resin":"none"})
+            self.assert_policy(result, "env_blocked")
+            self.assertNotIn("private_credential", str(result))
+            self.assertTrue(RecoveryTracker().try_recover(1, result)["should_abort"])
+
     def test_severe_evidence_across_sources_and_conflicting_fields(self):
         route = dict(kind="collection", resin="none")
         for kwargs in [dict(step=dict(route, code="OCR_AFTER")), dict(step=dict(route, resin_uncertain=True)),

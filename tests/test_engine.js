@@ -60,6 +60,45 @@ test('malformed/unsafe requests rejected',async()=>{
         await assert.rejects(preview({input:{...input,[key]:true}}));
     await assert.rejects(preview({input:{...input,condensed:'true'}}));
 });
+test('negations and ceilings request confirmation without implying positive consent',async()=>{
+    const input={mode:'grow',goals:[{name:'香菱',from:90,to:90,talents:[1,8,8]}]};
+    for(const text of ['不用浓缩','别用1个浓缩','不使用浓缩树脂','别刷 5 次','不要超过 80 体力',
+        '不要花120体力','最多两轮','不刷五轮，改用40原粹','雷神90，别用浓缩，刷一轮',
+        '我不希望刷5次','不是200原粹','预算控制在80原粹内']) {
+        const result=await preview({op:'parseResin',text});
+        assert.equal(result.status,'needs-confirmation',text);
+        assert.equal(result.code,'NEGATED_OR_LIMITED_BUDGET',text);
+        assert.match(result.questions[0],/请确认/);
+        assert.ok(!('rounds' in result || 'condensed' in result || 'report' in result));
+        for(const req of [{text},{op:'parseGoals',text},{input,text}])
+            await assert.rejects(preview(req),{code:result.code,message:result.questions[0]});
+    }
+});
+test('contradictory amounts, counts, claim types and modes fail in either word order',async()=>{
+    for(const text of ['40原粹，200原粹','200原粹，40原粹','40 和 200 原粹','用40，200原粹',
+        '先用40，再用200原粹','今天40，200原粹','200原粹，40','40与200原粹','原粹200/40',
+        '40点和200点原粹','使用200原粹或40','原粹40或200','用40原粹刷5轮','刷5轮用40原粹','用80体力，5轮','刷一轮再刷5轮',
+        '今天先刷5轮，再用1个浓缩','用1个浓缩刷五轮','1个浓缩和40原粹','幽境困难40原粹',
+        '剧诗用40体力','浓缩两个','刷十一轮','刷0轮','刷6次','240原粹','４０原粹，２００原粹']) {
+        const result=await preview({op:'parseResin',text});
+        assert.equal(result.code,'CONFLICTING_BUDGET',text);
+        assert.equal(result.status,'needs-confirmation');
+        assert.match(result.questions[0],/冲突.*请确认/);
+        await assert.rejects(preview({text}),{code:'CONFLICTING_BUDGET'});
+    }
+});
+test('a consistent budget is only an estimate, priced by activity with explicit limits',async()=>{
+    for(const [text,rounds,condensed,resin] of [['40原粹，刷一轮',1,false,40],['刷两次，用80体力',2,false,80],
+        ['预算120',3,false,120],['把体力改成160',4,false,160],['２００原粹，刷５轮',5,false,200],
+        ['用1个浓缩',1,true,60],['幽境困难20原粹',1,false,20],['幽境困难用一浓缩',1,true,60],
+        ['不用采集，40原粹',1,false,40],['40原粹，雷神80到90',1,false,40],['雷神80，刷5轮',5,false,200]]) {
+        assert.deepEqual(clone(await preview({op:'parseResin',text})),{status:'ok',condensed,rounds,resin},text);
+    }
+    assert.equal((await preview({op:'parseResin',mode:'stygian',text:'刷1轮'})).resin,20);
+    assert.equal((await preview({op:'parseResin',text:sample})).status,'none');
+    const input={mode:'grow',goals:[{name:'香菱',from:1,to:90}],condensed:true};
+    await assert.rejects(preview({text:'用40原粹',input}),/树脂类型与原话不一致/);
+});
 test('theater is advisory even with open domains',async()=>{
     const a=await preview({text:'剧诗备战：雷神90级天赋199',schedules:{theater:[]}});
     assert.equal(a.report.plan.tasks.length,0);
@@ -119,6 +158,12 @@ function sunday(input,cfg,db=catalog,at=now) {
     vm.runInNewContext(code.slice(0,code.indexOf('async function managedRun()')),box);
     return clone(box.Manager.plan(input,cfg,db,box.SAFE_DEFAULTS,at));
 }
+async function reportAt({input,cfg},db,at) {
+    const files={'request.json':{id:'b'.repeat(32),action:'plan-only',input},'effective.json':cfg,'catalog.json':db};
+    const file={readTextSync:p=>JSON.stringify(files[p]),writeTextSync:(p,s)=>files[p]=JSON.parse(s)};
+    await vm.runInNewContext(code,{file,Date:class extends Date {static now(){return at;}}});
+    return files['report.json'];
+}
 test('server day rolls over at 04:00 UTC+8, including both Sunday boundaries',async()=>{
     const {input,cfg}=await preview({text:'香菱90级天赋188；行秋90级天赋188；芭芭拉90级天赋188'});
     const at=s=>sunday(input,cfg,merged,Date.parse('2026-12-'+s+'+08:00'));
@@ -137,11 +182,28 @@ test('expiring season takes precedence in reminders without authorizing a boss',
     const grow=await preview({text:sample}), hard=await preview({text:'幽境困难'});
     for(const m of [15,16,1440,1441]) {
         const db={...merged,hard:[{Begin:date(-60),End:date(m)}],windows:[win]};
-        const p=sunday(grow.input,grow.cfg,db), q=sunday(hard.input,hard.cfg,db);
+        const p=await reportAt(grow,db,now), q=sunday(hard.input,hard.cfg,db);
         assert.equal(!!p.reminder,m<=1440);
         if(m===15) assert.match(p.reminder,/停止排入/);
-        assert.ok(p.tasks.length && p.tasks.every(t=>t.kind==='domain'));
+        assert.ok(p.plan.tasks.length && p.plan.tasks.every(t=>t.kind==='domain'));
         assert.equal(q.tasks[0]?.end,m>15?date(m):undefined);
+    }
+});
+test('a changing stygian notice never changes a domain confirmation or its budget',async()=>{
+    const grow=await preview({text:'香菱90天赋188'}), hard=await preview({text:'幽境困难'});
+    const end=Date.parse('2027-01-02T04:00:00+08:00');
+    const window={Begin:'2026-12-25T04:00:00+08:00',End:new Date(end).toISOString(),WindowKind:'stygian-disorder-outbreak'};
+    const db={...merged,hard:[window],windows:[window]};
+    for(const boundary of [end-900000,now]) {
+        // Also cross the 24-hour notification threshold away from a server reset.
+        if(boundary===now) window.End=new Date(now+86400000).toISOString();
+        const before=await reportAt(grow,db,boundary-1), after=await reportAt(grow,db,boundary);
+        assert.notEqual(before.reminder,after.reminder);
+        assert.ok(after.plan.tasks.length);
+        assert.deepEqual(before.plan,after.plan);
+        const oldBoss=await reportAt(hard,db,boundary-1), newBoss=await reportAt(hard,db,boundary);
+        assert.equal(oldBoss.plan.tasks.length,1);
+        assert.equal(newBoss.plan.tasks.length,Number(boundary===now));
     }
 });
 test('ascending exactly at a threshold counts the phase once, including weapons',async()=>{
@@ -155,6 +217,68 @@ test('ascending exactly at a threshold counts the phase once, including weapons'
         goal.from=goal.weapon.from=goal.to;
         assert.deepEqual((await preview({input:{mode:'grow',goals:[goal]}})).report.plan.gaps,[]);
     }
+});
+test('80/80 and 80/90 differ by only the final character and weapon ascensions',async()=>{
+    const goal={name:'雷电将军',from:80,to:90,weapon:{name:'渔获',from:80,to:90}};
+    const at=(character,weapon)=>single({...goal,ascension:character,weapon:{...goal.weapon,ascension:weapon}});
+    const before=await at(5,5), after=await at(6,6);
+    const legacy=await single(goal);
+    assert.deepEqual(before.gaps,legacy.gaps);
+    const saved={最胜紫晶:6,雷霆数珠:20,天云草实:60,名刀镡:24,'今昔剧画·金色':4,混沌真眼:18,浮游晶化核:12,摩拉:165000};
+    for(const [item,n] of Object.entries(saved)) assert.equal(need(before,item)-need(after,item),n,item);
+    assert.deepEqual([before,await at(6,5),await at(5,6),after].map(p=>need(p,'摩拉')),
+        [1097448,977448,1052448,932448]);
+    assert.deepEqual(after.gaps.filter(x=>x.category!=='character-exp').map(x=>x.name),['摩拉','精锻用魔矿']);
+    assert.equal(need(after,'精锻用魔矿'),248);
+    assert.deepEqual([before,after].map(p=>p.budget.total.resin),[1700,880]);
+});
+test('explicit stages cover all six boundaries, including public cost tables and unchanged levels',async()=>{
+    const caps=[20,40,50,60,70,80,90];
+    for(const [name,weapon] of [['雷电将军','渔获'],['雷电将军','寒息'],['安娜丝塔夏',null]]) {
+        for(const [stage,from] of caps.slice(0,-1).entries()) {
+            const goal={name,from,to:caps[stage+1],ascension:stage+1};
+            if(weapon) goal.weapon={name:weapon,from,to:goal.to,ascension:stage+1};
+            const p=await single(goal);
+            assert.ok(p.gaps.every(x=>['mora','character-exp','weapon-exp'].includes(x.category)),name+' '+from);
+            assert.equal(p.goals[0].ascension,stage+1);
+            goal.to=from;
+            if(weapon) goal.weapon.to=from;
+            assert.deepEqual((await single(goal)).gaps,[]);
+        }
+    }
+    assert.equal((await single({name:'香菱',from:20,to:40,ascension:0})).goals[0].ascension,0);
+    for(const ascension of [-1,0,4,7,5.5,true,null,'6']) {
+        const goal={name:'香菱',from:80,to:90};
+        await assert.rejects(single({...goal,ascension}),/突破阶段/);
+        await assert.rejects(single({...goal,weapon:{name:'渔获',from:80,to:90,ascension}}),/突破阶段/);
+    }
+});
+test('account starts survive configuration readback and never override a different manual start',async()=>{
+    const accountChars={雷电将军:{level:80,ascension:6,weapon:{name:'渔获',level:80,ascension:6}},香菱:{level:50}};
+    const {input,cfg,report}=await preview({text:'雷神90武器渔获90',accountChars});
+    assert.deepEqual(clone(input.goals),[{name:'雷电将军',from:80,to:90,ascension:6,weapon:{name:'渔获',from:80,to:90,ascension:6}}]);
+    assert.ok(!('accountChars' in input));
+    const [row]=JSON.parse(cfg.plannerCharacters);
+    assert.deepEqual([row.characterAscension,row.weaponAscension],[6,6]);
+    assert.deepEqual((await preview({input})).report.plan,report.plan);
+    for(const key of ['characterAscension','weaponAscension'])
+        assert.throws(()=>sunday(input,{...cfg,plannerCharacters:JSON.stringify([{...row,[key]:5}])}),/授权/);
+    const manual=await preview({text:'雷神70→90武器渔获从1→90',accountChars});
+    assert.deepEqual(clone(manual.input.goals),[{name:'雷电将军',from:70,to:90,weapon:{name:'渔获',from:1,to:90}}]);
+    const separate=await preview({input:{mode:'grow',goals:[{name:'雷电将军',to:90}],
+        accountChars:{雷电将军:{level:80}},ascensions:{雷电将军:6}}});
+    assert.equal(need(separate.report.plan,'雷霆数珠'),0);
+    const other=await preview({text:'雷神90武器西风长枪90',accountChars});
+    assert.deepEqual(clone(other.input.goals[0].weapon),{name:'西风长枪',from:1,to:90});
+});
+test('desktop and goal parser retain partial starts across mixed separators',async()=>{
+    const text='雷神90天赋1/6/6到1/9/9，香菱90武器渔获从60→90';
+    const desktop=await preview({text}), parsed=await preview({op:'parseGoals',text});
+    for(const {goals} of [desktop.input,parsed]) {
+        assert.deepEqual(Array.from(goals[0].currentTalents),[1,6,6]);
+        assert.equal(goals[1].weapon.from,60);
+    }
+    assert.equal((await preview({text:'雷神70级。先把雷神升到90'})).input.goals[0].from,70);
 });
 test('shared weapon phases, enemy chains, and pooled stock are accounted for once',async()=>{
     const text='香菱90级武器西风长枪80级；钟离90级武器西风长枪90级';
@@ -171,6 +295,32 @@ test('shared weapon phases, enemy chains, and pooled stock are accounted for onc
     assert.ok(count(solo,'史莱姆原浆')>count(plain,'史莱姆原浆'));
     assert.equal(multi.report.plan.gaps.find(x=>x.name==='史莱姆原浆').gap,count(multi,'史莱姆原浆')-19);
     assert.ok(multi.breakdown[1].some(x=>x.name==='狮牙斗士·金色'));
+});
+test('shared weapon XP and mora have one payer and every beneficiary, even for unequal targets',async()=>{
+    const goal=(name,from,to,ascension)=>({name,from:90,to:90,weapon:{name:'西风长枪',from,to,ascension}});
+    const pair=async goals=>(await preview({input:{mode:'grow',goals},breakdown:true})).report.plan;
+    const same=await pair([goal('香菱',89,90),goal('钟离',89,90)]);
+    assert.deepEqual(same.gaps.map(x=>[x.name,x.need]),[['精锻用魔矿',40],['摩拉',39578]]);
+    for(const x of same.gaps) assert.deepEqual(x.allocations,[{priority:0,roles:[0,1],need:x.need,owned:0,gap:x.need}]);
+    const low=goal('钟离',20,80), high=goal('香菱',20,90);
+    const lower=await single(low), higher=await single(high);
+    for(const goals of [[high,low],[low,high]]) {
+        const plan=await pair(goals);
+        for(const name of ['精锻用魔矿','摩拉']) {
+            const item=plan.gaps.find(x=>x.name===name);
+            assert.equal(item.need,need(higher,name));
+            const attributed=i=>item.allocations.filter(a=>a.roles.includes(i)).reduce((sum,a)=>sum+a.need,0);
+            assert.equal(attributed(goals.indexOf(low)),need(lower,name));
+            assert.equal(attributed(goals.indexOf(high)),need(higher,name));
+        }
+    }
+    const known=goal('钟离',80,90,6), unknown=goal('香菱',80,90);
+    for(const goals of [[known,unknown],[unknown,known]]) {
+        const plan=await pair(goals);
+        assert.deepEqual(plan.gaps.map(x=>x.name),['精锻用魔矿','摩拉']);
+        assert.deepEqual(plan.goals.map(g=>g.weapon.ascension),[6,6]);
+    }
+    await assert.rejects(pair([known,goal('香菱',80,90,5)]),/突破阶段不一致/);
 });
 test('stable role order, family ranking, reallocation and manual alternatives',async()=>{
     const a=await preview({text:'香菱90级天赋188武器西风长枪90级；胡桃90级天赋188；行秋90级天赋199'});
@@ -246,7 +396,7 @@ test('budget uses grouped yields and only outstanding quantities',async()=>{
     // The last condensed claim rounds the talent family up to 1080 instead of 1040.
     assert.equal(q.budget.total.resin,p.budget.total.resin+40);
 });
-test('experience stock offsets all qualities once, with pooled XP and ley line yields',async()=>{
+test('experience inventory is shared, but each character consumes whole books',async()=>{
     const text='香菱从89级到90级';
     const books=p=>p.gaps.filter(x=>x.category==='character-exp');
     const required=547200, yieldXP=122500;
@@ -257,7 +407,7 @@ test('experience stock offsets all qualities once, with pooled XP and ley line y
         assert.equal(plan.budget.total.resin,0);
     }
     const multi=await preview({text:text+'；行秋从89级到90级',inventory:{大英雄的经验:28},breakdown:true});
-    const plan=multi.report.plan, missing=2*required-28*xp['大英雄的经验'];
+    const plan=multi.report.plan, missing=required;
     assert.equal(plan.budget.items.find(x=>x.category==='character-exp').runs,Math.ceil(missing/yieldXP));
     assert.equal(books(plan).reduce((sum,x)=>sum+x.gap*xp[x.name],0),Math.ceil(missing/1000)*1000);
     assert.ok(multi.breakdown[0].filter(x=>x.category==='character-exp').every(x=>!x.gap));
@@ -265,6 +415,55 @@ test('experience stock offsets all qualities once, with pooled XP and ley line y
         assert.equal(row.gap,row.allocations.reduce((sum,a)=>sum+a.gap,0));
     const saved=await preview({text:'雷神从70级到90级',inventory:{流浪者的经验:5035}});
     assert.ok(books(saved.report.plan).every(x=>!x.gap));
+});
+test('55 large books cannot finish two 89→90 characters, even with 220000 mora',async()=>{
+    const text='香菱89→90；行秋89→90';
+    const {report:{plan},breakdown}=await preview({text,owned:{大英雄的经验:55,摩拉:220000},breakdown:true});
+    assert.deepEqual(plan.goals.map(g=>g.experience),[
+        {requiredXp:547200,appliedXp:547200,wastedXp:12800,missingXp:0},
+        {requiredXp:547200,appliedXp:540000,wastedXp:0,missingXp:7200}
+    ]);
+    assert.deepEqual(Array.from(breakdown,rows=>rows.find(x=>x.name==='大英雄的经验').owned),[28,27]);
+    assert.deepEqual(breakdown[1].filter(x=>x.gap).map(x=>[x.name,x.gap]),
+        [['冒险家的经验',1],['流浪者的经验',3],['摩拉',1600]]);
+    assert.equal(plan.budget.total.resin,40);
+    const enough=await preview({text,owned:{大英雄的经验:56,摩拉:224000}});
+    assert.equal(enough.report.plan.budget.total.resin,0);
+    const empty=(await preview({text})).report.plan;
+    assert.equal(need(empty,'流浪者的经验'),6);
+    assert.equal(need(empty,'摩拉'),219200);
+});
+test('spare large books never displace a less wasteful whole-book combination',async()=>{
+    for(const n of [27,28,Number.MAX_SAFE_INTEGER]) {
+        const owned={大英雄的经验:n,冒险家的经验:1,流浪者的经验:3,摩拉:109600};
+        const {report:{plan}}=await preview({text:'香菱89→90',owned});
+        assert.deepEqual(plan.gaps.map(x=>x.need),[27,1,3,109600]);
+        assert.equal(plan.goals[0].experience.wastedXp,800);
+        assert.equal(plan.budget.total.resin,0);
+    }
+});
+test('whole-book allocation matches an exhaustive search over 1056 bounded inventories',()=>{
+    const box={};
+    vm.runInNewContext(code.slice(0,code.indexOf('async function managedRun()')),box);
+    for(const from of [17,18,19]) {
+        const required=merged.exp.avatar.slice(from-1,19).reduce((a,b)=>a+b,0);
+        const input={mode:'grow',goals:[{name:'香菱',from,to:20}]};
+        const cfg=box.Manager.convert(input,merged,box.SAFE_DEFAULTS);
+        for(let l=0;l<=3;l++) for(let m=0;m<=7;m++) for(let s=0;s<=10;s++) {
+            input.owned={大英雄的经验:l,冒险家的经验:m,流浪者的经验:s};
+            let least=Infinity;
+            for(let a=0;a<=l;a++) for(let b=0;b<=m;b++) for(let c=0;c<=s;c++) {
+                const xp=a*20000+b*5000+c*1000;
+                if(xp>=required) least=Math.min(least,xp);
+            }
+            const expected=Number.isFinite(least)?least:l*20000+m*5000+s*1000;
+            const p=box.Manager.plan(input,cfg,merged,box.SAFE_DEFAULTS,now);
+            const {appliedXp,wastedXp,missingXp}=p.goals[0].experience;
+            assert.equal(appliedXp+wastedXp,expected);
+            assert.equal(missingXp,Math.max(0,required-expected));
+            assert.equal(need(p,'摩拉'),Math.max(expected,Math.ceil(required/1000)*1000)/5);
+        }
+    }
 });
 const need=(plan,name)=>plan.gaps.find(x=>x.name===name)?.need??0;
 const single=async goal=>(await preview({input:{mode:'grow',goals:[goal]}})).report.plan;
@@ -372,11 +571,13 @@ test('7.3 aliases, travelers and explicit partial budgets',async()=>{
     assert.deepEqual(p.tasks,[]);
     assert.equal(need((await preview({text:'行秋90武器星锋剑90'})).report.plan,'霓裳花'),168);
 });
-async function fixture({condensed=false,hard=false,behavior='',before=100,stock=2,charge=hard?20:40,group='天光'}={}) {
+async function fixture({condensed=false,hard=false,behavior='',before=100,stock=2,charge=hard?20:40,group='天光',
+        text=hard?'幽境困难':sample}={}) {
     const db=clone(catalog);
     const window={Begin:'2026-12-26T00:00:00+08:00',End:'2026-12-28T00:00:00+08:00',WindowKind:'stygian-disorder-outbreak'};
+    if(behavior==='reminder') window.End=new Date(now+900001).toISOString();
     db.windows=[window]; db.hard=[window];
-    const {input,cfg}=await preview({text:hard?'幽境困难':sample,condensed});
+    const {input,cfg}=await preview({text,condensed});
     const task=hard?{kind:'stygian',boss:1,end:window.End}:sunday(input,cfg).tasks.find(x=>x.group===group);
     const began=behavior==='rollover'?Date.parse('2026-12-28T03:59:59+08:00'):now;
     const files={'request.json':{id:'a'.repeat(32),approved:true,approvedResin:condensed?'condensed':'original',expires:began+60000,action:'single',task,input},
@@ -394,7 +595,7 @@ async function fixture({condensed=false,hard=false,behavior='',before=100,stock=
         if(behavior==='uncertain') throw Error('路线卡住且树脂差额不符');
         if(behavior==='false') return false;
     }
-    const fake={Date:class extends Date {static now(){return began+(behavior==='rollover'&&scans?1000:0);}},log:{info(){},warn(){}},
+    const fake={Date:class extends Date {static now(){return began+(scans && ['rollover','reminder'].includes(behavior)?1000:0);}},log:{info(){},warn(){}},
         file:{readTextSync:p=>JSON.stringify(files[p]),writeTextSync:(p,v)=>files[p]=JSON.parse(v)},
         AutoDomainParam:Param,AutoStygianOnslaughtParam:Param,
         dispatcher:{runAutoDomainTask:dispatch,runAutoStygianOnslaughtTask:dispatch},
@@ -446,6 +647,25 @@ test('a domain closing during the balance scan cannot dispatch',async()=>{
     assert.equal(f.files['report.json'].code,'APPROVAL_INVALID');
     assert.equal(f.scans(),1);
     assert.equal(f.calls.length,0);
+});
+test('04:00 invalidates a confirmation even if the same domain is open on both days',async()=>{
+    const f=await fixture({behavior:'rollover',text:'芭芭拉90天赋188',group:'自由'});
+    const req=f.files['request.json'], cfg=f.files['effective.json'];
+    assert.deepEqual(sunday(req.input,cfg,merged,Date.parse('2026-12-28T04:00:00+08:00')).tasks[0],req.task);
+    await assert.rejects(f.run());
+    assert.equal(f.files['report.json'].code,'APPROVAL_INVALID');
+    assert.equal(f.scans(),1);
+    assert.equal(f.calls.length,0);
+});
+test('crossing the warning cutoff during OCR blocks only the boss claim',async()=>{
+    const domain=await fixture({behavior:'reminder'});
+    assert.equal((await domain.run()).status,'verified-spend');
+    assert.equal(domain.calls.length,1);
+    const boss=await fixture({behavior:'reminder',hard:true});
+    await assert.rejects(boss.run());
+    assert.equal(boss.files['report.json'].code,'APPROVAL_INVALID');
+    assert.equal(boss.scans(),1);
+    assert.equal(boss.calls.length,0);
 });
 test('manual selection may run the second open domain without expanding consent',async()=>{
     const f=await fixture({group:'今昔剧画'});
@@ -507,6 +727,20 @@ test('remaining budget is checked before each one-claim dispatch, including manu
         f.files['request.json'].remainingRounds=n;
         await assert.rejects(f.run());
         assert.equal(f.calls.length,0);
+    }
+});
+test('a five-round approval reserves 200 without treating that as the OCR ceiling',async()=>{
+    for(const [before,code] of [[199,'RESIN_LOW'],[200,null],[201,null],[2000,null],[2001,'OCR_BEFORE']]) {
+        const f=await fixture({before});
+        f.files['request.json'].remainingRounds=5;
+        if(code) {
+            await assert.rejects(f.run());
+            assert.equal(f.files['report.json'].code,code);
+            assert.equal(f.calls.length,0);
+        } else {
+            assert.equal((await f.run()).delta.original,40);
+            assert.equal(f.calls.length,1);
+        }
     }
 });
 test('rejects the other activity’s original resin charge',async()=>{
@@ -610,6 +844,15 @@ test('theater uses the selected minimum level, counting each eligible name only 
         assert.deepEqual(Array.from(result.candidates,x=>x.name),level===60?[]:['枫原万叶','芭芭拉']);
     }
 });
+test('theater candidate estimates use only an account stage matching the roster level',async()=>{
+    const req={op:'theaterBudget',period:{opening:[],special:[],elements:['雷元素']},target:22,
+        inventory:{},roster:{北斗:60}};
+    const candidate=async accountChars=>(await preview({...req,accountChars})).candidates[0];
+    const initial=await candidate(), after=await candidate({北斗:{level:60,ascension:4}});
+    assert.equal(after.resin,(await single({name:'北斗',from:60,to:70,ascension:4})).budget.total.resin);
+    assert.ok(after.resin<initial.resin);
+    assert.equal((await candidate({北斗:{level:80,ascension:6}})).resin,initial.resin);
+});
 test('theater compares resin, then level, then unmet shared resources and skips planned picks',async()=>{
     const period={opening:[],special:[],elements:['水元素','雷元素','冰元素']};
     const roster={芭芭拉:65,八重神子:65,凯亚:66,北斗:60};
@@ -631,8 +874,8 @@ test('stygian UTC boundaries follow Beijing 04:00, including normal season and t
     const db={...merged,hard:[{...win,End:'2027-01-30T04:00:00+08:00'}],windows:[win]};
     for(const [ms,urgent,canRun] of [[86400001,false,true],[86400000,true,true],[900001,true,true],
             [900000,true,false],[1,true,false],[0,false,false],[-1,false,false]]) {
-        const plan=sunday(input,cfg,db,reset-ms);
-        assert.equal(!!plan.reminder,urgent);
+        const {plan,reminder}=await reportAt({input,cfg},db,reset-ms);
+        assert.equal(!!reminder,urgent);
         assert.equal(plan.tasks.length,Number(canRun));
         if(ms>0) assert.match(plan.notes.join(' '),/2026-12-28 04:00/);
         else assert.match(plan.notes.join(' '),/爆发期 · 已过期/);

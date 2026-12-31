@@ -29,7 +29,11 @@
       <use href="#resinCrescent"/>
     </svg>BGI Compass
   </div>
-  <nav class="segment" aria-label="主导航"><button data-page="planner" aria-pressed="true">养成</button><button data-page="activity">活动</button><button data-page="setup">准备</button></nav>
+  <nav class="segment" aria-label="主导航">
+    <button data-page="planner" aria-pressed="true" aria-controls="planner">养成</button>
+    <button data-page="activity" aria-pressed="false" aria-controls="activity">活动</button>
+    <button data-page="setup" aria-pressed="false" aria-controls="setup">准备</button>
+  </nav>
   <div class="actions"><button id="theme" class="round" aria-label="切换主题"></button><button id="live" title="查看准备进度"><i></i><span>检查中</span></button><button id="exit">退出</button></div>
 </div></header>
 <main><div class="wrap">
@@ -56,12 +60,12 @@
     <button id="wizardNext" class="primary">继续</button>
   </div>
 </section>
-  <div class="command">
-    <div class="search"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+  <div class="command" role="group" aria-label="指令与养成目标">
+    <div class="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
       <input id="goal" maxlength="2048" placeholder="输入指令，如「我想打最新的剧诗」「自动扫描全角色」「香菱升到 90 级」" aria-label="全软件指令中心" aria-keyshortcuts="Control+k /">
       <button id="preview" title="提交指令或预览养成目标" aria-label="提交指令">↵</button>
     </div>
-    <button id="add" class="primary">＋ 添加角色</button>
+    <button id="add" class="primary" aria-haspopup="dialog" aria-controls="picker">＋ 添加角色</button>
   </div>
 <section id="planner" hidden>
   <div class="progressActions">
@@ -85,9 +89,9 @@
     <div><h1>选一个想练的角色开始</h1><p id="emptyHint"></p>
       <button class="primary" id="emptyAction">同步我的角色</button>
     </div>
-    <div id="popular"></div>
+    <div id="popular" role="group" aria-label="快速选择角色"></div>
   </div>
-  <div id="heroes"></div>
+  <div id="heroes" role="group" aria-label="养成目标"></div>
   <div id="bento" hidden>
     <article class="card materials" id="materials">
       <div class="heading"><h2>材料清单</h2><small id="total"></small><small id="budget"></small><input type="file" id="bagFile" accept=".json" hidden>
@@ -97,7 +101,7 @@
       <div class="line labels"><span>材料</span><span>需求</span><span>已有</span><span>缺口</span></div>
       <div id="rows"></div>
     </article>
-    <aside>
+    <aside aria-label="今日秘境与活动">
       <article class="card"><div class="heading"><h2>今日可刷</h2><small id="today" title="按北京时间 04:00 刷新"></small></div><small id="resinReminder" hidden></small><div id="domains"></div></article>
       <button class="card" id="mini"><span class="heading"><strong>活动</strong><span>›</span></span><span id="summary"></span></button>
     </aside>
@@ -284,8 +288,8 @@
     <small id="manualError" role="alert"></small>
   </details>
 </dialog>
-<dialog id="switchDialog">
-  <h2>切换到 BetterGI-MCP</h2>
+<dialog id="switchDialog" aria-labelledby="switchTitle" aria-describedby="switchMessage">
+  <h2 id="switchTitle">切换到 BetterGI-MCP</h2>
   <p id="switchMessage"></p>
   <div class="dialogActions"><button class="soft" id="cancelSwitch">取消</button><button class="primary" id="retrySwitch">已退出，继续启动</button></div>
 </dialog>

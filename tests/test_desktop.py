@@ -514,6 +514,95 @@ class Web(unittest.TestCase):
         self.assertFalse(self.srv.stop)
         self.single.assert_not_called()
 
+    def test_cancelled_scan_holds_exclusion_until_worker_cleanup(self):
+        desk = self.srv.desk
+        for body in ({}, dict(mode='bag', missingOnly=False)):
+            entered, release = threading.Event(), threading.Event()
+            def hold(job, lock):
+                try:
+                    entered.set()
+                    release.wait(5)
+                finally:
+                    job.finish('测试结束')
+                    lock.release()
+            with self.subTest(body=body), patch.object(desktop.good_scanner.AutoScan,'run',hold):
+                self.api('auto_start', body)
+                try:
+                    self.assertTrue(entered.wait(2))
+                    self.assertTrue(self.api('auto_cancel',dict(offset=0))['done'])
+                    for name in ('prepare','execute','good_scan','auto_start','gg_launch'):
+                        busy = self.api(name, expected=409)
+                        self.assertEqual(busy['code'],'SCAN_BUSY')
+                        self.assertIn('扫描',busy['error'])
+                    with self.assertRaises(service.Failure) as blocked:
+                        service.run_steps({},0,1,[])
+                    self.assertEqual(blocked.exception.code,'SCAN_BUSY')
+                    self.single.assert_not_called()
+                    self.api('ping')
+                finally:
+                    release.set()
+                    desk.scan_thread.join(2)
+            self.assertFalse(desk.scan_lock.locked())
+            self.assertEqual(self.api('execute',expected=400)['code'],'STALE_PREVIEW')
+
+    def test_task_blocks_character_bag_manual_scan_and_other_dispatch(self):
+        desk = self.srv.desk
+        entered, release = threading.Event(), threading.Event()
+        def hold(*args, **kwargs):
+            entered.set()
+            release.wait(5)
+            return self.single.return_value
+        self.single.side_effect = hold
+        desk.data = dict(report=dict(plan=dict(mode='grow',resin='condensed',
+                                               tasks=[dict(kind='domain',domain='测试',group='材料')])))
+        desk.ticket, desk.reason = 'test-ticket', ''
+        review = self.api('prepare',dict(ticket=desk.ticket,index=0))
+        body = dict(ticket=desk.ticket,approval=review['approval'],resin='condensed',confirmed=True)
+        replies = []
+        worker = threading.Thread(target=lambda:replies.append(desktop.request(self.srv,'execute',self.key,body)))
+        with patch.object(desk,'after_step'), patch.object(desktop.good_scanner,'capture') as capture:
+            worker.start()
+            try:
+                self.assertTrue(entered.wait(2))
+                for name, args in [('auto_start',{}), ('auto_start',dict(mode='bag',missingOnly=False)),
+                                   ('good_scan',{}), ('gg_launch',{}), ('execute',body)]:
+                    busy = self.api(name, args, expected=409)
+                    self.assertEqual(busy['code'],'TASK_BUSY')
+                    self.assertIn('任务',busy['error'])
+                with self.assertRaises(service.Failure) as blocked:
+                    desk.action('auto_start',{})
+                self.assertEqual(blocked.exception.code,'TASK_BUSY')
+                self.api('ping')
+                self.assertIsNone(desk.auto_scan)
+                capture.assert_not_called()
+            finally:
+                release.set()
+                worker.join(3)
+        self.assertEqual(replies[0][0],200,replies)
+        self.assertFalse(desk.scan_lock.locked())
+        self.single.assert_called_once()
+
+    def test_scan_start_failure_and_task_exception_release_shared_lock(self):
+        desk = self.srv.desk
+        for source, method in [(desktop.good_scanner,'AutoScan'), (threading.Thread,'start')]:
+            with patch.object(source,method,side_effect=RuntimeError), self.assertRaises(RuntimeError):
+                desk.action('auto_start',{})
+            self.assertIsNone(desk.auto_scan)
+            self.assertFalse(desk.scan_lock.locked())
+        with self.assertRaises(service.Failure):
+            desk.action('execute',{})
+        self.assertFalse(desk.scan_lock.locked())
+        with patch.object(desktop.good_scanner,'capture',side_effect=OSError):
+            with self.assertRaises(OSError):
+                desk.action('good_scan',{})
+        self.assertFalse(desk.scan_lock.locked())
+        for error in (None, RuntimeError('private_credential')):
+            with patch.object(desktop.good_scanner.BagScan,'run',side_effect=error):
+                desk.action('auto_start',dict(mode='bag',missingOnly=False))
+                desk.scan_thread.join(2)
+            self.assertFalse(desk.scan_lock.locked())
+            self.assertNotIn('private_credential',str(desk.action('auto_cancel',dict(offset=0))))
+
     def test_late_pagehide_cannot_replace_import_or_another_tab(self):
         def draft(writer, revision, amount, base=0):
             return dict(writer=writer, baseRevision=base, revision=revision, owned={'摩拉':amount}, roster={})

@@ -9,32 +9,6 @@ const library='var SAFE_DEFAULTS='+JSON.stringify(JSON.parse(read('defaults.json
 const code=library+'\n'+read('host.js');
 const log={info(){},warn(){},error(){}};
 
-// Preserve current talent 10 and partially levelled weapons when the desktop
-// re-opens a validated goal. Core still parses names and checks the final input.
-function parseDesktop(text,m,db) {
-    if (typeof text!=='string' || text.length>2048 || !/天赋\d+\/\d+\/\d+到|武器.+从\d+→/.test(text))
-        return m.parse(text,db);
-    const extras=[];
-    const normalized=text.split(/[;；、]/).map(part=>{
-        const row={};
-        extras.push(row);
-        return part.replace(/天赋((?:10|[1-9])\/(?:10|[1-9])\/(?:10|[1-9]))到/,(_,v)=>{
-            row.currentTalents=v.split('/').map(Number);
-            return '天赋';
-        }).replace(/武器(.+?)从(\d{1,2})→(\d{2})$/,(_,name,from,to)=>{
-            row.weaponFrom=Number(from);
-            return '武器'+name+to;
-        });
-    }).join('；');
-    const input=m.parse(normalized,db);
-    input.goals.forEach((g,i)=>{
-        const row=extras[i];
-        if (row.currentTalents) g.currentTalents=row.currentTalents;
-        if (row.weaponFrom!==undefined) g.weapon.from=row.weaponFrom;
-    });
-    return input;
-}
-
 function catalog() {
     const db=JSON.parse(read('catalog.json',dataDir));
     delete db.materials;
@@ -64,16 +38,35 @@ async function preview(req) {
     const box={log};
     vm.runInNewContext(library,box);
     const m=box.Manager;
-    if(req.op==='parseGoals') return m.parse(req.text,db,true);
+    if(req.op==='parseResin') return m.parseResin(req.text,req.mode);
+    if(req.input && req.text!==undefined && req.op!=='parseGoals') {
+        const intent=m.checkResin(req.text,req.input.mode);
+        m.check(intent.status!=='ok' || intent.condensed===(req.input.condensed??false),
+            '树脂类型与原话不一致，请确认预算。');
+    }
     if(req.op==='bookDays') return {days:m.bookDays(db)};
     if(req.op==='theaterBudget')
-        return m.theaterBudget(req.roster,req.inventory,req.period,req.target,db,box.SAFE_DEFAULTS,Date.now(),req.goals,req.missing);
-    const input=req.input?{...req.input}:{...parseDesktop(req.text,m,db),condensed:req.condensed??false,owned:req.owned===undefined?{}:req.owned};
+        return m.theaterBudget(req.roster,req.inventory,req.period,req.target,db,box.SAFE_DEFAULTS,Date.now(),
+            req.goals,req.missing,req.accountChars,req.ascensions);
+    // Preserve unknown starts until matching account levels have been applied.
+    const raw=req.input && req.op!=='parseGoals'?{...req.input}:m.parse(req.text,db,true);
+    if(!req.input && raw.mode==='theater' && req.roster) raw.roster=req.roster;
+    if(req.accountChars!==undefined) raw.accountChars=req.accountChars;
+    if(req.ascensions!==undefined) raw.ascensions=req.ascensions;
+    const input=m.resolveAccount(raw,db);
+    if(req.op==='parseGoals') return input;
+    if(!req.input) {
+        input.condensed=req.condensed??false;
+        input.owned=req.owned===undefined?{}:req.owned;
+        for(const goal of input.goals) {
+            if(input.mode==='grow') goal.from??=1;
+            if(goal.weapon) goal.weapon.from??=1;
+        }
+    }
     // Normalize only identical requests before approval. Conflicting targets still
     // reach convert's duplicate check, and host readback never rewrites the request.
     if(Array.isArray(input.goals) && input.goals.length<=32)
         input.goals=input.goals.filter((goal,i,all)=>all.findIndex(other=>isDeepStrictEqual(other,goal))===i);
-    if(!req.input && input.mode==='theater' && req.roster) input.roster=req.roster;
     const cfg=m.convert(input,db,box.SAFE_DEFAULTS);
     // A saved inventory may include materials from goals since removed.
     if(req.inventory && Object.keys(req.inventory).length && ['grow','theater'].includes(input.mode)) {
@@ -162,5 +155,9 @@ if(require.main===module) (async()=>{
     const req=JSON.parse(fs.readFileSync(0,'utf8').replace(/^\uFEFF/,''));
     const out=req.op==='ipc'?await ipc(req.sid,req.script,req.frame):await preview(req);
     process.stdout.write(JSON.stringify(out));
-})().catch(e=>{process.stdout.write(JSON.stringify({error:e.message,code:e.code||'INVALID_PLAN'}));process.exitCode=1;});
+})().catch(e=>{
+    const detail=e.questions?{status:e.status,reason:e.code,questions:e.questions}:{};
+    process.stdout.write(JSON.stringify({error:e.message,code:e.questions?'INVALID_PLAN':e.code||'INVALID_PLAN',...detail}));
+    process.exitCode=1;
+});
 

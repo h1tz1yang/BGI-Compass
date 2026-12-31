@@ -1,5 +1,8 @@
 """Loopback desktop UI. Only service.single may dispatch a task."""
 import argparse
+from collections.abc import Callable, Iterable
+from copy import copy
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -96,7 +99,7 @@ ASSETS = {'/asset/'+key+'_resin.svg': UI_DIR/(key+'_resin.svg')
           for key in ('original','condensed')}
 
 
-def icon_paths():
+def icon_paths() -> tuple[dict, dict[str, Path]]:
     # Build the public allowlist from pinned catalogue IDs, never from directory listings.
     index = icon_assets.index()
     paths = {}
@@ -113,12 +116,12 @@ def icon_paths():
 
 
 PUBLIC_INDEX, PUBLIC_ICONS = icon_paths()
-def require(condition, message='请求格式无效，请重新预览。'):
+def require(condition: object, message: str = '请求格式无效，请重新预览。') -> None:
     if not condition:
         raise ValueError(message)
 
 
-def schedule_status(now=None):
+def schedule_status(now: datetime | None = None) -> list[dict]:
     db = offline.catalog()
     local = offline.overrides()
     now = now or datetime.now(timezone.utc)
@@ -140,7 +143,7 @@ def schedule_status(now=None):
     return result
 
 
-def public_schedule():
+def public_schedule() -> list[dict]:
     """Current and next periods, without imported free text, paths or IDs."""
     db = offline.catalog()
     local = offline.overrides()
@@ -165,7 +168,7 @@ def public_schedule():
     return result
 
 
-def health():
+def health() -> dict:
     try:
         result = service.health()
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
@@ -183,28 +186,55 @@ def health():
                 code=next((r['code'] for r in checks if r.get('code') and r['state']=='block'),None))
 
 
-def task_label(task):
+def task_label(task: dict) -> str:
     return task['domain']+' · '+task['group'] if task['kind'] == 'domain' else '幽境困难 · 首领 1'
 
 
-def advance_goals(goals, chars):
+def advance_goals(goals: list[dict], chars: dict[str, dict]) -> list[dict]:
     """Advance only matching goals, preserving manual progress and target limits."""
+    def advance(old: dict, actual: dict) -> dict:
+        level = max(old['from'], min(old['to'], actual['level']))
+        goal = {**old, 'from': level}
+        if level != old['from'] or level == actual['level']:
+            goal.pop('ascension', None)
+        if level == actual['level'] and 'ascension' in actual:
+            goal['ascension'] = actual['ascension']
+        return goal
+
     result = []
     for old in goals:
         char = chars.get(old['name'])
         if not char:
             result.append(old)
             continue
-        goal = dict(old)
-        goal['from'] = max(old['from'], min(old['to'], char['level']))
+        goal = advance(old, char)
         if 'talents' in old:
             goal['currentTalents'] = [max(a, min(b, c)) for a, b, c in zip(
                 old.get('currentTalents', [1, 1, 1]), old['talents'], char['talents'])]
         weapon, equipped = old.get('weapon'), char.get('weapon')
         if weapon and equipped and weapon['name'] == equipped['name']:
-            goal['weapon'] = {**weapon, 'from': max(weapon['from'], min(weapon['to'], equipped['level']))}
+            goal['weapon'] = advance(weapon, equipped)
         result.append(goal)
     return result
+
+
+def dialogue_goal(goal: dict) -> dict:
+    """The intent schema has no stage field. Only the local engine resolves it."""
+    row = {k:v for k,v in goal.items() if k != 'ascension'}
+    if 'weapon' in row:
+        row['weapon'] = {k:v for k,v in row['weapon'].items() if k != 'ascension'}
+    return row
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class SyncUndo:
+    token: str
+    deadline: float
+    before: dict
+    after: dict
+    previous_source: bool
+    login_changed: bool
+    previous_ciphertext: bytes | None
 
 
 class Desk:
@@ -225,7 +255,8 @@ class Desk:
         self.account = mhy_sync.Account(self.workspace.path.parent)
         self.next_refresh = 0
         self.refresh_lock = threading.Lock()
-        self.scan_lock = threading.Lock()
+        self.scan_lock = service.GAME.lock
+        self.scan_thread = None
         self.scan_cache = {}
         self.manual_ocr = good_scanner.OCRWorker()
         self.manual_idle = None
@@ -236,7 +267,7 @@ class Desk:
         self.step_worker = None
         self.step_result = None
         self.account_epoch = 0
-        self.undo_sync = None
+        self.undo_sync: SyncUndo | None = None
         self.installer = installer.Installer(remember=lambda path: ai_planner._write(
             self.workspace.path.parent/'mcp-install.json', json.dumps(dict(path=str(path))).encode()))
         self.resources = onboarding.Resources()
@@ -247,17 +278,26 @@ class Desk:
         self.reset_dialogue()
         self.reset()
 
-    def reset_dialogue(self):
+    def reset_dialogue(self) -> None:
         self.choices = None
         self.follow_up = None
         self.history = []
         self.intent = None
 
-    def reset(self):
+    def reset(self) -> None:
         self.data = self.ticket = self.approval = None
         self.reason = '请先体检并预览'
 
-    def preview(self, body):
+    def _plan(self, **request) -> dict:
+        # Provide only levels and stages to the local planner. Its canonical input
+        # retains only matching goals, so the full account never reaches dispatch.
+        chars = self.workspace.data['accountChars']
+        if chars:
+            request['accountChars'] = {name:{k:v for k,v in row.items() if k in ('level','ascension','weapon')}
+                                       for name,row in chars.items()}
+        return service.engine(**request)
+
+    def preview(self, body: dict) -> dict:
         self.reset()
         require(body.keys() == {'text', 'owned', 'roster', 'condensed', 'inspect'})
         require(type(body['inspect']) is bool and type(body['condensed']) is bool)
@@ -269,7 +309,7 @@ class Desk:
                     '请核对材料数量或角色等级。')
         require(body['inspect'] or not body['condensed'], '改用浓缩树脂后请体检并预览。')
         self.workspace.validate({**self.workspace.data, 'roster': body['roster']})
-        data = service.engine(breakdown=True, text=body['text'], owned=body['owned'], roster=body['roster'],
+        data = self._plan(breakdown=True, text=body['text'], owned=body['owned'], roster=body['roster'],
                               inventory=self.workspace.data['owned'], condensed=body['condensed'])
         parsed = data['input']
         if self.intent and (parsed['mode'] != self.intent['mode'] or
@@ -282,7 +322,7 @@ class Desk:
             self.workspace.update(roster={**body['roster'], **{g['name']:g['from'] for g in parsed['goals'] if 'from' in g}})
         return self.present(data, body['inspect'])
 
-    def present(self, data, inspect=False):
+    def present(self, data: dict, inspect: bool = False) -> dict:
         plan = data['report']['plan']
         env = health() if inspect and not self.smoke else None
         if plan['mode'] == 'theater':
@@ -297,18 +337,20 @@ class Desk:
         return dict(plan=plan, breakdown=data.get('breakdown', []), ticket=self.ticket, reason=self.reason, env=env,
                     tasks=[task_label(t) for t in plan['tasks']], schedules=schedule_status())
 
-    def parse_nl(self, text, replies=None, controls=None):
+    def parse_nl(self, text: str, replies: list | None = None, controls: dict | None = None) -> dict:
         self.reset()
-        current = dict(self.intent or dict(mode='grow', goals=self.workspace.data['goals']))
+        workspace = copy(self.workspace)
+        workspace.data = dict(self.workspace.data, goals=[dialogue_goal(g) for g in self.workspace.data['goals']])
+        current = dict(self.intent or dict(mode='grow', goals=workspace.data['goals']))
         if current['mode'] == 'grow':
-            current['goals'] = self.workspace.data['goals']
+            current['goals'] = workspace.data['goals']
         if controls is not None:
             current['resinPlan'] = ai_planner.resin_plan(controls, current['mode'])
         if replies and self.follow_up:
             current = self.follow_up
         choices = [c['patch'] for c in self.choices[1]] if self.choices else []
         self.choices = self.follow_up = None
-        intent = self.ai.parse_nl(text, self.workspace, public_schedule(), replies,
+        intent = self.ai.parse_nl(text, workspace, public_schedule(), replies,
                                   current=current, history=self.history, choices=choices)
         if intent.get('actions'):
             return dict(intent, schedules=schedule_status())
@@ -336,22 +378,22 @@ class Desk:
             result['fallback'] = True
         return result
 
-    def plan_intent(self, intent):
+    def plan_intent(self, intent: dict) -> dict:
         mode, goals = intent['mode'], intent['goals']
         request = dict(mode=mode, goals=goals, condensed=intent.get('resinPlan', {}).get('condensed', False))
         if mode == 'theater':
             request['roster'] = self.workspace.data['roster']
         try:
-            return service.engine(input=request, inventory=self.workspace.data['owned'], breakdown=True)
+            return self._plan(input=request, inventory=self.workspace.data['owned'], breakdown=True)
         except service.Failure as exc:
             if exc.code == 'INVALID_PLAN':
                 raise ai_planner.PlannerError('PLAN', '规划校验未通过。'+str(exc)[:120]) from None
             raise
 
-    def apply_intent(self, intent, summary):
+    def apply_intent(self, intent: dict, summary: str) -> dict:
         data = self.plan_intent(intent)
         if intent['mode'] == 'grow':
-            self.workspace.update(goals=intent['goals'])
+            self.workspace.update(goals=data['input']['goals'])
         self.intent = {k:v for k,v in intent.items() if k in ai_planner.FIELDS}
         # Only normalized goals and numeric controls survive a turn. Never replay raw chat.
         self.history = self.history[-3:] + [{k:v for k,v in self.intent.items() if k!='teamStrategy'}]
@@ -362,7 +404,7 @@ class Desk:
         return dict(self.present(data), summary=summary, questions=[],
                     **{k:v for k,v in self.intent.items() if k not in ('mode','goals')})
 
-    def after_step(self):
+    def after_step(self) -> None:
         # A verified step has returned control. Coalesce overlapping checks and
         # keep network latency out of the execution / emergency-stop path.
         if self.closing or (self.step_worker and self.step_worker.is_alive()):
@@ -377,7 +419,7 @@ class Desk:
                     result.update({k:v for k,v in self.step_result.items() if k in ('status', 'refresh')})
                 self.step_result = result
             except Exception:
-                self.step_result = dict(status='failed')
+                self.step_result = dict(status='failed', code='REFRESH_FAILED')
 
         self.step_worker = threading.Thread(target=check, daemon=True)
         try:
@@ -385,7 +427,7 @@ class Desk:
         except RuntimeError:
             self.step_worker = None
 
-    def poll_progress(self, manual):
+    def poll_progress(self, manual: bool) -> dict:
         if self.step_worker and self.step_worker.is_alive():
             return dict(status='busy')
         result, self.step_result = self.step_result, None
@@ -398,7 +440,7 @@ class Desk:
             return result
         return self.progress(manual)
 
-    def progress(self, manual=False):
+    def progress(self, manual: bool = False) -> dict:
         # No game interaction. Fetch outside the operation lock, then use a
         # one-use ticket so a later import, logout or edit always wins.
         require(not self.smoke)
@@ -414,7 +456,8 @@ class Desk:
             if not self.mhy_selected or result['available'] or not self.account.status()['hasCookie']:
                 return result
             now = time.monotonic()
-            if not manual and (now < self.next_refresh or (self.undo_sync and now <= self.undo_sync[1])):
+            undo = self.undo_sync
+            if not manual and (now < self.next_refresh or (undo and now <= undo.deadline)):
                 return dict(result, status='cooldown')
             self.next_refresh = now + 600
             try:
@@ -425,15 +468,41 @@ class Desk:
                 self.refresh_result = (token, epoch, time.monotonic() + 60, chars)
                 return dict(result, status='ready', refresh=token)
             except Exception:
-                return dict(result, status='failed')
+                return dict(result, status='failed', code='REFRESH_FAILED')
         finally:
             self.refresh_lock.release()
 
-    def account_state(self):
+    def account_state(self) -> dict:
         return dict(lastSync=self.workspace.data['lastSync'], accountChars=self.workspace.data['accountChars'], owned=self.workspace.data['owned'],
                     roster=self.workspace.data['roster'], revision=self.workspace_revision, mhy=self.account.status())
 
-    def apply_sync(self, chars, items, good_stamp=None, *, silent=False, partial=False):
+    def commit_login(self, chars: dict[str, dict], cookie: str, masked: str) -> dict:
+        """The only publication boundary for manual and QR logins."""
+        try:
+            result = self.apply_sync(chars, {}, login=(cookie, masked))
+        except mhy_sync.SyncError:
+            raise
+        except Exception:
+            # Exceptions from storage and DPAPI must never carry credentials to the UI.
+            raise mhy_sync.SyncError('同步保存失败，原有登录未更改，请检查本地存储。',
+                                     code='ACCOUNT_SAVE_FAILED') from None
+        self.next_refresh = time.monotonic() + 600
+        return result
+
+    def _write_sync(self, fields: dict, publish: Callable[[], None] | None) -> None:
+        try:
+            self.workspace.update(after_write=publish, **fields)
+        except offline.WorkspaceRecoveryError:
+            self.mhy_selected = False
+            self.undo_sync = self.refresh_result = self.step_result = None
+            self.account_epoch += 1
+            self.reset()
+            self.advance_revision()
+            raise mhy_sync.SyncError('工作区回滚失败，已停用后台刷新。请保留 state 中的备份并重新核对登录。',
+                                     code='ACCOUNT_RECOVERY_REQUIRED') from None
+
+    def apply_sync(self, chars: dict[str, dict], items: dict[str, int], good_stamp: int | None = None,
+                   *, silent: bool = False, partial: bool = False, login: tuple[str, str] | None = None) -> dict:
         old = self.workspace.data
         # A GOOD export without equipment must not erase the last known details.
         # Explicit empty relics from a complete account refresh do clear them.
@@ -446,6 +515,18 @@ class Desk:
             roster.update({n:c['level'] for n,c in chars.items()})
         else:
             roster = old['roster']
+        if partial or silent:
+            # Incomplete sources may omit stages. Never carry a stage across a
+            # level change or attach it to a different equipped weapon.
+            chars = {name:dict(row) for name,row in chars.items()}
+            for name, row in chars.items():
+                prior = old['accountChars'].get(name, {})
+                if row['level'] == prior.get('level') and 'ascension' in prior:
+                    row.setdefault('ascension', prior['ascension'])
+                weapon, old_weapon = row.get('weapon'), prior.get('weapon', {})
+                if (weapon and weapon['name'] == old_weapon.get('name') and weapon['level'] == old_weapon['level']
+                        and 'ascension' in old_weapon):
+                    row['weapon'] = {'ascension': old_weapon['ascension'], **weapon}
         goals = advance_goals(old['goals'], chars)
         if silent and chars == old['accountChars'] and goals == old['goals'] and roster == old['roster']:
             self.workspace.update(lastSync=int(time.time() * 1000))
@@ -455,25 +536,31 @@ class Desk:
             account = old['accountChars'].copy()
             for name, row in chars.items():
                 account[name] = {**account.get(name, {}), **row}
-        self.workspace.update(accountChars=account, roster=roster,
-                              owned={**old['owned'], **items}, goals=goals,
-                              goodStamp=old['goodStamp'] if good_stamp is None else good_stamp,
-                              lastSync=int(time.time() * 1000))
+                if 'ascension' not in row:
+                    account[name].pop('ascension', None)
+        fields = dict(accountChars=account, roster=roster, owned={**old['owned'], **items}, goals=goals,
+                      goodStamp=old['goodStamp'] if good_stamp is None else good_stamp, lastSync=int(time.time()*1000))
+        previous = self.account.snapshot() if login else None
+        self._write_sync(fields, (lambda: self.account.save(*login)) if login else None)
         self.account_epoch += 1
+        self.refresh_result = self.step_result = None
         self.reset()
         self.advance_revision()
         if silent:
             self.undo_sync = None
             return dict(self.account_state(), goalsChanged=goals != old['goals'])
         token = secrets.token_urlsafe()
-        self.undo_sync = (token, time.monotonic()+5, old, self.workspace.data, self.mhy_selected)
-        self.mhy_selected = good_stamp is None and not partial
+        self.undo_sync = SyncUndo(token, time.monotonic()+5, old, self.workspace.data, self.mhy_selected,
+                                  login is not None, previous)
+        self.mhy_selected = login is not None
         return dict(self.account_state(), undo=token, goalsChanged=goals != old['goals'], characterCount=len(chars), materialCount=len(items))
 
-    def revert_sync(self, token):
-        require(self.undo_sync and self.undo_sync[0]==token and time.monotonic()<=self.undo_sync[1],
-                '已超过撤回时间。')
-        _, _, before, after, previous_source = self.undo_sync
+    def revert_sync(self, token: str) -> dict:
+        undo = self.undo_sync
+        if undo and time.monotonic() > undo.deadline:
+            self.undo_sync = undo = None
+        require(undo and undo.token == token, '已超过撤回时间。')
+        before, after = undo.before, undo.after
         fields = dict(accountChars=before['accountChars'], lastSync=before['lastSync'], goodStamp=before['goodStamp'])
         if self.workspace.data['goals'] == after['goals']:
             fields['goals'] = before['goals']
@@ -488,19 +575,25 @@ class Desk:
                     values.pop(name, None)
             fields[key] = values
         changed = fields.get('goals', after['goals']) != after['goals']
-        self.workspace.update(**fields)
-        self.mhy_selected = previous_source
+        try:
+            self._write_sync(fields, (lambda: self.account.restore(undo.previous_ciphertext)) if undo.login_changed else None)
+        except mhy_sync.SyncError:
+            raise
+        except Exception:
+            raise mhy_sync.SyncError('撤回保存失败，已保留当前同步结果。请检查本地存储。',
+                                     code='ACCOUNT_UNDO_FAILED') from None
+        self.mhy_selected = undo.previous_source
         self.account_epoch += 1
-        self.undo_sync = None
+        self.undo_sync = self.refresh_result = self.step_result = None
         self.reset()
         self.advance_revision()
         return dict(self.account_state(), goalsChanged=changed)
 
-    def fight_levels(self):
+    def fight_levels(self) -> dict[str, int]:
         saved = self.workspace.data
         return {**{n:c['level'] for n,c in saved['accountChars'].items()}, **saved['roster']}
 
-    def fight_team(self):
+    def fight_team(self) -> list[str]:
         if self.afk:
             return list(self.afk[0])
         saved = self.workspace.data
@@ -510,17 +603,17 @@ class Desk:
         return list(dict.fromkeys(goals + by_level))
 
     @staticmethod
-    def fight_candidates(root, pool, domain=None):
+    def fight_candidates(root: str | Path | None, pool: Iterable[str], domain: str | None = None) -> list[dict]:
         # The native API appends .txt to a basename directly under AutoFight.
         return [c for c in fight_config.match_strategies(root, pool, domain)
                 if Path(c['relative']).parent == Path('User/AutoFight') and service.valid_strategy(c['name'])]
 
-    def fight_recommendations(self, root):
+    def fight_recommendations(self, root: str | Path | None) -> tuple[list[dict], str]:
         levels = self.fight_levels()
         candidates = self.fight_candidates(root, levels) if len(levels)>=4 else []
         return fight_config.recommend_teams(levels, candidates)
 
-    def fight_status(self, root, domain=None):
+    def fight_status(self, root: str | Path | None, domain: str | None = None) -> dict:
         pool = self.fight_team()
         candidates = self.fight_candidates(root, pool, domain)
         if self.afk:
@@ -546,7 +639,7 @@ class Desk:
                     name=best['name'] if best else '', selected=best['name'] if exact else '',
                     matched=best['matched'] if best else [], missing=best['missing'] if best and not generic else [])
 
-    def setup_health(self):
+    def setup_health(self) -> dict:
         env = health()
         saved = self.workspace.data
         target = (env.get('setup') or {}).get('target')
@@ -559,7 +652,7 @@ class Desk:
         route_rows = [row for row in env['checks'] if row['item'] in categories]
         engine_blocked = any(row['item']=='规划引擎' and row['state']=='block' for row in env['checks'])
         if saved['goals'] and route_rows and not engine_blocked:
-            plan = service.engine(input=dict(mode='grow',goals=saved['goals']),inventory=saved['owned'])['report']['plan']
+            plan = self._plan(input=dict(mode='grow',goals=saved['goals']),inventory=saved['owned'])['report']['plan']
             wanted = onboarding.needs(plan)
             _,missing = onboarding.select_routes(Path(target) if target else None,plan)
             for row in route_rows:
@@ -570,14 +663,14 @@ class Desk:
                                tip=onboarding.route_hint(kind, need) if need else '')
         return env
 
-    def theater_budget(self, body):
+    def theater_budget(self, body: dict) -> dict:
         require(body.keys()=={'roster','target'} and type(body['target']) is int
                 and body['target'] in (0,8,10,12,14,16,18,22))
         saved = self.workspace.data
         self.workspace.validate({**saved,'roster':body['roster']})
         period = schedule_status()[0]
         require(period.get('opening'), '暂无本期名单，请更新排期。')
-        result = service.engine(op='theaterBudget',roster=body['roster'],target=body['target'],
+        result = self._plan(op='theaterBudget',roster=body['roster'],target=body['target'],
                                 goals=saved['goals'],inventory=saved['owned'],period=period)
         result.pop('schedules',None)
         token = secrets.token_urlsafe()
@@ -586,7 +679,7 @@ class Desk:
         self.training_offer = (token,period,body['roster'],saved['goals'],saved['owned'],offers,result['picks'])
         return dict(result,period=period,offer=token)
 
-    def training(self, body, undo):
+    def training(self, body: dict, undo: bool) -> dict:
         saved = self.workspace.data
         token = body.get('token')
         require(type(token) is str)
@@ -606,7 +699,7 @@ class Desk:
             added = [offers[n] for n in names]
             goals = prior+added
             require(len(goals)<=32, '计划最多容纳 32 人，请先整理已有目标。')
-        data = service.engine(input=dict(mode='grow',goals=goals,condensed=False),
+        data = self._plan(input=dict(mode='grow',goals=goals,condensed=False),
                               inventory=saved['owned'],breakdown=True) if goals else None
         self.workspace.update(goals=goals)
         self.reset_dialogue()
@@ -620,11 +713,11 @@ class Desk:
             self.training_undo[token] = added
         return self.present(data) if data else {}
 
-    def advance_revision(self):
+    def advance_revision(self) -> None:
         self.workspace_revision += 1
         self.draft_source = None
 
-    def save_draft(self, body, base):
+    def save_draft(self, body: dict, base: int) -> dict:
         # A final pagehide may overtake the same page's pending write. Only that
         # writer can extend its own batch. Import, undo and preview end the batch.
         revision = body.get('revision')
@@ -654,14 +747,71 @@ class Desk:
         self.reset()
         return {}
 
-    def stop_manual(self):
+    def stop_manual(self) -> None:
         if self.manual_idle:
             self.manual_idle.cancel()
             self.manual_idle = None
         self.manual_ocr.stop.set()
         self.manual_ocr.close()
 
-    def action(self, name, body):
+    @staticmethod
+    def _run_scan(job: good_scanner.AutoScan, lease: service.ScanLease) -> None:
+        try:
+            job.run(lease)
+        except Exception:
+            job.finish('扫描意外中断，请检查游戏窗口后重试。')
+        finally:
+            # Covers an early return or an error before the scanner's own finally.
+            lease.release()
+
+    def _start_scan(self, body: dict) -> dict:
+        lease = service.GAME.acquire_scan()
+        try:
+            body = body.copy()
+            force = body.pop('force', False)
+            require(type(force) is bool)
+            require(not body or (body.keys()=={'mode','missingOnly'} and body['mode']=='bag'
+                                 and type(body['missingOnly']) is bool))
+            targets = None
+            if body and body['missingOnly']:
+                saved = self.workspace.data
+                require(saved['goals'], '请先添加养成目标，或取消勾选提速模式以扫描全部材料。')
+                plan = self._plan(input=dict(mode='grow', goals=saved['goals'], condensed=False),
+                                  inventory=saved['owned'])['report']['plan']
+                targets = good_scanner.bag_targets(plan['gaps'])
+                require(any(targets.values()), '当前养成目标没有材料缺口，无需扫描。')
+            self.reset()
+            self.stop_manual()
+            job = good_scanner.BagScan(targets, force=force) if body else good_scanner.AutoScan(force=force)
+            thread = threading.Thread(target=self._run_scan, args=(job, lease), daemon=True)
+            self.auto_scan = job
+            try:
+                thread.start()
+            except RuntimeError:
+                self.auto_scan = None
+                raise
+        except Exception:
+            lease.release()
+            raise
+        self.scan_thread = thread
+        return job.status()
+
+    def action(self, name: str, body: dict) -> dict:
+        if not self.smoke:
+            if name in ('prepare', 'execute', 'auto_start', 'good_scan') and self.gg.watch:
+                raise service.Failure('SCAN_BUSY', '请先停止 GGScanner 扫描和监听。')
+            if name in ('prepare', 'execute'):
+                with service.GAME.task():
+                    return self._action(name, body)
+            if name in ('good_scan', 'gg_launch'):
+                lease = service.GAME.acquire_scan()
+                try:
+                    return self._action(name, body)
+                finally:
+                    lease.release()
+        return self._action(name, body)
+
+    def _action(self, name: str, body: dict) -> dict:
         # Handler holds Server.operation from version check through publication.
         if name in ('workspace','preview','good','good_latest','good_generate','ai_save','ai_clear'):
             body = body.copy()
@@ -763,12 +913,14 @@ class Desk:
         if name == 'mhy_sync':
             require(body.keys() == {'cookie'} and type(body['cookie']) is str)
             self.qr.cancel()
-            self.next_refresh = time.monotonic() + 600
-            return self.apply_sync(self.account.sync(body['cookie'], self.workspace), {})
+            cookie = self.account.resolve_cookie(body['cookie'])
+            chars, masked = mhy_sync.collect(cookie, self.workspace)
+            return self.commit_login(chars, cookie, masked)
         if name == 'mhy_clear' and not body:
             self.qr.cancel()
             self.mhy_selected = False
             self.account_epoch += 1
+            self.undo_sync = self.refresh_result = self.step_result = None
             return self.account.clear()
         if name == 'sync_undo' and body.keys() == {'token'}:
             return self.revert_sync(body['token'])
@@ -802,7 +954,7 @@ class Desk:
             require(body.keys()=={'category'} and body['category'] in ('specialty','enemy'))
             saved = self.workspace.data
             require(saved['goals'], '请先在养成页预览目标。')
-            data = service.engine(input=dict(mode='grow',goals=saved['goals'],condensed=False),
+            data = self._plan(input=dict(mode='grow',goals=saved['goals'],condensed=False),
                                   inventory=saved['owned'])
             self.reset()
             return onboarding.fill(service.windows(),data['report']['plan'],body['category'])
@@ -826,7 +978,6 @@ class Desk:
         if name == 'gg_get' and not body:
             return self.gg.get()
         if name == 'gg_launch' and not body:
-            require(not self.scan_lock.locked(), '请先停止自带扫描。')
             return self.gg.launch(self.workspace_revision)
         if name == 'gg_status' and not body:
             return self.gg.status()
@@ -843,39 +994,13 @@ class Desk:
         if name == 'good_stop' and not body:
             self.stop_manual()
             return {}
-        if self.gg.watch:
-            require(name not in ('auto_start','good_scan'), '请先停止 GGScanner 监听和扫描。')
         if name == 'auto_start':
-            body = body.copy()
-            force = body.pop('force', False)
-            require(type(force) is bool)
-            require(not body or (body.keys()=={'mode','missingOnly'} and body['mode']=='bag'
-                                 and type(body['missingOnly']) is bool))
-            targets = None
-            if body and body['missingOnly']:
-                saved = self.workspace.data
-                require(saved['goals'], '请先添加养成目标，或取消勾选提速模式以扫描全部材料。')
-                plan = service.engine(input=dict(mode='grow', goals=saved['goals'], condensed=False),
-                                      inventory=saved['owned'])['report']['plan']
-                targets = good_scanner.bag_targets(plan['gaps'])
-                require(any(targets.values()), '当前养成目标没有材料缺口，无需扫描。')
-            require(self.scan_lock.acquire(False), '上次识别尚未结束，请稍后重试。')
-            self.reset()
-            self.stop_manual()
-            self.auto_scan = good_scanner.BagScan(targets, force=force) if body else good_scanner.AutoScan(force=force)
-            try:
-                threading.Thread(target=self.auto_scan.run, args=(self.scan_lock,), daemon=True).start()
-            except RuntimeError:
-                self.scan_lock.release()
-                raise
-            return self.auto_scan.status()
+            return self._start_scan(body)
         if name in ('auto_status','auto_cancel') and self.auto_scan:
             require(body.keys()=={'offset'} and type(body['offset']) is int and body['offset']>=0)
             if name=='auto_cancel':
                 self.auto_scan.finish('已取消自动扫描。')
             return self.auto_scan.status(body['offset'])
-        if self.auto_scan and not self.auto_scan.stop.is_set():
-            require(name not in ('prepare','execute','good_scan'), '请先停止自动扫描。')
         if name == 'good_scan' and not body:
             if self.manual_idle:
                 self.manual_idle.cancel()
@@ -986,7 +1111,7 @@ class Desk:
                 goals = [by_name[k] for k in order]
             else:
                 require(not body)
-            data = service.engine(input=dict(mode='grow', goals=goals, condensed=False),
+            data = self._plan(input=dict(mode='grow', goals=goals, condensed=False),
                                   inventory=saved['owned'], breakdown=True)
             if name == 'reorder':
                 self.workspace.update(goals=goals)
@@ -1103,7 +1228,7 @@ class Server(ThreadingHTTPServer):
                 self.sandbox.cleanup()
             raise
 
-    def server_close(self):
+    def server_close(self) -> None:
         if not hasattr(self, 'desk'):
             return super().server_close()
         if self.desk.closing:
@@ -1118,13 +1243,15 @@ class Server(ThreadingHTTPServer):
         try:
             self.desk.qr.cancel()
         finally:
-            # A failed credential rollback must not leave a listening socket.
+            # A failed login cleanup must not leave a listening socket.
             self.desk.installer.cancel()
             super().server_close()  # Drain request and scan threads first.
             if self.desk.updater.thread and not self.desk.updater.thread.daemon:
                 self.desk.updater.thread.join()
             if timer and timer.is_alive():
                 timer.join()
+            if self.desk.scan_thread:
+                self.desk.scan_thread.join()
             if self.desk.step_worker:
                 self.desk.step_worker.join()
             if self.desk.installer.thread:
@@ -1136,14 +1263,14 @@ class Server(ThreadingHTTPServer):
             if self.sandbox:
                 self.sandbox.cleanup()
 
-    def run(self):
+    def run(self) -> None:
         try:
             while not self.stop and (self.operation.locked() or time.monotonic() < self.deadline):
                 self.handle_request()
         finally:
             self.server_close()
 
-    def handle_error(self, request, client_address):
+    def handle_error(self, request, client_address) -> None:
         # Never log URLs, session headers, local paths or request bodies.
         pass
 
@@ -1151,10 +1278,10 @@ class Server(ThreadingHTTPServer):
 class Handler(BaseHTTPRequestHandler):
     timeout = 5
 
-    def log_message(self, *args):
+    def log_message(self, *args: object) -> None:
         pass
 
-    def finish(self):
+    def finish(self) -> None:
         # Windows may reset a connection with an unread body before the client
         # gets its 403. Drain only short, explicitly sized bodies outside guard.
         if getattr(self, '_rejected_post', False):
@@ -1168,7 +1295,7 @@ class Handler(BaseHTTPRequestHandler):
                     pass
         super().finish()
 
-    def send_data(self, status, content, mime='application/json'):
+    def send_data(self, status: int, content: object, mime: str = 'application/json') -> None:
         self._rejected_post = status==403 and self.command=='POST'
         if not isinstance(content, bytes):
             content = json.dumps(content, ensure_ascii=False).encode('utf-8')
@@ -1185,11 +1312,11 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(content)
 
-    def local(self):
+    def local(self) -> bool:
         return (self.headers.get_all('Host') == [self.server.origin[7:]] and
                 self.headers.get('Sec-Fetch-Site', 'none') in ('same-origin', 'none'))
 
-    def do_GET(self):
+    def do_GET(self) -> None:
         # Match known URLs only. Never join a request path to disk.
         path = self.path.partition('?')[0]
         if not self.local():
@@ -1214,7 +1341,7 @@ class Handler(BaseHTTPRequestHandler):
         filename, mime = FILES[path]
         self.send_data(200, (UI_DIR/filename).read_bytes(), mime)
 
-    def do_POST(self):
+    def do_POST(self) -> None:
         srv = self.server
         if (not self.local() or self.headers.get_all('Origin') != [srv.origin] or
                 not self.path.startswith('/api/') or self.headers.get_content_type() != 'application/json'
@@ -1265,12 +1392,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_data(200, srv.desk.poll_progress(body['manual']))
             if name == 'good_scan' and not body and not srv.desk.smoke:
                 # A cancelled frame can finish in isolation, never delaying import or undo.
-                if not srv.desk.scan_lock.acquire(False):
-                    return self.send_data(409, dict(code='BUSY'))
-                try:
-                    return self.send_data(200, srv.desk.action(name, body))
-                finally:
-                    srv.desk.scan_lock.release()
+                return self.send_data(200, srv.desk.action(name, body))
             if name=='observe' and not body and not srv.desk.smoke:
                 # Read-only sampling must not invalidate a plan or block a click.
                 if not srv.observer.acquire(False):
@@ -1282,6 +1404,8 @@ class Handler(BaseHTTPRequestHandler):
             # A keepalive draft can race the previous save or recalculation on close.
             # Queue it under the same operation lock. Execution still fails fast when busy.
             if not srv.operation.acquire(timeout=10 if name in ('workspace','info') else 0):
+                if name in ('auto_start','prepare','execute','gg_launch') and service.GAME.lock.locked():
+                    raise service.GAME.busy()
                 return self.send_data(409, dict(code='BUSY',error='上次操作尚未结束，请稍候。'))
             try:
                 require(not srv.stop)
@@ -1299,11 +1423,13 @@ class Handler(BaseHTTPRequestHandler):
             self.send_data(400, dict(code='INVALID_JSON',error='请检查 JSON 格式和 UTF-8 编码。'))
         except ai_planner.PlannerError as exc:
             self.send_data(400, dict(code=exc.code,error=str(exc),fallback=name=='parse_nl'))
+        except mhy_sync.SyncError as exc:
+            self.send_data(400, dict(code=exc.code or 'SYNC_FAILED', error=str(exc)))
         except service.Failure as exc:
             diagnosis = getattr(exc, 'diagnosis', None)
             request_id = exc.request_id if re.fullmatch('[0-9a-f]{32}', str(exc.request_id)) else None
             code = 'OPERATION_FAILED' if diagnosis and exc.code not in service.ERRORS else exc.code
-            self.send_data(400, dict(code=code,requestId=request_id,
+            self.send_data(409 if code in ('TASK_BUSY', 'SCAN_BUSY') else 400, dict(code=code,requestId=request_id,
                                      error=diagnosis['summary'] if diagnosis else str(exc)[:500],
                                      diagnosis=diagnosis))
         except ValueError as exc:
@@ -1314,7 +1440,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_data(500, dict(code='OPERATION_FAILED',error=service.ERRORS['OPERATION_FAILED']))
 
 
-def launch(url):
+def launch(url: str) -> None:
     for relative in ('Microsoft/Edge/Application/msedge.exe', 'Google/Chrome/Application/chrome.exe'):
         for env in ('ProgramFiles(x86)', 'ProgramFiles', 'LOCALAPPDATA'):
             folder = os.getenv(env)
@@ -1328,7 +1454,8 @@ def launch(url):
         raise RuntimeError('无法打开浏览器，请使用 --tk 启动备用窗口。')
 
 
-def request(server, path, key=None, body=None, **headers):
+def request(server: Server, path: str, key: str | None = None, body: dict | bytes | None = None,
+            **headers: str) -> tuple[int, dict | bytes]:
     """Offline loopback probe, shared with tests. No proxy or external requests."""
     conn = HTTPConnection('127.0.0.1', server.server_port, timeout=12)
     try:
@@ -1347,7 +1474,7 @@ def request(server, path, key=None, body=None, **headers):
         conn.close()
 
 
-def smoke(server):
+def smoke(server: Server) -> None:
     thread = threading.Thread(target=server.run)
     thread.start()
     try:
@@ -1379,7 +1506,7 @@ def smoke(server):
         thread.join()
 
 
-def main():
+def main() -> None:
     service.enable_dpi_awareness()
     parser = argparse.ArgumentParser()
     parser.add_argument('--smoke', action='store_true')

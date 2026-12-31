@@ -48,9 +48,11 @@ async function managedRun() {
         const db=read('catalog.json');
         const cfg=read('effective.json');
         result.stage='readback';
-        const plan=Manager.plan(req.input,cfg,db,SAFE_DEFAULTS,Date.now());
+        const now=Date.now();
+        const plan=Manager.plan(req.input,cfg,db,SAFE_DEFAULTS,now);
         if(req.action==='plan-only') {
             result.plan=plan;
+            result.reminder=Manager.stygianStatus(db,now,plan.mode).reminder;
             result.status='planned';
         } else {
             result.stage='approval';
@@ -65,14 +67,15 @@ async function managedRun() {
             write('request.json',{used:req.id});
             check(read('request.json').used===req.id,'无法锁定单次请求');
             const task=req.task, domain=task.kind==='domain', condensed=!collect && plan.resin==='condensed';
+            const ledger=Manager.resinLedger(task.kind,condensed);
             const remaining=req.remainingRounds===undefined?1:req.remainingRounds;
-            check(Number.isInteger(remaining) && remaining>=1 && remaining<=(domain&&!condensed?5:1),
+            check(Number.isInteger(remaining) && remaining>=1 && remaining<=ledger.maxRounds,
                 '剩余轮次与授权不符','APPROVAL_INVALID');
             result.task=task;
             result.resin=collect?'none':plan.resin;
             const p=collect?null:domain?new AutoDomainParam(1):new AutoStygianOnslaughtParam();
             const locked={SpecifyResinUse:true,AutoArtifactSalvage:false,OriginalResinUseCount:0,
-                CondensedResinUseCount:condensed?1:0,TransientResinUseCount:0,FragileResinUseCount:0};
+                CondensedResinUseCount:ledger.condensed,TransientResinUseCount:0,FragileResinUseCount:0};
             if(!collect) {
                 const strategy=req.strategy ?? '根据队伍自动选择';
                 check(typeof strategy==='string' && strategy.length>0 && strategy.length<=100 &&
@@ -97,16 +100,18 @@ async function managedRun() {
                 const v=await readResin();
                 for(const k of fields)
                     check(Number.isSafeInteger(v[k])&&v[k]>=0,'树脂识别失败');
+                // OCR sanity limits are separate from the natural cap and the approval limit.
                 check(v.original<=2000 && v.condensed<=5,'树脂识别异常');
                 return {...v};
             };
             result.stage='before';
             const began=Date.now();
             const before=await snapshot();
-            const originalCost=collect||condensed?0:domain?40:20;
-            check(collect || before[plan.resin]>=(condensed?1:originalCost*remaining),'树脂不足','RESIN_LOW');
+            check(before.original>=ledger.original*remaining && before.condensed>=ledger.condensed,
+                '树脂不足','RESIN_LOW');
             result.stage='recheck';
-            check(valid() && allowed(Manager.plan(req.input,read('effective.json'),db,SAFE_DEFAULTS,Date.now())),'确认或开放时间已过期');
+            const current=Manager.plan(req.input,read('effective.json'),db,SAFE_DEFAULTS,Date.now());
+            check(valid() && current.day===plan.day && allowed(current),'确认或开放时间已过期');
             if(!collect) for(const k of Object.keys(locked)) check(p[k]===locked[k],'原生消费参数回读失败','PARAM_MISMATCH');
             result.stage='dispatch';
             result.dispatched=true;
@@ -126,11 +131,11 @@ async function managedRun() {
             const delta={};
             for(const k of fields) delta[k]=before[k]-after[k];
             result.delta=delta;
-            const recovered=originalCost-delta.original;
+            const recovered=ledger.original-delta.original;
             const possible=Math.ceil(Math.max(1,Date.now()-began)/480000);
-            check(delta.fragile===0&&delta.transient===0&&delta.condensed===(condensed?1:0),
+            check(delta.fragile===0&&delta.transient===0&&delta.condensed===ledger.condensed,
                 '其他树脂变化与授权不符','SPEND_MISMATCH');
-            check(delta.original===originalCost,'原粹差额未能核实',
+            check(delta.original===ledger.original,'原粹差额未能核实',
                 recovered>0 && recovered<=possible?'RESIN_REGEN_POSSIBLE':'SPEND_MISMATCH');
             check(!stuck,'采集路线卡住','PATH_STUCK');
             result.status='verified-spend';

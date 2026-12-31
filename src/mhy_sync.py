@@ -8,6 +8,8 @@ import secrets
 import time
 import urllib.request
 import uuid
+from collections.abc import Callable
+from pathlib import Path
 
 from src import ai_planner
 from src import offline
@@ -25,15 +27,16 @@ class SyncError(ValueError):
         self.step = step if step in ('list', 'detail') else None
 
 
-def signature(body, query=''):
+def signature(body: str, query: str = '') -> str:
     now = int(time.time())
     nonce = 100001 + secrets.randbelow(99999)
     raw = f'salt={SALT}&t={now}&r={nonce}&b={body}&q={query}'
     return f'{now},{nonce},'+hashlib.md5(raw.encode()).hexdigest()
 
 
-def request_data(url, cookie, device, payload=None, *, label='米游社接口', step=None,
-                 challenge_header=None, verification=False):
+def request_data(url: str, cookie: str, device: str, payload: dict | None = None, *,
+                 label: str = '米游社接口', step: str | None = None,
+                 challenge_header: str | None = None, verification: bool = False) -> object:
     headers = {'Cookie':cookie, 'x-rpc-device_id':device, 'Accept':'application/json',
                'User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36 miHoYoBBS/2.71.1'}
     body = None
@@ -70,7 +73,7 @@ def request_data(url, cookie, device, payload=None, *, label='米游社接口', 
         raise SyncError(f'{label}响应过大。')
     try:
         result = json.loads(raw.decode('utf8'), object_pairs_hook=offline.unique_keys)
-    except Exception:
+    except (ValueError, RecursionError):
         raise SyncError(f'{label}返回格式异常，请稍后重试。') from None
     if type(result) is not dict:
         raise SyncError(f'{label}返回格式异常，请稍后重试。')
@@ -88,7 +91,8 @@ def request_data(url, cookie, device, payload=None, *, label='米游社接口', 
     return result.get('data')
 
 
-def read_list(url, cookie, device, payload=None, *, label='米游社接口', step=None, challenge_header=None):
+def read_list(url: str, cookie: str, device: str, payload: dict | None = None, *,
+              label: str = '米游社接口', step: str | None = None, challenge_header: str | None = None) -> list[dict]:
     data = request_data(url, cookie, device, payload, label=label, step=step, challenge_header=challenge_header)
     rows = data.get('list') if type(data) is dict else None
     if type(rows) is not list:
@@ -99,7 +103,7 @@ def read_list(url, cookie, device, payload=None, *, label='米游社接口', ste
     return rows
 
 
-def equipped_relics(rows, properties=None):
+def equipped_relics(rows: object, properties: dict | None = None) -> list[dict]:
     def obj(value):
         return value if type(value) is dict else {}
 
@@ -133,7 +137,7 @@ def equipped_relics(rows, properties=None):
     return [by_slot[s] for s in offline.ARTIFACT_SLOTS if s in by_slot]
 
 
-def avatar_id(row):
+def avatar_id(row: dict) -> int:
     base = row.get('base') or row
     return int(base.get('id') or base.get('avatar_id'))
 
@@ -145,7 +149,9 @@ class RecordProgress:
         self.chars = {}
 
 
-def collect(cookie, ws, *, device=None, active=lambda: True, on_bound=None, challenge_header=None, progress=None):
+def collect(cookie: str, ws: offline.Workspace, *, device: str | None = None,
+            active: Callable[[], bool] = lambda: True, challenge_header: str | None = None,
+            progress: RecordProgress | None = None) -> tuple[dict[str, dict], str]:
     progress = progress or RecordProgress()
 
     def query_list(*args, **kwargs):
@@ -171,8 +177,6 @@ def collect(cookie, ws, *, device=None, active=lambda: True, on_bound=None, chal
         query = progress.query
         uid = query['role_id']
         masked = uid[:3]+'***'+uid[-3:]
-        if on_bound:
-            on_bound(masked)
         by_id = {v['id']:name for name,v in ws.chars.items()}
         step = 'list'
         if progress.ids is None:
@@ -219,12 +223,16 @@ def collect(cookie, ws, *, device=None, active=lambda: True, on_bound=None, chal
                     raise SyncError('角色等级数据异常，本地角色未更改。')
                 level = min(90, level)
                 entry = dict(level=level, talents=talents)
+                if 'ascension' in row['base']:
+                    entry['ascension'] = row['base']['ascension']
                 weapon = row.get('weapon') or {}
                 key = str(weapon.get('name','')).replace('「','').replace('」','')
                 w_level = weapon.get('level')
                 if (key in ws.weapons and ws.weapons[key]['type'] == ws.chars[name]['weapon']
                         and type(w_level) is int and 1 <= w_level <= 90):
                     entry['weapon'] = dict(name=key, level=w_level)
+                    if 'ascension' in weapon:
+                        entry['weapon']['ascension'] = weapon['ascension']
                 if type(row.get('relics')) is list:
                     entry['artifacts'] = equipped_relics(row['relics'], row.get('property_map'))
                 chars[name] = entry
@@ -236,64 +244,87 @@ def collect(cookie, ws, *, device=None, active=lambda: True, on_bound=None, chal
         return chars, masked
     except SyncError:
         raise
-    except Exception as exc:
-        raise SyncError(f'同步中断（{step}:{type(exc).__name__}），请检查网络和角色展示设置后重试。') from None
+    except Exception:
+        raise SyncError('同步中断，请检查网络和角色展示设置后重试。', code=f'SYNC_{step.upper()}_FAILED') from None
 
 
 class Account:
-    def __init__(self, folder):
+    def __init__(self, folder: Path) -> None:
         self.path = folder/'mhy_secret.json'
+        try:
+            self._version = offline.state_version(self.path)
+        except OSError:
+            # Keep offline planning available. Writes also fail closed until a clean reload.
+            self._version = None
 
-    def _read(self):
-        data = offline.read_json(ai_planner._safe(self.path))
-        return json.loads(ai_planner._dpapi(base64.b64decode(data['dpapi'], validate=True), True))
+    def snapshot(self) -> bytes | None:
+        """Take only the encrypted envelope. Never adopt another window's new login."""
+        path = ai_planner._safe(self.path)
+        raw = path.read_bytes() if path.exists() else None
+        if offline.state_version(path) != self._version:
+            raise SyncError('登录状态已在其他窗口更改，请重新打开后再试。')
+        return raw
 
-    def status(self):
+    def _read(self) -> dict[str, str]:
+        raw = self.snapshot()
+        if raw is None:
+            raise SyncError('尚未保存登录。')
+        data = json.loads(raw, object_pairs_hook=offline.unique_keys)
+        if type(data) is not dict or data.keys() != {'dpapi'} or type(data['dpapi']) is not str:
+            raise SyncError('本地登录数据无效。')
+        decoded = ai_planner._dpapi(base64.b64decode(data['dpapi'], validate=True), True)
+        value = json.loads(decoded, object_pairs_hook=offline.unique_keys)
+        if (type(value) is not dict or type(value.get('cookie')) is not str or not value['cookie']
+                or type(value.get('uid')) is not str or not re.fullmatch(r'[0-9]{3}\*{3}[0-9]{3}', value['uid'])):
+            raise SyncError('本地登录数据无效。')
+        return value
+
+    def status(self) -> dict:
         try:
             data = self._read()
-            if data.get('cookie') and re.fullmatch(r'[0-9]{3}\*{3}[0-9]{3}', data['uid']):
-                return dict(hasCookie=True, uid=data['uid'])
-        except Exception:
-            pass
-        return dict(hasCookie=False, uid='')
+        except (OSError, ValueError, RuntimeError):
+            return dict(hasCookie=False, uid='')
+        return dict(hasCookie=True, uid=data['uid'])
 
-    def clear(self):
-        ai_planner._safe(self.path).unlink(missing_ok=True)
+    def clear(self) -> dict:
+        self.restore(None)
         return self.status()
 
-    def refresh(self, ws):
+    def refresh(self, ws: offline.Workspace) -> dict[str, dict]:
         # Background requests never rewrite credentials, even if cleared in flight.
-        return collect(self._read()['cookie'], ws)[0]
+        saved = self._read()
+        chars, uid = collect(saved['cookie'], ws)
+        if uid != saved['uid'] or offline.state_version(self.path) != self._version:
+            raise SyncError('登录角色已变化，请重新同步。')
+        return chars
 
-    def save(self, cookie, masked):
+    def save(self, cookie: str, masked: str) -> None:
         blob = ai_planner._dpapi(json.dumps(dict(cookie=cookie, uid=masked)).encode())
-        ai_planner._write(self.path, json.dumps({'dpapi':base64.b64encode(blob).decode()}).encode())
+        self.restore(json.dumps({'dpapi':base64.b64encode(blob).decode()}).encode())
 
-    def stage(self, cookie, masked):
-        # Retain only the previous ciphertext until the role update commits.
+    def restore(self, ciphertext: bytes | None) -> None:
         path = ai_planner._safe(self.path)
-        previous = path.read_bytes() if path.exists() else None
-        self.save(cookie, masked)
-
-        def rollback():
-            if previous is None:
-                ai_planner._safe(path).unlink(missing_ok=True)
+        with offline.state_write(self._version, path):
+            if ciphertext is None:
+                path.unlink(missing_ok=True)
             else:
-                ai_planner._write(path, previous)
-        return rollback
+                ai_planner._write(path, ciphertext)
+            # The atomic credential write is complete. A subsequent metadata failure
+            # must not roll the workspace back alone or enable refresh with stale data.
+            try:
+                self._version = offline.state_version(path)
+            except OSError:
+                self._version = None
 
-    def sync(self, cookie, ws):
+    def resolve_cookie(self, cookie: str) -> str:
         try:
             if cookie == '':
                 cookie = self._read()['cookie']
             if (type(cookie) is not str or not re.fullmatch(r'[\x20-\x7e]{3,8192}', cookie)
                     or '=' not in cookie):
                 raise SyncError('请填写有效的米游社 Cookie。')
-            chars, masked = collect(cookie, ws)
-            self.save(cookie, masked)
-            return chars
+            return cookie
         except SyncError:
             raise
-        except Exception:
-            # Remote, parser and transport exceptions can contain sensitive values.
+        except (OSError, ValueError, RuntimeError):
             raise SyncError('同步未完成，请检查网络、Cookie 和角色详情后再试。') from None

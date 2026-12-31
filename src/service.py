@@ -1,10 +1,13 @@
 ﻿"""Windows checks, one-shot deployment and corroborated reports."""
 import ctypes, json, re, shutil, subprocess, threading, time, uuid, winreg
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from ctypes import wintypes
 from datetime import datetime, timezone
 from pathlib import Path
 from src.resources import ENGINE_DIR, ROOT, load, save, host_code, MANIFEST
 import hashlib
+import logging
 import math
 import sys
 from src import fight_config
@@ -16,6 +19,8 @@ HIDDEN = subprocess.CREATE_NO_WINDOW
 
 
 ERRORS = {
+    'SCAN_BUSY':'正在扫描或等待扫描线程退出，请先停止扫描并等待结束。',
+    'TASK_BUSY':'任务正在执行，请等待任务结束后再开始扫描或执行其他任务。',
     'PATH_STUCK':'采集路线卡住或传送失败。',
     'STRATEGY_CHANGED':'战斗策略已变化，请重新核对。',
     'STOPPED':'已按 F12 暂停，后续步骤已取消。',
@@ -53,19 +58,65 @@ ERRORS = {
 
 
 class Failure(ValueError):
-    def __init__(self, code, message=None, request_id=None):
+    def __init__(self, code: str, message: str | None = None, request_id: str | None = None) -> None:
         self.code = code
         self.request_id = request_id
         super().__init__(message or ERRORS[code])
 
 
-def command(args, text=None, timeout=8):
+class ScanLease:
+    """The scanner and its supervising worker can both finish the same reservation."""
+    def __init__(self, release: Callable[[], None]) -> None:
+        self._release: Callable[[], None] | None = release
+
+    def release(self) -> None:
+        release, self._release = self._release, None
+        if release is not None:
+            release()
+
+
+class GameOperation:
+    """One process-wide gate from first input through the final scan or task cleanup."""
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self._task_owner: int | None = None
+
+    def busy(self) -> Failure:
+        return Failure('TASK_BUSY' if self._task_owner is not None else 'SCAN_BUSY')
+
+    def acquire_scan(self) -> ScanLease:
+        if not self.lock.acquire(False):
+            raise self.busy()
+        return ScanLease(self.lock.release)
+
+    @contextmanager
+    def task(self, *, nested: bool = False) -> Iterator[None]:
+        # Desk.execute -> run_steps -> single share one reservation, including
+        # gaps between steps. Service entry points can also be called directly.
+        ident = threading.get_ident()
+        if nested and self._task_owner == ident:
+            yield
+            return
+        if not self.lock.acquire(False):
+            raise self.busy()
+        self._task_owner = ident
+        try:
+            yield
+        finally:
+            self._task_owner = None
+            self.lock.release()
+
+
+GAME = GameOperation()
+
+
+def command(args: list[str], text: str | None = None, timeout: float = 8) -> str:
     p = subprocess.run(args, input=text, encoding='utf8', errors='replace',
                        capture_output=True, creationflags=HIDDEN, timeout=timeout, cwd=ROOT)
     return p.stdout.strip()
 
 
-def engine(**request):
+def engine(**request) -> dict:
     if not shutil.which('node'):
         raise Failure('ENGINE_FAILURE','未找到 Node.js，请安装 22 或更新版本再启动。')
     ipc = request.get('op') == 'ipc'
@@ -92,7 +143,7 @@ def engine(**request):
     return result
 
 
-def process_image(pid):
+def process_image(pid: int) -> str | None:
     # PowerShell's Process.Path can be empty for an elevated process.
     kernel = ctypes.WinDLL('kernel32')
     kernel.OpenProcess.restype = wintypes.HANDLE
@@ -108,7 +159,7 @@ def process_image(pid):
         kernel.CloseHandle(wintypes.HANDLE(handle))
 
 
-def windows():
+def windows() -> dict:
     script = r"""
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 $u=[Security.Principal.WindowsIdentity]::GetCurrent()
@@ -136,11 +187,11 @@ $v=if($exe){(Get-Item -LiteralPath $exe).VersionInfo.ProductVersion}
                 if not info.get('pid'):
                     info.update(exe=str(exe), version='MCP')
     except (ValueError, KeyError, TypeError, OSError, RuntimeError):
-        pass
+        logging.getLogger(__name__).debug('MCP_INSTALL_MARKER_INVALID')
     return info
 
 
-def focus_bettergi():
+def focus_bettergi() -> dict:
     info = windows()
     pid, handle = info.get('pid'), info.get('bgiHwnd')
     path = info.get('runningPath')
@@ -167,7 +218,7 @@ def focus_bettergi():
     return dict(message='已切到 BetterGI')
 
 
-def pipe_available(sid):
+def pipe_available(sid: str | None) -> bool:
     # Availability only. health() still verifies the IPC reply, process and path.
     if not isinstance(sid, str) or not re.fullmatch(r'S-1-[0-9]+(?:-[0-9]+)*', sid):
         return False
@@ -175,7 +226,7 @@ def pipe_available(sid):
         rf'\\.\pipe\BetterGI.v2.user-{sid}.control', 1))
 
 
-def enable_dpi_awareness():
+def enable_dpi_awareness() -> None:
     user = ctypes.windll.user32
     try:
         if user.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)):  # per-monitor v2
@@ -193,7 +244,7 @@ def enable_dpi_awareness():
         pass
 
 
-def client_size(hwnd):
+def client_size(hwnd: int) -> tuple[int, int] | None:
     # An embedding host may already have locked the process to system DPI.
     user = ctypes.windll.user32
     previous = None
@@ -217,7 +268,7 @@ def client_size(hwnd):
             switch(ctypes.c_void_p(previous))
 
 
-def game_info(hwnd):
+def game_info(hwnd: int | None) -> tuple[tuple[int, int] | None, int | None]:
     size,lang=None,None
     for key in (r'Software\miHoYo\原神',r'Software\miHoYo\Genshin Impact'):
         try:
@@ -232,14 +283,14 @@ def game_info(hwnd):
     return (client_size(hwnd) if hwnd else size),lang
 
 
-def valid_client(hwnd,size):
+def valid_client(hwnd: int | None, size: tuple[int, int] | None) -> bool:
     if not hwnd or not size:
         return False
     w,h=size
     return w>=1920 and h>=1080 and w*9==h*16
 
 
-def check_resources(root,add):
+def check_resources(root: Path | None, add: Callable) -> None:
     for kind in ('specialty','enemy'):
         folder, extension = onboarding.CATEGORIES[kind]
         name = folder.name
@@ -253,7 +304,7 @@ def check_resources(root,add):
         item='战斗策略',value=f'{fights} 个',tip='请核对当前队伍。' if fights else fight_config.SUBSCRIPTION_HINT)
 
 
-def period(rows,now):
+def period(rows: list[dict], now: datetime) -> str:
     parse=datetime.fromisoformat
     if any(parse(x['Begin'])<=now<parse(x['End']) for x in rows):
         return '有效'
@@ -262,7 +313,7 @@ def period(rows,now):
     return '已过期（'+max((x['End'][:10] for x in rows),default='无数据')+'），请更新公开排期'
 
 
-def health():
+def health() -> dict:
     info=windows()
     setup = onboarding.options(info)
     root = Path(setup['target']) if setup['installed'] else None
@@ -341,7 +392,7 @@ SCAN_POINTS = {'level':(137,105), 'weapon':(137,151), 'constellation':(137,245),
                'development':(512,32), 'materials':(640,32), 'grid':(446,360)}
 
 
-def scan_point(tab, size):
+def scan_point(tab: str | tuple[int, int], size: tuple[int, int] | None) -> tuple[int, int]:
     if not size or min(size)<=0 or size[0]*9 != size[1]*16:
         raise Failure('RESOLUTION_INVALID', '自动扫描需要 16∶9 游戏客户区。')
     if isinstance(tab, tuple):
@@ -363,7 +414,7 @@ class _Input(ctypes.Structure):
     _fields_ = [('kind', wintypes.DWORD), ('mouse', _Mouse)]
 
 
-def scan_foreground(hwnd):
+def scan_foreground(hwnd: int) -> bool:
     user = ctypes.windll.user32
     user.GetForegroundWindow.restype = wintypes.HWND
     return user.GetForegroundWindow() == hwnd and not user.IsIconic(wintypes.HWND(hwnd))
@@ -373,23 +424,23 @@ def scan_foreground(hwnd):
 SCAN_KEY_LOCK = threading.Lock()
 
 
-def scan_key():
+def scan_key() -> bool:
     user = ctypes.windll.user32
     return bool((user.GetAsyncKeyState(0x1B) | user.GetAsyncKeyState(0x7B)) & 0x8001)
 
 
-def is_admin():
+def is_admin() -> bool:
     return bool(ctypes.windll.shell32.IsUserAnAdmin())
 
 
-def launch_command():
+def launch_command() -> list[str]:
     launcher = ROOT/'BGI Compass.exe'
     if launcher.is_file():
         return [str(launcher)]
     return [sys.executable, '-B', '-X', 'utf8', str(ROOT/'desktop.py')]
 
 
-def relaunch_admin():
+def relaunch_admin() -> None:
     """Request elevation only for the local app, with fixed arguments."""
     if is_admin():
         raise ValueError('当前已使用管理员权限运行。')
@@ -405,7 +456,7 @@ class ScanPermissionError(ValueError):
     """A foreground timeout or rejected input may warrant an explicit UAC offer."""
 
 
-def scan_focus(hwnd, stopped, report):
+def scan_focus(hwnd: int, stopped: threading.Event, report: Callable[[int], None]) -> None:
     if scan_foreground(hwnd):
         return
     user = ctypes.windll.user32
@@ -423,7 +474,7 @@ def scan_focus(hwnd, stopped, report):
             return
 
 
-def scan_scroll(hwnd, direction, stopped):
+def scan_scroll(hwnd: int, direction: str, stopped: threading.Event) -> None:
     if direction not in ('top', 'down'):
         raise ValueError('无效的背包滚动方向。')
     # Individual detents: the game can clamp a combined high-delta event.
@@ -434,7 +485,7 @@ def scan_scroll(hwnd, direction, stopped):
         scan_click(hwnd, 'grid', stopped, wheel=120 if direction=='top' else -120)
 
 
-def scan_click(hwnd, tab, stopped, *, wheel=0):
+def scan_click(hwnd: int, tab: str | tuple[int, int], stopped: threading.Event, *, wheel: int = 0) -> None:
     user = ctypes.windll.user32
     user.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
     previous = user.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
@@ -471,7 +522,7 @@ def scan_click(hwnd, tab, stopped, *, wheel=0):
             user.SetThreadDpiAwarenessContext(ctypes.c_void_p(previous))
 
 
-def frame_source(expected=None):
+def frame_source(expected: int | None = None) -> dict:
     info = windows()
     if expected is not None and info.get('hwnd') != expected:
         raise ValueError('游戏窗口已更换。')
@@ -488,7 +539,7 @@ def frame_source(expected=None):
     return info
 
 
-def read_frame(*, scan=False, expected=None):
+def read_frame(*, scan: bool = False, expected: int | None = None) -> dict:
     info = frame_source(expected)
     size, _ = game_info(info['hwnd'])
     if scan:
@@ -501,13 +552,13 @@ def read_frame(*, scan=False, expected=None):
     return engine(op='ipc', sid=info['sid'], frame=True)
 
 
-def record(report):
+def record(report: dict) -> None:
     path=offline.local_dir('reports')
     path.mkdir(exist_ok=True)
     save(path/(report['id']+'.json'), report)
 
 
-def save_plan(preview):
+def save_plan(preview: dict) -> None:
     try:
         current=engine(input=preview['input'])
         if current['report']['plan']!=preview['report']['plan'] or current['cfg']!=preview['cfg']:
@@ -523,7 +574,7 @@ CONDENSED_VALUE = 60
 DOMAIN_ROUNDS = (1, 2, 3, 4, 5)
 
 
-def matches_spend(delta, kind, resin):
+def matches_spend(delta: object, kind: str, resin: str) -> bool:
     if kind == 'collection':
         if resin != 'none':
             return False
@@ -534,13 +585,13 @@ def matches_spend(delta, kind, resin):
     return isinstance(delta,dict) and all(type(v) is int for v in delta.values()) and delta==expected
 
 
-def uncertain_receipt(report):
-    return (report.get('uncertain') or report.get('resin_uncertain')
+def uncertain_receipt(report: dict) -> bool:
+    return (bool(report.get('uncertain') or report.get('resin_uncertain'))
             or str(report.get('code','')).upper()=='RESIN_UNCERTAIN'
             or report.get('status')=='resin_uncertain')
 
 
-def validate_result(report,job,run_id,request):
+def validate_result(report: dict, job: dict, run_id: int, request: dict) -> dict:
     if (not isinstance(job,dict) or type(run_id) is not int or run_id<1 or type(job.get('id')) is not int
             or job['id']!=run_id or job.get('kind')!='javascript' or job.get('running') is not False):
         raise Failure('JOB_CHANGED')
@@ -572,13 +623,13 @@ def validate_result(report,job,run_id,request):
     return {k:report[k] for k in ('id','action','task','resin','delta','status','stage','dispatched')}
 
 
-def valid_strategy(name):
+def valid_strategy(name: object) -> bool:
     return (type(name) is str and 0 < len(name) <= 100 and name==name.strip()
             and name not in ('根据队伍自动选择','自动选择','无','默认','无现成策略')
             and not re.search(r'[<>:"/\\|?*\x00-\x1f]|\.\.|\.$', name))
 
 
-def strategy_binding(root, name):
+def strategy_binding(root: Path, name: str) -> dict:
     if not valid_strategy(name):
         raise Failure('STRATEGY_CHANGED')
     try:
@@ -592,14 +643,14 @@ def strategy_binding(root, name):
         raise Failure('STRATEGY_CHANGED') from None
 
 
-def failure_diagnosis(exc, route):
+def failure_diagnosis(exc: Failure, route: dict | None) -> dict:
     report = getattr(exc, 'evidence', {})
     logs = []
     if getattr(exc, 'log_root', None):
         try:
             logs = healer.parse_recent_errors(onboarding.checked(exc.log_root, Path('log')))
         except (ValueError, OSError, RuntimeError):
-            pass
+            logging.getLogger(__name__).debug('DIAGNOSIS_LOG_UNAVAILABLE')
     step = dict(report, task=route or report.get('task', {}))
     # A verified zero-cost route failure is the sole retryable dispatch.
     if route and exc.code=='PATH_STUCK':
@@ -624,7 +675,9 @@ def failure_diagnosis(exc, route):
     return diagnosis
 
 
-def run_steps(data,index,rounds,routes,*,on_step=None):
+@GAME.task(nested=True)
+def run_steps(data: dict, index: int, rounds: int, routes: list[dict], *,
+              on_step: Callable[[], None] | None = None) -> dict:
     plan = data['report']['plan']
     if (plan['mode'] not in ('grow','stygian') or plan['resin'] not in ('original','condensed')
             or type(rounds) is not int or rounds not in DOMAIN_ROUNDS
@@ -678,7 +731,9 @@ def run_steps(data,index,rounds,routes,*,on_step=None):
         listener.join()
 
 
-def single(preview,index,*,route=None,stop=None,remaining_rounds=1):
+@GAME.task(nested=True)
+def single(preview: dict, index: int, *, route: dict | None = None, stop: threading.Event | None = None,
+           remaining_rounds: int = 1) -> dict:
     ident=uuid.uuid4().hex
     report=dict(id=ident,action='single',status='blocked',stage='preflight',dispatched=False)
     folder=None

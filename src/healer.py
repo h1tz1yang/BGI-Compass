@@ -5,7 +5,7 @@ safe_to_retry 仅授权 recovery_plan 中的单个动作，绝不授权重新提
 """
 
 import re
-from collections.abc import Mapping
+from collections.abc import Hashable, Iterable, Mapping
 from datetime import date
 from heapq import nlargest
 from pathlib import Path
@@ -60,7 +60,7 @@ _RULES = (
     ("window", r"WINDOW_MINIMIZED|GAME_(?:UNAVAILABLE|DISCONNECTED|NOT_CONNECTED|NOT_RUNNING|NOT_FOUND)|FOCUS_LOST|\bcovered\b|"
      r"游戏.{0,6}(?:断开|断线|中断|掉线|未连接|未启动|已退出)|未连接游戏|窗口.{0,6}最小化|游戏窗口.{0,5}(?:不可用|丢失)|找不到游戏窗口"),
     ("resolution", r"RESOLUTION_(?:INVALID|MISMATCH|UNSUPPORTED)|分辨率.{0,12}(?:不是|小于|不符|不支持|过低|错误|不足|异常)|非\s*16[:∶]9"),
-    ("busy", r"TASK_BUSY|JOB_BUSY|OTHER_INSTANCE|正在运行中的独立任务|任务(?:正|繁)?忙|已有任务|任务正在运行|请不要重复执行任务"),
+    ("busy", r"SCAN_BUSY|TASK_BUSY|JOB_BUSY|OTHER_INSTANCE|正在运行中的独立任务|任务(?:正|繁)?忙|已有任务|任务正在运行|请不要重复执行任务"),
     ("pipe", r"PIPE_(?:DISCONNECTED|TIMEOUT|PROTOCOL)|BUSY_PIPE|\b(?:unavailable|protocol|not_ready)\b|"
      r"(?:管道|控制口).{0,12}(?:断|超时|正忙|异常|失败|拒绝)|连不上 BetterGI"),
     ("capture", r"启动截图器|截图器未启动"),
@@ -116,7 +116,7 @@ def _events(data, stamp):
                    reason=reason, message=_DETAILS[reason][0])
 
 
-def parse_recent_errors(log_dir, limit=20):
+def parse_recent_errors(log_dir: str | Path, limit: int = 20) -> list[dict]:
     """读取 log 目录，返回最新优先的脱敏事件。缺失、占用或截断时允许空结果。"""
     if limit <= 0:
         return []
@@ -201,7 +201,8 @@ def _evidence(data):
     return (str(data.get(k, "")) for k in ("code", "error_code", "status", "message", "reason"))
 
 
-def diagnose(error_code=None, message='', log_entries=(), step=None, resin_state=None):
+def diagnose(error_code: str | None = None, message: str = '', log_entries: Iterable[Mapping | str] = (),
+             step: Mapping | str | None = None, resin_state: Mapping | str | None = None) -> dict:
     """当前错误决定恢复动作，历史日志只能提示原因或阻止重跑。
 
     step 可传单次执行报告或 task。resin_state 可传阶段名，或包含 stage、
@@ -267,17 +268,17 @@ def diagnose(error_code=None, message='', log_entries=(), step=None, resin_state
 class RecoveryTracker:
     """一次运行内按稳定步骤 ID 共用预算。只允许收紧上限，熔断后不能重置。"""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._lock = Lock()
         self._counts = {}
         self._limits = {}
 
-    def should_abort(self, step_id):
+    def should_abort(self, step_id: Hashable) -> bool:
         """预算是否已耗尽。最后一次获准的动作之后禁止再申请。"""
         with self._lock:
             return self._counts.get(step_id, 0) >= self._limits.get(step_id, 2)
 
-    def try_recover(self, step_id, diagnosis):
+    def try_recover(self, step_id: Hashable, diagnosis: Mapping) -> dict:
         """原子预占一次动作。返回 should_abort=True 时调用方必须立即停止。"""
         diagnosis = _mapping(diagnosis)
         kind = diagnosis.get("kind")

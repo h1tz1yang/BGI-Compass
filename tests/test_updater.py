@@ -38,7 +38,7 @@ def release(tag=TAG):
                                     zipball_url='https://invalid.example/evil')).encode())
 
 
-def archive(extra=(), missing=None, version=TAG, files=u.ALLOWED):
+def archive(extra=(), missing=None, version=TAG, files=u.ALLOWED, replacements=None):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z:
         z.writestr(PREFIX, '')
@@ -46,6 +46,8 @@ def archive(extra=(), missing=None, version=TAG, files=u.ALLOWED):
             content = (u.ROOT/name).read_bytes()
             if name == u.VERSION_FILE:
                 content = content.replace(u.VERSION.encode(), version[1:].encode())
+            if replacements and name in replacements:
+                content = replacements[name]
             z.writestr(PREFIX + name, content)
         for name in extra:
             z.writestr(name if isinstance(name, zipfile.ZipInfo) else PREFIX + name, 'bad')
@@ -104,6 +106,33 @@ class Updates(unittest.TestCase):
         result = self.run_job(archive(files=u.RUNTIME_FILES), install=True)
         self.assertEqual(result['phase'], 'ready', result)
         self.assertTrue(all(not (self.root/name).exists() for name in metadata))
+
+    def test_incompatible_split_is_rejected_before_publication(self):
+        original = self.root/'desktop.py'
+        original.write_bytes(b'old')
+        source = (u.ROOT/'src/updater.py').read_text('utf8')
+        for new in (source.replace("'desktop.py',", "'desktop.py', 'src/extra.py',", 1),
+                    'RUNTIME_FILES = get_files_from_server()',
+                    'RUNTIME_FILES = frozenset({private_credential})',
+                    'invalid = ('):
+            self.run_job(release())
+            with patch.object(u,'publish') as publish:
+                result = self.run_job(archive(['src/extra.py'],replacements={'src/updater.py':new}),install=True)
+            publish.assert_not_called()
+            self.assertEqual(result['code'],'UPDATE_LAYOUT_INCOMPATIBLE')
+            self.assertIn('完整版本', result['message'])
+            self.assertNotIn('private_credential',str(result))
+            self.assertEqual(original.read_bytes(),b'old')
+            self.assertEqual(list(self.root.iterdir()),[original])
+
+    def test_publish_independently_restricts_write_and_removal(self):
+        work = self.root/'.compass-update'
+        for names, remove in [(['state/workspace.json'],[]), ([],['state/mhy_secret.json']),
+                              (['../desktop.py'],[]), (['desktop.py'],['desktop.py']), ([],['src/service.py'])]:
+            with self.subTest(names=names, remove=remove), self.assertRaises(u.UpdateError) as failure:
+                u.publish(self.root, work, names, remove=remove)
+            self.assertEqual(failure.exception.code,'UPDATE_NOT_ALLOWED')
+        self.assertFalse(list(self.root.iterdir()))
 
     def test_exact_allowlist_and_development_confirmation(self):
         (self.root/'.git').mkdir()
@@ -182,9 +211,40 @@ class Updates(unittest.TestCase):
             replace(src,dest)
         with patch.object(u.os,'replace',side_effect=fail):
             result = self.run_job(archive(),install=True)
+        self.assertEqual(result['code'],'UPDATE_ROLLED_BACK')
         self.assertIn('已回滚',result['message'])
         self.assertEqual({p.relative_to(self.root).as_posix():p.read_bytes() for p in self.root.rglob('*') if p.is_file()},
                          {'desktop.py':b'old','src/service.py':b'old','README.md':b'old'})
+
+    def test_failed_rollback_keeps_backup_and_sanitizes_failure(self):
+        (self.root/'desktop.py').write_bytes(b'original')
+        self.run_job(release())
+        replace = os.replace
+        def fail(src, dest):
+            if dest == self.root/u.VERSION_FILE or ('backup' in Path(src).parts and dest == self.root/'desktop.py'):
+                raise PermissionError('private_credential')
+            replace(src,dest)
+        with patch.object(u.os,'replace',side_effect=fail):
+            result = self.run_job(archive(),install=True)
+        self.assertEqual(result['code'],'UPDATE_RECOVERY_REQUIRED')
+        self.assertNotIn('private_credential',str(result))
+        self.assertIn('手动恢复',result['message'])
+        self.assertEqual((self.root/'.compass-update/backup/desktop.py').read_bytes(),b'original')
+
+    def test_cleanup_warning_does_not_hide_primary_error_or_report_false_failure(self):
+        self.run_job(release())
+        with patch.object(u.shutil,'rmtree',side_effect=PermissionError('private_credential')):
+            result = self.run_job(archive(),install=True)
+        self.assertEqual(result['phase'],'ready')
+        self.assertEqual(result['cleanupCode'],'UPDATE_CLEANUP_FAILED')
+        self.assertNotIn('private_credential',str(result))
+        self.assertTrue((self.root/u.VERSION_FILE).is_file())
+
+    def test_error_code_is_reset_and_transport_details_stay_private(self):
+        result = self.run_job(RuntimeError('private_credential'))
+        self.assertEqual(result['code'],'UPDATE_FAILED')
+        self.assertNotIn('private_credential',str(result))
+        self.assertNotIn('code',self.run_job(release()))
 
     def test_cancel_download(self):
         self.run_job(release())

@@ -411,7 +411,8 @@ class Isolated(AccountFixture):
         self.assertEqual(result['materialCount'],2)
         self.assertEqual(result['characterCount'],6)
         self.assertEqual(result['roster']['雷电将军'],78)
-        self.assertEqual(result['accountChars']['雷电将军'],dict(level=78,talents=[5,8,9],weapon=dict(name='渔获',level=70)))
+        self.assertEqual(result['accountChars']['雷电将军'],
+                         dict(level=78,ascension=5,talents=[5,8,9],weapon=dict(name='渔获',level=70)))
         self.assertEqual(offline.Workspace(self.root/'state').data['accountChars'],result['accountChars'])
         self.api('workspace',dict(roster={**result['roster'],'琴':71},baseRevision=result['revision']))
         state = self.api('sync_undo',dict(token=result['undo']))
@@ -452,6 +453,56 @@ class Isolated(AccountFixture):
         self.assertNotIn('weapon',result['accountChars']['雷电将军'])
         with self.assertRaises(ValueError):
             ws.update(accountChars={'琴':dict(level=40,talents=[1,2,3],uid=UID)})
+
+    def test_stage_persistence_validation_preview_and_undo(self):
+        ws = self.desk.workspace
+        data = sample()
+        data['characters'][4].update(level=80, ascension=5)
+        data['weapons'][0].update(level=80, ascension=5)
+        first = self.api('good', dict(content=json.dumps(data), scope='account'))
+        def stages(row):
+            return row['ascension'], row['weapon']['ascension']
+        self.assertEqual(stages(first['accountChars']['雷电将军']), (5,5))
+        def preview(revision):
+            return self.api('preview', dict(text='雷电将军从80级升到90级，武器渔获从80→90',
+                owned={}, roster=ws.data['roster'], condensed=False, inspect=False, baseRevision=revision))
+        before = preview(first['revision'])
+        self.assertEqual(stages(ws.data['goals'][0]), (5,5))
+        self.assertNotIn('accountChars', self.desk.data['input'])
+        data['characters'][4]['ascension'] = data['weapons'][0]['ascension'] = 6
+        second = self.api('good', dict(content=json.dumps(data), scope='account', baseRevision=before['revision']))
+        saved = offline.Workspace(ws.path.parent)
+        self.assertFalse(saved.recovered)
+        self.assertEqual(stages(saved.data['accountChars']['雷电将军']), (6,6))
+        self.assertEqual(stages(saved.data['goals'][0]), (6,6))
+        after = self.api('restore')
+        self.assertEqual(stages(self.desk.data['input']['goals'][0]), (6,6))
+        self.assertNotEqual(before['plan']['gaps'], after['plan']['gaps'])
+        self.api('parse_nl', dict(text='沿用当前计划'))
+        self.assertEqual(stages(ws.data['goals'][0]), (6,6))
+        self.api('sync_undo', dict(token=second['undo']))
+        self.assertEqual(stages(ws.data['accountChars']['雷电将军']), (5,5))
+        self.assertEqual(stages(ws.data['goals'][0]), (5,5))
+        for field in ('goals','accountChars'):
+            for equipment in (False,True):
+                for invalid in (None, True, '5', 5.0, -1, 7, 4):
+                    with self.subTest(field=field, weapon=equipment, stage=invalid):
+                        values = json.loads(json.dumps(ws.data[field]))
+                        row = values[0] if field=='goals' else values['雷电将军']
+                        (row['weapon'] if equipment else row)['ascension'] = invalid
+                        with self.assertRaises(ValueError):
+                            ws.update(**{field:values})
+
+    def test_partial_import_keeps_only_matching_known_stages(self):
+        ws = self.desk.workspace
+        row = dict(level=80, ascension=6, talents=[1,2,3], weapon=dict(name='渔获',level=80,ascension=6))
+        ws.update(accountChars={'雷电将军':row})
+        updated = dict(level=80, talents=[1,2,3], weapon=dict(name='渔获',level=80))
+        self.desk.apply_sync({'雷电将军':updated}, {}, partial=True)
+        self.assertEqual(ws.data['accountChars']['雷电将军'],row)
+        updated['level'] = updated['weapon']['level'] = 79
+        self.desk.apply_sync({'雷电将军':updated}, {}, partial=True)
+        self.assertEqual(ws.data['accountChars']['雷电将军'],updated)
 
     def test_cookie_privacy_dpapi_clear_and_no_redirect(self):
         self.api('mhy_sync',dict(cookie=COOKIE),403,Origin='null')
@@ -588,7 +639,7 @@ class Isolated(AccountFixture):
         self.assertEqual(self.api('mhy_qr_start')['status'], 'error')
         self.assertIsNone(self.desk.qr.current)
 
-    def test_cancel_restores_previous_encrypted_login(self):
+    def test_cancel_never_publishes_pending_login(self):
         self.api('mhy_sync', dict(cookie=COOKIE))
         previous = self.desk.account.path.read_bytes()
         self.mock.steps = ['Confirmed']
@@ -600,7 +651,8 @@ class Isolated(AccountFixture):
         worker.start()
         try:
             self.assertTrue(self.mock.listing.wait(3))
-            self.assertTrue(self.desk.account._read()['cookie'] == QR_COOKIE)
+            self.assertTrue(self.desk.account.path.read_bytes() == previous)
+            self.assertTrue(self.desk.account._read()['cookie'] == COOKIE)
             self.assertTrue(L_TOKEN.encode() not in self.desk.account.path.read_bytes())
             self.api('mhy_qr_cancel', body)
             self.assertTrue(self.desk.account.path.read_bytes() == previous)
@@ -615,6 +667,141 @@ class Isolated(AccountFixture):
             self.assertEqual(self.api('mhy_qr_poll',body)['status'],'error')
         self.assertTrue(self.desk.account.path.read_bytes() == previous)
         self.assertIsNone(self.desk.qr.current)
+
+    def test_manual_and_qr_switch_undo_restore_login_and_refresh_source(self):
+        first = self.api('mhy_sync', dict(cookie=COOKIE))
+        account = self.desk.account
+        original = account.path.read_bytes()
+        other = {'琴':dict(level=80, ascension=6, talents=[1,2,3])}
+        for qr in (False, True):
+            with self.subTest(qr=qr), patch.object(mhy_sync,'collect',return_value=(other,'111***222')):
+                if qr:
+                    self.mock.steps = ['Confirmed']
+                    result = self.api('mhy_qr_poll', dict(qrId=self.api('mhy_qr_start')['qrId']))
+                    self.assertEqual(result['status'],'confirmed')
+                else:
+                    result = self.api('mhy_sync',dict(cookie=QR_COOKIE))
+                self.assertEqual(result['accountChars'],other)
+                self.assertEqual(result['mhy']['uid'],'111***222')
+                self.assertTrue(account._read()['cookie'] == QR_COOKIE)
+                self.assertTrue(self.desk.undo_sync.previous_ciphertext == original)
+                pending = self.desk.progress(manual=True)
+                restored = self.api('sync_undo',dict(token=result['undo']))
+                self.assertEqual(restored['accountChars'],first['accountChars'])
+                self.assertEqual(restored['mhy'],first['mhy'])
+                self.assertTrue(account.path.read_bytes() == original)
+                self.assertTrue(self.desk.mhy_selected)
+                self.api('progress_apply',dict(refresh=pending['refresh'],revision=restored['revision']),400)
+            self.assertEqual(self.desk.progress(manual=True)['status'],'ready')
+            self.assertTrue(self.mock.sync_headers['/bind'].get('Cookie') == COOKIE)
+
+    def test_first_login_undo_and_clear_cannot_resurrect_credentials(self):
+        login = self.api('mhy_sync',dict(cookie=COOKIE))
+        self.api('sync_undo',dict(token=login['undo']))
+        self.assertFalse(self.desk.account.path.exists() or self.desk.mhy_selected)
+        self.api('mhy_sync',dict(cookie=COOKIE))
+        login = self.api('mhy_sync',dict(cookie=QR_COOKIE))
+        self.api('mhy_clear')
+        self.api('sync_undo',dict(token=login['undo']),400)
+        self.assertFalse(self.desk.account.path.exists() or self.desk.mhy_selected)
+
+    def test_workspace_failure_never_publishes_credentials_for_either_login(self):
+        self.api('mhy_sync',dict(cookie=COOKIE))
+        account, ws = self.desk.account, self.desk.workspace
+        old = account.path.read_bytes(), ws.path.read_bytes(), self.desk.workspace_revision
+        for qr in (False, True):
+            with self.subTest(qr=qr), patch.object(account,'save') as save, \
+                    patch.object(ws,'update',side_effect=ValueError(QR_COOKIE)):
+                if qr:
+                    self.mock.steps = ['Confirmed']
+                    reply = self.api('mhy_qr_poll',dict(qrId=self.api('mhy_qr_start')['qrId']))
+                    self.assertEqual(reply['status'],'error')
+                else:
+                    reply = self.api('mhy_sync',dict(cookie=QR_COOKIE),400)
+                self.assertEqual(reply['code'],'ACCOUNT_SAVE_FAILED')
+                save.assert_not_called()
+                self.assertTrue(old == (account.path.read_bytes(), ws.path.read_bytes(), self.desk.workspace_revision))
+
+    def test_credential_failure_compensates_workspace_and_allows_retry(self):
+        account, ws = self.desk.account, self.desk.workspace
+        with patch.object(account, 'save', side_effect=OSError(COOKIE)):
+            self.api('mhy_sync',dict(cookie=COOKIE),400)
+        self.assertFalse(ws.path.exists() or account.path.exists() or ws.data['accountChars'])
+        self.api('mhy_sync',dict(cookie=COOKIE))
+        old = account.path.read_bytes(), ws.path.read_bytes(), self.desk.workspace_revision
+        other = {'琴':dict(level=80, ascension=6, talents=[1,2,3])}
+        observed = []
+        def fail(*_):
+            observed.append(load(ws.path)['accountChars'])
+            raise OSError(QR_COOKIE)
+        with patch.object(mhy_sync,'collect',return_value=(other,'111***222')):
+            with patch.object(account,'save',side_effect=fail):
+                self.api('mhy_sync',dict(cookie=QR_COOKIE),400)
+            self.assertEqual(observed,[other])
+            self.assertTrue(old == (account.path.read_bytes(), ws.path.read_bytes(), self.desk.workspace_revision))
+            self.assertEqual(ws.data,load(ws.path))
+            result = self.api('mhy_sync',dict(cookie=QR_COOKIE))
+        current = account.path.read_bytes(), ws.path.read_bytes(), self.desk.workspace_revision
+        with patch.object(account,'restore',side_effect=OSError(COOKIE)):
+            failure = self.api('sync_undo',dict(token=result['undo']),400)
+            self.assertEqual(failure['code'],'ACCOUNT_UNDO_FAILED')
+        self.assertTrue(current == (account.path.read_bytes(), ws.path.read_bytes(), self.desk.workspace_revision))
+        self.assertEqual(ws.data,load(ws.path))
+        self.api('sync_undo',dict(token=result['undo']))
+        self.assertTrue(account.path.read_bytes() == old[0])
+        self.assertFalse(list(ws.path.parent.glob('*.bak')))
+        self.assertFalse(list(ws.path.parent.glob('*.lock')))
+
+    def test_double_failure_preserves_backup_and_disables_background_refresh(self):
+        account, ws = self.desk.account, self.desk.workspace
+        self.api('mhy_sync',dict(cookie=COOKIE))
+        previous, original = account.path.read_bytes(), ws.path.read_bytes()
+        other = {'琴':dict(level=80, ascension=6, talents=[1,2,3])}
+        replace = Path.replace
+        def fail_restore(path, target):
+            if path.suffix == '.bak':
+                raise PermissionError(QR_COOKIE)
+            return replace(path, target)
+        with patch.object(mhy_sync,'collect',return_value=(other,'111***222')), \
+                patch.object(account,'save',side_effect=OSError(COOKIE)), patch.object(Path,'replace',fail_restore):
+            result = self.api('mhy_sync',dict(cookie=QR_COOKIE),400)
+        self.assertEqual(result['code'],'ACCOUNT_RECOVERY_REQUIRED')
+        self.assertIn('已停用后台刷新',result['error'])
+        self.assertFalse(self.desk.mhy_selected)
+        self.assertIsNone(self.desk.undo_sync)
+        self.assertTrue(account.path.read_bytes() == previous)
+        self.assertEqual([path.read_bytes() for path in ws.path.parent.glob('*.bak')],[original])
+        with patch.object(account,'refresh') as refresh:
+            self.assertEqual(self.desk.progress(manual=True)['status'],'local')
+            refresh.assert_not_called()
+
+    def test_another_window_clear_wins_over_old_undo_and_refresh(self):
+        self.api('mhy_sync',dict(cookie=COOKIE))
+        login = self.api('mhy_sync',dict(cookie=QR_COOKIE))
+        account, ws = self.desk.account, self.desk.workspace
+        other = desktop.Desk(state_dir=ws.path.parent)
+        other.action('mhy_clear',{})
+        original = ws.path.read_bytes()
+        self.api('sync_undo',dict(token=login['undo']),400)
+        self.assertFalse(account.path.exists())
+        self.assertFalse(account.status()['hasCookie'])
+        self.assertEqual(ws.path.read_bytes(),original)
+        self.assertEqual(self.desk.progress(manual=True)['status'],'local')
+
+    def test_mhy_stages_are_optional_and_validated_before_publication(self):
+        for stage in (5,6,True,7):
+            details = dict(base=dict(id=10000052,level=80,ascension=stage),
+                           weapon=dict(name='「渔获」',level=80,ascension=stage))
+            with self.subTest(stage=stage), patch.object(mhy_sync,'read_list',side_effect=[
+                    [dict(game_uid=UID,region='cn_gf01')],[dict(id=10000052)],[details]]):
+                if type(stage) is int and stage in (5,6):
+                    result = self.api('mhy_sync',dict(cookie=COOKIE))
+                    row = result['accountChars']['雷电将军']
+                    self.assertEqual((row['ascension'],row['weapon']['ascension']),(stage,stage))
+                else:
+                    previous = self.desk.account.path.read_bytes()
+                    self.api('mhy_sync',dict(cookie=QR_COOKIE),400)
+                    self.assertTrue(self.desk.account.path.read_bytes() == previous)
 
     def test_cancel_during_sync(self):
         self.mock.steps = ['Confirmed']
