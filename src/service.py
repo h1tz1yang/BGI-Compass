@@ -767,10 +767,26 @@ def single(preview: dict, index: int, *, route: dict | None = None, stop: thread
         name='GIManager_'+ident
         if onboarding.protected(env['root']):
             raise Failure('IO_FAILURE','请切换到 BetterGI-MCP 安装目录。')
-        path=env['root']/'User/JsScript'/name
-        if path.resolve()!=path.absolute():
-            raise Failure('IO_FAILURE')
-        path.mkdir()
+        parent = env['root']/'User'/'JsScript'
+        # Ensure each parent component exists and is not redirected before creating the task folder.
+        cursor = env['root']
+        for part in ('User', 'JsScript'):
+            cursor = cursor/part
+            if cursor.exists() or cursor.is_symlink():
+                if cursor.resolve() != cursor.absolute() or not cursor.is_dir():
+                    raise Failure('IO_FAILURE', f'BetterGI 脚本目录异常（{cursor}），请检查目录权限或链接。')
+            else:
+                try:
+                    cursor.mkdir()
+                except OSError as exc:
+                    raise Failure('IO_FAILURE', f'无法创建 BetterGI 脚本目录（{cursor}：{exc.strerror or type(exc).__name__}），请检查权限。') from exc
+        path = parent/name
+        if path.resolve() != path.absolute():
+            raise Failure('IO_FAILURE', f'BetterGI 任务目录被重定向（{path}），已取消派发。')
+        try:
+            path.mkdir()
+        except OSError as exc:
+            raise Failure('IO_FAILURE', f'无法写入 BetterGI 任务目录（{exc.strerror or type(exc).__name__}），请检查权限、可用空间或杀毒拦截。') from exc
         folder=path
         save(path/'manifest.json',MANIFEST)
         (path/'manager.js').write_text(host_code(),encoding='utf8')

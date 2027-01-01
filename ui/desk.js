@@ -2828,6 +2828,8 @@ function openPage(name, section) {
     else locate();
   }
   if (name==='activity') activities();
+  if (name==='bag') renderBagPage();
+  if (name==='artifactLab') renderArtifactLab();
   observeSetup();
 }
 async function template() {
@@ -3375,9 +3377,9 @@ function shortcuts(e) {
     e.preventDefault();
     if ($('planner').hidden) openPage('planner');
     $('goal').focus();
-  } else if (e.ctrlKey && ['1','2','3'].includes(e.key)) {
+  } else if (e.ctrlKey && ['1','2','3','4','5'].includes(e.key)) {
     e.preventDefault();
-    openPage(['planner','activity','setup'][Number(e.key)-1]);
+    openPage(['planner','activity','bag','artifactLab','setup'][Number(e.key)-1]);
   } else if (!e.ctrlKey && e.key==='Escape' && !$('planner').hidden && materialFilter && dragged===null) {
     e.preventDefault();
     $('categories').firstElementChild?.click();
@@ -3555,7 +3557,7 @@ async function start() {
   mode = info.theme;
   Object.assign(owned,info.workspace.owned);
   Object.assign(roster,info.workspace.roster);
-  theme(); bind(); bindAI(); bindWizard(); bindUpdate();
+  theme(); bind(); bindAI(); bindWizard(); bindUpdate(); bindBagAndLab();
   if (info.recovered || info.aiRecovered) toast(
     (info.recovered?'本地草稿损坏，已安全打开空白计划。':'')+
     (info.aiRecovered?'AI 设置损坏，已恢复为关闭状态。':''));
@@ -3585,5 +3587,282 @@ async function start() {
     stopBackground();
     api('leave',dirty ? draft() : {}).catch(()=>{});
   });
+}
+// ===== Standalone Bag & Artifact Lab (v2.1.0) =====
+const LAB_STORE = 'bgi-compass-artifacts-v1';
+const LAB_MAIN_BY_SLOT = {
+  '生之花':['生命值'],
+  '死之羽':['攻击力'],
+  '时之沙':['攻击力%','生命值%','防御力%','元素充能效率','元素精通'],
+  '空之杯':['攻击力%','生命值%','防御力%','元素精通','火元素伤害加成','水元素伤害加成','雷元素伤害加成','冰元素伤害加成','风元素伤害加成','岩元素伤害加成','草元素伤害加成','物理伤害加成'],
+  '理之冠':['暴击率','暴击伤害','攻击力%','生命值%','防御力%','元素精通','治疗加成'],
+};
+const LAB_MAIN_RANGE = {
+  '生命值':[[717,4780],[645,3571]], '攻击力':[[47,311],[42,232]],
+  '生命值%':[[7,46.6],[6.3,34.8]], '攻击力%':[[7,46.6],[6.3,34.8]], '防御力%':[[8.7,58.3],[7.9,43.5]],
+  '元素精通':[[28,187],[25,139]], '元素充能效率':[[7.8,51.8],[7,38.7]], '治疗加成':[[5.4,35.9],[4.8,26.8]],
+  '暴击率':[[4.7,31.1],[4.2,23.2]], '暴击伤害':[[9.3,62.2],[8.4,46.4]], '物理伤害加成':[[8.7,58.3],[7.9,43.5]],
+  '火元素伤害加成':[[7,46.6],[6.3,34.8]], '水元素伤害加成':[[7,46.6],[6.3,34.8]], '雷元素伤害加成':[[7,46.6],[6.3,34.8]],
+  '冰元素伤害加成':[[7,46.6],[6.3,34.8]], '风元素伤害加成':[[7,46.6],[6.3,34.8]], '岩元素伤害加成':[[7,46.6],[6.3,34.8]], '草元素伤害加成':[[7,46.6],[6.3,34.8]],
+};
+const LAB_SUB_TIERS = {
+  '暴击率':[2.7,3.1,3.5,3.9], '暴击伤害':[5.4,6.2,7.0,7.8],
+  '攻击力%':[4.1,4.7,5.3,5.8], '生命值%':[4.1,4.7,5.3,5.8], '防御力%':[5.1,5.8,6.6,7.3],
+  '元素充能效率':[4.5,5.2,5.8,6.5], '元素精通':[16,19,21,23],
+  '攻击力':[14,16,18,19], '生命值':[209,239,269,299], '防御力':[16,19,21,23],
+};
+const LAB_PCT = new Set(['暴击率','暴击伤害','攻击力%','生命值%','防御力%','元素充能效率','治疗加成','物理伤害加成',
+  '火元素伤害加成','水元素伤害加成','雷元素伤害加成','冰元素伤害加成','风元素伤害加成','岩元素伤害加成','草元素伤害加成']);
+let bagFilter = 'all', labSlotFilter = 'all', labEqChar = '', labItems = [];
+function labLoad() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LAB_STORE) || '[]');
+    if (Array.isArray(raw)) labItems = raw;
+  } catch { labItems = []; }
+}
+function labSave() {
+  try { localStorage.setItem(LAB_STORE, JSON.stringify(labItems)); } catch {}
+}
+function labFmt(stat, val) {
+  const n = Number(val) || 0;
+  return LAB_PCT.has(stat) ? n.toFixed(1)+'%' : String(Math.round(n));
+}
+function labMainVal(stat, rarity, level) {
+  const pair = (LAB_MAIN_RANGE[stat] || [[0,0],[0,0]])[rarity===4?1:0];
+  const maxLv = rarity===4 ? 16 : 20;
+  return pair[0] + (pair[1]-pair[0]) * Math.min(level, maxLv) / maxLv;
+}
+function labCV(item) {
+  let cv = 0;
+  for (const s of item.subs || []) {
+    if (s.name==='暴击率') cv += Number(s.value)*2;
+    else if (s.name==='暴击伤害') cv += Number(s.value);
+  }
+  return Math.round(cv*10)/10;
+}
+function setOwnedExact(name, qty) {
+  const n = Math.max(0, Math.min(999999999, Math.floor(Number(qty) || 0)));
+  if (n) owned[name] = n; else delete owned[name];
+  if (current?.plan.mode==='grow') {
+    const input = all('#rows .line').find(r=>r.dataset.name===name)?.querySelector('input');
+    if (input) input.value = n;
+  }
+  persist(true);
+}
+function renderBagPage() {
+  const query = ($('bagSearch')?.value || '').trim().toLowerCase();
+  const gaps = new Map();
+  for (const g of current?.plan?.gaps || []) gaps.set(g.name, g);
+  const names = new Set([...Object.keys(owned), ...gaps.keys()]);
+  const rows = [...names].sort((a,b)=>{
+    const ga = gaps.get(a)?.gap || 0, gb = gaps.get(b)?.gap || 0;
+    if ((ga>0)!==(gb>0)) return ga>0 ? -1 : 1;
+    return a.localeCompare(b, 'zh-CN');
+  }).filter(name=>{
+    if (query && !name.toLowerCase().includes(query)) return false;
+    const qty = owned[name] || 0, gap = gaps.get(name)?.gap || 0;
+    if (bagFilter==='gap') return gap>0;
+    if (bagFilter==='owned') return qty>0;
+    return true;
+  });
+  const totalGaps = [...gaps.values()].filter(g=>g.gap>0).length;
+  $('bagSummary').textContent = `已记录 ${Object.keys(owned).length} 种材料 · 当前缺口 ${totalGaps} 项（修改即同步养成页）`;
+  if (!rows.length) {
+    $('bagRows').replaceChildren(el('div','emptyNote',query?'未找到匹配材料。':'暂无材料记录，可在上方输入材料名或点击「自动扫描背包 / 导入最新 GOOD」。'));
+    return;
+  }
+  $('bagRows').replaceChildren(...rows.map(name=>{
+    const qty = owned[name] || 0;
+    const g = gaps.get(name);
+    const gapText = g ? (g.gap>0 ? `缺 ${g.gap}` : '已够') : '—';
+    const badge = span('bagGapBadge'+(g && g.gap<=0?' done':''), gapText);
+    const input = document.createElement('input');
+    input.type = 'number'; input.min = '0'; input.max = '999999999'; input.value = qty;
+    input.setAttribute('aria-label', name+'数量');
+    input.onchange = ()=>{ setOwnedExact(name, input.value); renderBagPage(); };
+    const dec = button('−', ()=>{ setOwnedExact(name, Math.max(0, (owned[name]||0)-1)); renderBagPage(); });
+    dec.setAttribute('aria-label', name+'减一');
+    const inc = button('+', ()=>{ setOwnedExact(name, (owned[name]||0)+1); renderBagPage(); });
+    inc.setAttribute('aria-label', name+'加一');
+    const clr = button('清零', ()=>{ setOwnedExact(name, 0); renderBagPage(); }, 'link');
+    return el('div','bagRow',
+      el('div','bagRowName', span('', name)),
+      badge,
+      el('div','bagStepper', dec, input, inc),
+      clr);
+  }));
+}
+function fillLabMain() {
+  const slot = $('labSlot').value || artifactSlots[0];
+  const opts = LAB_MAIN_BY_SLOT[slot] || [];
+  const prev = $('labMain').value;
+  $('labMain').replaceChildren(...opts.map(o=>new Option(o,o)));
+  if (opts.includes(prev)) $('labMain').value = prev;
+}
+function upgradeLabItem(item) {
+  const maxLv = item.rarity===4 ? 16 : 20;
+  if (item.level >= maxLv) return false;
+  item.level = Math.min(maxLv, item.level + 4);
+  const scale = item.rarity===4 ? 0.8 : 1;
+  const subNames = Object.keys(LAB_SUB_TIERS).filter(s=>s!==item.main);
+  if (item.subs.length < 4) {
+    const pool = subNames.filter(s=>!item.subs.some(x=>x.name===s));
+    const pick = pool[Math.floor(Math.random()*pool.length)];
+    const tiers = LAB_SUB_TIERS[pick];
+    const add = +(tiers[Math.floor(Math.random()*tiers.length)] * scale).toFixed(1);
+    item.subs.push({name:pick, value:add, rolls:0});
+    item.log = `+${item.level} 解锁新词条：${pick} ${labFmt(pick, add)}`;
+  } else {
+    const target = item.subs[Math.floor(Math.random()*item.subs.length)];
+    const tiers = LAB_SUB_TIERS[target.name] || [1];
+    const add = +(tiers[Math.floor(Math.random()*tiers.length)] * scale).toFixed(1);
+    target.value = +(Number(target.value) + add).toFixed(1);
+    target.rolls = (target.rolls || 0) + 1;
+    item.log = `+${item.level} 强化命中：${target.name} +${labFmt(target.name, add)}`;
+  }
+  return true;
+}
+function renderArtifactLab() {
+  const names = accountNames();
+  if (!labEqChar || !names.includes(labEqChar)) {
+    labEqChar = names.find(n=>piecesFor(n).length) || names[0] || '';
+  }
+  $('labEqPick').replaceChildren(...names.slice(0,24).map(n=>{
+    const b = button(n, ()=>{ labEqChar = n; renderArtifactLab(); });
+    pressed(b, n===labEqChar);
+    return b;
+  }));
+  const eq = labEqChar ? piecesFor(labEqChar) : [];
+  $('labEqHint').textContent = eq.length ? `${labEqChar} · 已同步 ${eq.length} 件` : (names.length?'该角色暂未同步圣遗物':'尚未同步角色圣遗物，可在「准备」页同步或用下方随刷随录');
+  $('labEqGrid').replaceChildren(...(eq.length ? artifactSlots.map(slot=>artifactCard(slot, eq.find(p=>p.slot===slot))) : []));
+
+  let shown = labItems.filter(it=>labSlotFilter==='all' || it.slot===labSlotFilter);
+  if ($('labSortCV').checked) shown = [...shown].sort((a,b)=>labCV(b)-labCV(a));
+  $('labCount').textContent = `已录入 ${labItems.length} 件`;
+  if (!shown.length) {
+    $('labList').replaceChildren(el('div','emptyNote','暂无录入的圣遗物。刷到一个就在上方录入，可一键模拟 +4 / +20 强化！'));
+    return;
+  }
+  $('labList').replaceChildren(...shown.map(item=>{
+    const maxLv = item.rarity===4 ? 16 : 20;
+    const cv = labCV(item);
+    const cvBadge = span('labCV'+(cv>=30?' high':''), `双暴分 ${cv}`);
+    const up = button('+4 强化', ()=>{
+      if (!upgradeLabItem(item)) return;
+      labSave(); renderArtifactLab();
+    }, 'soft');
+    up.disabled = item.level >= maxLv;
+    const maxBtn = button('拉满 +'+maxLv, ()=>{
+      let changed = false;
+      while (upgradeLabItem(item)) changed = true;
+      if (changed) { labSave(); renderArtifactLab(); }
+    }, 'soft');
+    maxBtn.disabled = item.level >= maxLv;
+    const resetBtn = button('还原 +0', ()=>{
+      item.level = item.origin.level;
+      item.subs = item.origin.subs.map(s=>({...s}));
+      item.log = '已还原为初始词条';
+      labSave(); renderArtifactLab();
+    }, 'link');
+    const copyBtn = button('复制', ()=>{
+      const lines = [`${item.set} · ${item.slot} (${item.rarity}★ +${item.level})`, `主词条：${item.main} ${labFmt(item.main, labMainVal(item.main, item.rarity, item.level))}`];
+      for (const s of item.subs) lines.push(`- ${s.name} ${labFmt(s.name, s.value)}${s.rolls?` (×${s.rolls})`:''}`);
+      lines.push(`双暴分：${cv}`);
+      navigator.clipboard?.writeText(lines.join('\n')).then(()=>toast('已复制圣遗物词条')).catch(()=>{});
+    }, 'link');
+    const delBtn = button('删除', ()=>{
+      labItems = labItems.filter(x=>x.id!==item.id);
+      labSave(); renderArtifactLab();
+    }, 'link');
+    return el('article','labItem',
+      el('div','labItemHead', strong(item.set || '未命名套装'), cvBadge),
+      el('div','labItemMeta', span('', `${item.slot} · ${'★'.repeat(item.rarity)}`), span('artifactLevel', `+${item.level}`)),
+      el('div','labMain', small(item.main), strong(labFmt(item.main, labMainVal(item.main, item.rarity, item.level)))),
+      el('div','labSubs', ...item.subs.map(s=>el('div','labSubRow',
+        el('span','', s.name, ...(s.rolls>0?[span('artifactRoll','×'+s.rolls)]:[])),
+        strong(labFmt(s.name, s.value))))),
+      el('div','labLog', item.log || ''),
+      el('div','labActions', up, maxBtn, resetBtn, copyBtn, delBtn));
+  }));
+}
+function bindBagAndLab() {
+  labLoad();
+  $('bagSearch').oninput = renderBagPage;
+  for (const b of all('[data-bag-filter]')) {
+    b.onclick = ()=>{
+      bagFilter = b.dataset.bagFilter;
+      for (const x of all('[data-bag-filter]')) pressed(x, x===b);
+      renderBagPage();
+    };
+  }
+  $('bagAddForm').onsubmit = e=>{
+    e.preventDefault();
+    const name = $('bagAddName').value.trim();
+    if (!name) return;
+    setOwnedExact(name, $('bagAddQty').value);
+    $('bagAddName').value = '';
+    renderBagPage();
+    toast(`已更新 ${name} 数量`);
+  };
+  $('bagQuickGood').onclick = ()=>$('latestBag').click();
+  $('bagQuickScan').onclick = ()=>{ openPage('setup'); $('autoBag').click(); };
+
+  $('labSlot').replaceChildren(...artifactSlots.map(s=>new Option(s,s)));
+  $('labSlot').onchange = fillLabMain;
+  fillLabMain();
+  const subKeys = Object.keys(LAB_SUB_TIERS);
+  $('labSubInputs').replaceChildren(...[0,1,2,3].map(i=>{
+    const sel = document.createElement('select');
+    sel.id = 'labSubK'+i;
+    sel.setAttribute('aria-label', `副词条${i+1}`);
+    sel.add(new Option('（留空）',''));
+    for (const k of subKeys) sel.add(new Option(k,k));
+    const val = document.createElement('input');
+    val.id = 'labSubV'+i; val.type = 'number'; val.step = '0.1'; val.min = '0'; val.placeholder = '数值';
+    val.setAttribute('aria-label', `副词条${i+1}数值`);
+    return el('div','labSubInput', small(`副词条 ${i+1}`), el('div','labSubPair', sel, val));
+  }));
+  $('labQuickCrit').onclick = ()=>{
+    $('labSet').value = '绝缘之旗印';
+    $('labSlot').value = '生之花'; fillLabMain();
+    $('labRarity').value = '5'; $('labLevel').value = '0';
+    const sample = [['暴击率',3.5],['暴击伤害',7.0],['元素充能效率',5.2],['', '']];
+    sample.forEach(([k,v],i)=>{ $('labSubK'+i).value = k; $('labSubV'+i).value = v; });
+  };
+  $('labForm').onsubmit = e=>{
+    e.preventDefault();
+    const set = $('labSet').value.trim() || '未命名套装';
+    const slot = $('labSlot').value;
+    const rarity = Number($('labRarity').value)===4 ? 4 : 5;
+    const main = $('labMain').value;
+    const level = Math.max(0, Math.min(rarity===4?16:20, Number($('labLevel').value) || 0));
+    const subs = [];
+    for (let i=0;i<4;i++) {
+      const k = $('labSubK'+i).value, v = Number($('labSubV'+i).value);
+      if (k && k!==main && !subs.some(s=>s.name===k) && v>0) subs.push({name:k, value:v, rolls:0});
+    }
+    const item = {id: Date.now().toString(36)+Math.random().toString(36).slice(2,6),
+      set, slot, rarity, main, level, subs, log:'已录入',
+      origin:{level, subs:subs.map(s=>({...s}))}};
+    labItems.unshift(item);
+    labSave(); renderArtifactLab();
+    toast('已录入圣遗物');
+  };
+  $('labFilters').replaceChildren(...['all',...artifactSlots].map(slot=>{
+    const b = button(slot==='all'?'全部':slot, ()=>{
+      labSlotFilter = slot;
+      for (const x of all('#labFilters button')) pressed(x, x===b);
+      renderArtifactLab();
+    });
+    pressed(b, slot==='all');
+    return b;
+  }));
+  $('labSortCV').onchange = renderArtifactLab;
+  let clearStamp = 0;
+  $('labClearAll').onclick = ()=>{
+    if (!labItems.length) return;
+    if (Date.now()-clearStamp<6000) { labItems = []; labSave(); renderArtifactLab(); clearStamp = 0; toast('已清空录入记录'); return; }
+    clearStamp = Date.now(); toast('6 秒内再点一次确认清空所有录入圣遗物。');
+  };
 }
 work(start);

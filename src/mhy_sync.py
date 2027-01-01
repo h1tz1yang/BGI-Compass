@@ -90,6 +90,11 @@ def request_data(url: str, cookie: str, device: str, payload: dict | None = None
                         '若未出现验证，请稍后重试或改用 GOOD 扫描/导入。', code='CAPTCHA_1034', step=step)
     if type(result.get('retcode')) is not int or result['retcode'] != 0:
         code = result.get('retcode')
+        if code == 5003:
+            raise SyncError(
+                '米游社触发风控或设备校验未通过（5003）。请先在米游社 App 确认「战绩隐私」已开启展示角色；'
+                '若仍失败，请稍后重试或改用 GOOD 扫描/导入。',
+                code='RISK_5003', step=step)
         suffix = f'（错误码 {code}）' if type(code) is int else ''
         raise SyncError(f'{label}未授权或受限{suffix}，请重新扫码登录。')
     return result.get('data')

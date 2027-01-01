@@ -17,7 +17,7 @@ from src import service
 from src import updater as u
 
 
-TAG = 'v2.1.0'
+TAG = 'v2.2.0'
 PREFIX = 'BGI-Compass-' + TAG[1:] + '/'
 
 
@@ -83,6 +83,23 @@ class Updates(unittest.TestCase):
         with self.assertRaises(u.UpdateError):
             self.job.start(install=True)
 
+    def test_rate_limit_fallback_to_release_redirect(self):
+        class Redirect(io.BytesIO):
+            status = 302
+            def __init__(self, location):
+                super().__init__(b'')
+                self.headers = {'Location': location}
+        self.http.side_effect = [
+            urllib.error.HTTPError(u.LATEST, 403, '', {}, None),
+            Redirect(u.RELEASE_TAG_PREFIX + TAG),
+        ]
+        self.job.start()
+        self.job.thread.join(4)
+        result = self.job.status()
+        self.assertEqual(result['phase'], 'checked', result)
+        self.assertEqual((result['latest'], result['available']), (TAG, True))
+        self.assertIn('限流', result['notes'])
+
     def test_rate_limit_offline_and_invalid_response(self):
         for reply, hint in [
                 (urllib.error.HTTPError(u.LATEST,429,'',{},None),'上限'),
@@ -92,7 +109,13 @@ class Updates(unittest.TestCase):
                 (Response(b'{"tag_name":"v3.2.1","prerelease":true}'),'格式'),
                 (Response(b'{}','https://evil.example/'),'异常'),
                 (Response(b'x'*(u.MIB+1)),'过大')]:
-            result = self.run_job(reply)
+            if isinstance(reply, urllib.error.HTTPError) and reply.code in (403, 429):
+                self.http.side_effect = [reply, TimeoutError()]
+                self.job.start()
+                self.job.thread.join(4)
+                result = self.job.status()
+            else:
+                result = self.run_job(reply)
             self.assertEqual(result['phase'],'error')
             self.assertFalse(result['available'])
             self.assertEqual(result['current'],u.CURRENT)

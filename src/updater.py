@@ -19,6 +19,8 @@ from typing import BinaryIO
 from src.resources import ROOT, VERSION
 
 LATEST = 'https://api.github.com/repos/h1tz1yang/BGI-Compass/releases/latest'
+RELEASE_PAGE = 'https://github.com/h1tz1yang/BGI-Compass/releases/latest'
+RELEASE_TAG_PREFIX = 'https://github.com/h1tz1yang/BGI-Compass/releases/tag/'
 ARCHIVE = 'https://codeload.github.com/h1tz1yang/BGI-Compass/zip/refs/tags/'
 CURRENT = 'v' + VERSION
 MIB = 1024 * 1024
@@ -125,9 +127,40 @@ def unique(pairs: list[tuple[str, object]]) -> dict:
     return obj
 
 
+def _latest_via_redirect(stop: threading.Event) -> str:
+    """Zero-API-quota fallback: read only the 302 Location header from the official release page."""
+    if stop.is_set():
+        raise Cancelled
+    opener = urllib.request.build_opener(DirectOnly())
+    req = urllib.request.Request(RELEASE_PAGE, method='HEAD',
+                                 headers={'User-Agent': 'BGI-Compass/' + VERSION})
+    location = ''
+    try:
+        with opener.open(req, timeout=8) as response:
+            location = response.headers.get('Location') or ''
+    except urllib.error.HTTPError as exc:
+        if exc.code in (301, 302, 303, 307, 308):
+            location = exc.headers.get('Location') or ''
+        exc.close()
+    except (OSError, http.client.HTTPException):
+        raise UpdateError('GitHub 访问受限或请求次数已达上限，请稍后再试。') from None
+    if not location.startswith(RELEASE_TAG_PREFIX):
+        raise UpdateError('GitHub 访问受限或请求次数已达上限，请稍后再试。')
+    tag = location[len(RELEASE_TAG_PREFIX):].split('?', 1)[0].split('#', 1)[0].strip()
+    version(tag)  # Strict semver validation.
+    return tag
+
+
 def latest(stop: threading.Event) -> dict:
     data = io.BytesIO()
-    transfer(LATEST, data, MIB, stop, lambda *_: None)
+    try:
+        transfer(LATEST, data, MIB, stop, lambda *_: None)
+    except UpdateError as exc:
+        if '已达上限' in str(exc) or '访问受限' in str(exc):
+            tag = _latest_via_redirect(stop)
+            return dict(latest=tag, available=version(tag) > version(CURRENT),
+                        notes='GitHub 接口限流，已通过发布页确认最新版本号。')
+        raise
     try:
         release = json.loads(data.getvalue().decode('utf-8'), object_pairs_hook=unique)
         if (not isinstance(release, dict) or release.get('draft', False) is not False
